@@ -7,7 +7,27 @@
 |---|---|---|
 | 主程序 | 项目 `.venv`（`uv sync`） | **不需要** |
 | 分离 worker | 脚本头部的 PEP 723 内联依赖 | 需要（CUDA 版更好） |
-| 对齐服务 | 同上 | 需要（CUDA 版更好） |
+| 对齐服务（`hfa`） | 同上 | **不需要 torch**：HubertFA 走 onnxruntime，且现在是 **CPU** 版 |
+| 对齐服务（`qwen3`） | 同上 | 需要（CUDA 版更好） |
+
+## HubertFA 对齐器跑在 CPU 上
+
+装的是 onnxruntime 的 **CPU 构建**（`onnxruntime>=1.19`，实测 1.30.0，可用 providers 只有
+`AzureExecutionProvider` / `CPUExecutionProvider`），而上游 `onnx_infer.py` 的
+`create_session()` 请求 `['CUDAExecutionProvider', 'DmlExecutionProvider',
+'CPUExecutionProvider']`。启动时那两条
+
+```
+UserWarning: Specified provider 'CUDAExecutionProvider' is not in available provider names
+UserWarning: Specified provider 'DmlExecutionProvider' is not in available provider names
+```
+
+就是这个回退，**不是错误**（`nvidia-smi --query-compute-apps` 里也确实没有对齐服务进程）。
+
+CPU 上的实测速度：**8 秒片段约 0.5 秒**（≈16× 实时），487 行的长歌约 4 分钟。所以按「逐行
+片段」的调用方式 CPU 够用；真正的瓶颈是分离（它才用 GPU）。要上 GPU 的话需要
+`onnxruntime-gpu` + CUDA 12 运行库 + cuDNN 9（本机有 CUDA Toolkit 12.6/12.9，cuDNN 9 的
+DLL 在分离 worker 的 torch 环境里），属于「有收益但要多一层 DLL 版本耦合」的改动，尚未做。
 
 ## CUDA 索引
 

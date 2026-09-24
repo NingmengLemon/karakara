@@ -471,9 +471,16 @@ def align_one(
             " ".join(s for chunk in chunks for s in chunk.syllables), encoding="utf-8"
         )
         with _INFERENCE_LOCK:
-            # 上游的 dataset 是**累加**的（__init__ 里初始化一次，get_dataset 只 append），
-            # 常驻服务里必须每次清空，否则会重复处理上一批请求的（已删除的）临时路径。
+            # 上游的 dataset 与 predictions 都是**累加**的（__init__ 里各初始化一次，
+            # get_dataset / infer 只 append），常驻服务里必须每次清空：
+            # * dataset 不清会重复处理上一批请求的（已删除的）临时路径；
+            # * predictions 不清则更隐蔽——`Exporter.save_textgrids()` 会遍历**全部**
+            #   predictions 逐个写 TextGrid，于是第 k 次请求要写 k 份（都写成同一个
+            #   clip.TextGrid，结果仍对但工作量线性增长）。实测固定输入连发 150 次：
+            #   不清时前 10 次 623ms、后 10 次 834ms（1.34×），内存 680MB→1054MB；
+            #   清了之后两者都平（见 docs/records/2026-09-24-aligner-long-run-degradation.md）。
             inference.dataset.clear()
+            inference.predictions.clear()
             inference.get_dataset(
                 wav_folder=work,
                 language=language,

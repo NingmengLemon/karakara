@@ -5,6 +5,19 @@
 >
 > 早期条目按主题归并（当时的文档是「已修 + 已知问题」混排的），日期是它们进入仓库的时间。
 
+## 2026-09-24
+
+- **对齐服务「跑得越久越慢」**（`scripts/hubertfa_aligner_server.py`）。上游
+  `InferenceBase.predictions` 是累加的，而 `Exporter.save_textgrids()` 会遍历**全部**
+  predictions 逐个写 TextGrid；服务端每次请求只清了 `dataset`，于是第 k 次请求要写 k 份，
+  累计开销是二次的（实测固定输入连发 150 次：前 10 次 623ms、后 10 次 834ms，内存
+  680MB→1054MB）。补上 `predictions.clear()` 后 750 次请求延迟全平、内存收敛在 944MB。
+  见 [../records/2026-09-24-aligner-long-run-degradation.md](../records/2026-09-24-aligner-long-run-degradation.md)。
+- **自动偏移估计改为显式 opt-in**：默认不再自动估计（实测误判偏多），要估计得显式给
+  `--estimate-offset`，`--no-offset-estimate` 随之删除。
+- **移除 mypy**：类型检查只留 ty，清掉 16 处只服务于 mypy 的 `# type: ignore`，并用 ruff 的
+  `ANN` 规则接住「函数必须有注解」这条纪律。
+
 ## 2026-09-21
 
 - **分离 worker 解码容错**（`scripts/separator_worker.py`）。单个损坏的音频包会让整个
