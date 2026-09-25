@@ -49,6 +49,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -58,6 +59,11 @@ from pydantic import BaseModel
 from pykakasi import kakasi
 from pypinyin import Style
 from pypinyin import pinyin as pypinyin_pinyin
+
+# 日志配置与主程序共用一套格式（本文件跑在 PEP 723 的独立环境里，import 不到
+# karakara 包，所以只能按路径把 scripts/ 加进来）。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from worker_logging import add_log_file_argument, setup_worker_logging
 
 logger = logging.getLogger("karakara.hubertfa_server")
 
@@ -461,9 +467,11 @@ def align_one(
     """单个片段：写临时 wav + lab → 跑模型 → 解析 TextGrid → 聚合回原文片段。"""
     chunks = g2p(text, language)
     if not chunks:
+        logger.debug("g2p 没有产出任何单元，跳过: language=%s text=%r", language, text)
         return []
     inference = _load_inference()
     work = Path(tempfile.mkdtemp(prefix="hfa-align-"))
+    started = time.perf_counter()
     try:
         wav_path = work / "clip.wav"
         wav_path.write_bytes(audio_bytes)
@@ -492,7 +500,18 @@ def align_one(
         grid = work / "TextGrid" / "clip.TextGrid"
         if not grid.is_file():
             raise RuntimeError(f"HubertFA 没有产出 TextGrid: {list(work.rglob('*'))}")
-        return build_units(chunks, parse_textgrid(grid))
+        units = build_units(chunks, parse_textgrid(grid))
+        # 每次请求的耗时与规模。这一行是「服务是不是越跑越慢」的直接证据，
+        # 出问题时不至于只能靠猜（实测过一例，见 docs/records/）。
+        logger.debug(
+            "aligned %.1fKB audio, %d char(s) -> %d unit(s) in %.0fms (language=%s)",
+            len(audio_bytes) / 1024,
+            len(text),
+            len(units),
+            (time.perf_counter() - started) * 1000,
+            language,
+        )
+        return units
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -597,12 +616,10 @@ def main(argv: list[str] | None = None) -> int:
         help="启动时就把模型加载好（否则首次请求才加载）",
     )
     parser.add_argument("--verbose", "-v", action="store_true", help="调试日志")
+    add_log_file_argument(parser)
     args = parser.parse_args(argv)
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s [hfa] %(name)s: %(message)s",
-    )
+    setup_worker_logging("hfa", verbose=args.verbose, log_file=args.log_file)
     if args.preload:
         _load_inference()
     logger.info("serving on http://%s:%d", args.host, args.port)

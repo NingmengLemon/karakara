@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable
+from logging import DEBUG, getLogger
 from pathlib import Path
 
 from karakara import backends
@@ -27,11 +28,13 @@ from karakara.batch import (
     release_item_resources,
 )
 from karakara.interactive import ask_for_input_file, ask_for_output_path
-from karakara.logging import setup_logging
+from karakara.logging import add_logging_arguments, setup_logging
 from karakara.preprocess import AudioPreprocessConfig
 from karakara.separator import SubprocessStemSeparator
 from karakara.trim import TailTrimConfig
 from karakara.utils.metadata import MetadataFilter
+
+logger = getLogger(__name__)
 
 #: 仓库自带的元数据过滤配置。刻意相对**本文件**定位而不是 CWD，
 #: 否则从别的目录运行就会去找那个目录下的同名文件（然后 FileNotFoundError）。
@@ -257,6 +260,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="批处理时遇到第一个失败任务立即停止",
     )
+    # 日志开关在包本体里定义（`karakara.logging.add_logging_arguments`），
+    # 图形工具用的是同一份，免得两个入口的开关集合慢慢漂开。
+    add_logging_arguments(parser)
     return parser
 
 
@@ -357,7 +363,12 @@ def run_batch(args: argparse.Namespace) -> int:
                 )
             except Exception as exc:
                 failures += 1
-                print(f"FAILED {relative}: {exc}")
+                # 逐项失败是**诊断**，不是结果：走日志（stderr + --log-file），
+                # 不再 print。这样 `--log-level debug` 时还能拿到完整回溯。
+                logger.error(
+                    f"FAILED {relative}: {exc}",
+                    exc_info=logger.isEnabledFor(DEBUG),
+                )
                 if args.fail_fast:
                     raise
             finally:
@@ -417,9 +428,10 @@ def run_single(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> None:
     """解析 CLI 参数后执行单文件或批量对齐。"""
-    setup_logging()
     parser = build_parser()
     args = parser.parse_args(argv)
+    # 日志必须在 parse_args **之后**配置：级别与文件都是参数。
+    setup_logging(args.log_level, log_file=args.log_file)
     # 语言能力在**开跑之前**检查：不受支持的语言若留到服务端才报 400，
     # 人声分离（几十秒）已经白跑完了。
     try:

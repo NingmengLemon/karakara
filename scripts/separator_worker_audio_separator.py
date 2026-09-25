@@ -45,6 +45,11 @@ import time
 from pathlib import Path
 from typing import Any
 
+# 日志配置与主程序共用一套格式（本文件跑在 PEP 723 的独立环境里，import 不到
+# karakara 包，所以只能按路径把 scripts/ 加进来）。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from worker_logging import add_log_file_argument, setup_worker_logging
+
 LOGGER = logging.getLogger("karakara.separator_worker")
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -371,6 +376,14 @@ def _handle(request: dict[str, Any], backend: AudioSeparatorBackend) -> dict[str
         device=request.get("device"),
     )
     result["elapsed_s"] = round(time.perf_counter() - started, 3)
+    # 与 demucs 那个 worker 对齐：`-v` 至少要能回答「这一条为什么慢、用的哪个模型」。
+    LOGGER.debug(
+        "separated %s -> %s (model=%s) in %.1fs",
+        Path(str(audio)).name,
+        dest_dir,
+        result.get("model"),
+        result["elapsed_s"],
+    )
     return {"ok": True, **result}
 
 
@@ -445,12 +458,14 @@ def main(argv: list[str] | None = None) -> int:
         "--list-filter", default=None, choices=LIST_FILTERS, help="按音轨过滤模型列表"
     )
     parser.add_argument("--verbose", "-v", action="store_true", help="调试日志")
+    add_log_file_argument(parser)
     args = parser.parse_args(argv)
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s [worker] %(name)s: %(message)s",
-        stream=sys.stderr,
+    setup_worker_logging(
+        "audio-sep",
+        verbose=args.verbose,
+        log_file=args.log_file,
+        noisy=("audio_separator",),
     )
 
     backend = AudioSeparatorBackend(

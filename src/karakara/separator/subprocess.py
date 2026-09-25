@@ -12,6 +12,7 @@ from pathlib import Path
 from queue import Empty, Queue
 from typing import Any
 
+from karakara.logging import worker_env
 from karakara.paths import repo_file
 from karakara.separator.abc import AbstractStemSeparator, StemSeparationError
 
@@ -180,6 +181,10 @@ class SubprocessStemSeparator(AbstractStemSeparator):
             )
 
         env = os.environ.copy()
+        # 把本进程的日志设置垫在下面，让 `--log-level` / `--log-file` 覆盖到 worker，
+        # 否则 `-v` 只让父进程变啰嗦，worker 那边还是 INFO，排查到一半会断掉。
+        # 显式的 extra_env 优先，最后写。
+        env.update(worker_env())
         env.update(self._extra_env)
         env.setdefault("PYTHONIOENCODING", _ENCODING)
         env.setdefault("PYTHONUTF8", "1")

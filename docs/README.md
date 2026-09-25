@@ -15,6 +15,7 @@
 
 - 想跑起来、想知道开关有哪些 → [../README.md](../README.md)
 - 想知道一次运行里数据怎么流动、worker 协议、代码在哪 → [current/pipeline.md](current/pipeline.md)
+- 想知道输出分成了哪几条通道、日志怎么调详略、worker 的日志去哪了 → [current/logging.md](current/logging.md)
 - 对齐精度为什么是这样、零长度单元怎么处理 → [current/aligner.md](current/aligner.md)
 - 时间轴整体偏了怎么办 → [current/offset.md](current/offset.md) 与 [current/offset-gui.md](current/offset-gui.md)
 - 某一行字幕被当成署名吃掉了 / 想改过滤规则 → [current/metadata-filter.md](current/metadata-filter.md)
@@ -27,6 +28,7 @@
 | 文档 | 内容 |
 |---|---|
 | [pipeline.md](current/pipeline.md) | 主流程、两个 worker 的架构与协议、分离后端、代码布局 |
+| [logging.md](current/logging.md) | stdout 与 stderr 的分工、日志开关、进程标签、跨进程传配置、已知限制 |
 | [aligner.md](current/aligner.md) | `/align` 契约、两个后端、语言判定、零长度单元的三层处理 |
 | [offset.md](current/offset.md) | 全局偏移的算法、两道校验、负时间戳夹取、已知限制 |
 | [offset-gui.md](current/offset-gui.md) | 人工对照波形与歌词调偏移的桌面工具、写回歌词文件的行为 |

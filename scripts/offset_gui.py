@@ -33,6 +33,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from karakara.batch import AUDIO_SUFFIXES  # noqa: E402
 from karakara.gui.session import OffsetSession, find_vocals  # noqa: E402
+from karakara.logging import add_logging_arguments, setup_logging  # noqa: E402
 
 
 def find_audio(lyrics_path: Path) -> Path | None:
@@ -84,11 +85,15 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="建好窗口画一帧就退出（不需要人工介入，用于自检）",
     )
+    # 与 CLI 用的是同一份日志开关定义（图形界面下 stderr 常常根本看不到，
+    # 排障基本靠 --log-file）。
+    add_logging_arguments(parser)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    setup_logging(args.log_level, tag="gui", log_file=args.log_file)
 
     lyrics_path: Path = args.lyrics
     if not lyrics_path.is_file():

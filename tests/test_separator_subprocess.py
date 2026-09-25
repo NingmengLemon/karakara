@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import io
 import sys
 import textwrap
 import time
@@ -15,6 +16,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
+from karakara.logging import setup_logging
 from karakara.separator import StemSeparationError, SubprocessStemSeparator
 
 VOCALS = "vocals"
@@ -452,5 +454,93 @@ def test_command_comes_from_env_when_not_given(
     separator = SubprocessStemSeparator()
     try:
         assert separator.command == [sys.executable, str(script)]
+    finally:
+        separator.close()
+
+
+# --------------------------------------------------------------------------
+# 日志设置要跟着 worker 一起过去
+# --------------------------------------------------------------------------
+
+
+ECHO_LOG_ENV_WORKER = """
+    import os
+
+    for raw in sys.stdin:
+        raw = raw.strip()
+        if not raw:
+            continue
+        request = json.loads(raw)
+        if request["cmd"] == "shutdown":
+            print(json.dumps({"id": request["id"], "ok": True}), flush=True)
+            break
+        print(
+            json.dumps(
+                {
+                    "id": request["id"],
+                    "ok": True,
+                    "log_level": os.environ.get("KARAKARA_LOG_LEVEL", ""),
+                    "log_file": os.environ.get("KARAKARA_LOG_FILE", ""),
+                }
+            ),
+            flush=True,
+        )
+"""
+
+
+def _log_env_of_worker(tmp_path: Path) -> dict[str, str]:
+    """起一个假 worker，把它看到的日志环境变量原样问回来。"""
+    script = write_fake_worker(tmp_path, ECHO_LOG_ENV_WORKER)
+    separator = SubprocessStemSeparator(worker_command(script))
+    try:
+        info = separator.info()
+    finally:
+        separator.close()
+    return {"log_level": info["log_level"], "log_file": info["log_file"]}
+
+
+@pytest.fixture
+def _clean_log_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("KARAKARA_LOG_LEVEL", raising=False)
+    monkeypatch.delenv("KARAKARA_LOG_FILE", raising=False)
+
+
+def test_worker_inherits_the_configured_logging_level_and_file(
+    tmp_path: Path, _clean_log_env: None
+) -> None:
+    """`--log-level` / `--log-file` 必须跟到 worker 进程里去。
+
+    否则 `-v` 只让父进程变啰嗦，worker 那边还是 INFO，排查到一半会断掉；而
+    「越跑越慢」那类问题恰恰只有 worker 侧的日志能说明白。
+    """
+    log_file = tmp_path / "run.log"
+    setup_logging("debug", log_file=log_file, stream=io.StringIO())
+
+    env = _log_env_of_worker(tmp_path)
+
+    assert env["log_level"] == "debug"
+    assert Path(env["log_file"]) == log_file
+
+
+def test_worker_gets_no_logging_env_without_setup(
+    tmp_path: Path, _clean_log_env: None
+) -> None:
+    """没配置过就不要凭空给 worker 塞日志变量。"""
+    env = _log_env_of_worker(tmp_path)
+
+    assert env == {"log_level": "", "log_file": ""}
+
+
+def test_explicit_extra_env_beats_the_inherited_logging(
+    tmp_path: Path, _clean_log_env: None
+) -> None:
+    """`extra_env` 是调用方最后的发言权，不能被默认的日志设置盖掉。"""
+    setup_logging("debug", stream=io.StringIO())
+    script = write_fake_worker(tmp_path, ECHO_LOG_ENV_WORKER)
+    separator = SubprocessStemSeparator(
+        worker_command(script), extra_env={"KARAKARA_LOG_LEVEL": "warning"}
+    )
+    try:
+        assert separator.info()["log_level"] == "warning"
     finally:
         separator.close()

@@ -5,6 +5,20 @@
 >
 > 早期条目按主题归并（当时的文档是「已修 + 已知问题」混排的），日期是它们进入仓库的时间。
 
+## 2026-09-25
+
+- **日志补成一套**。此前 `setup_logging()` 在 `parse_args` **之前**以硬编码级别调用，
+  于是级别根本调不动，`--log-file` 也不存在；四个 worker 脚本各写一份
+  `logging.basicConfig`，格式互不相同（`[worker]` / `[aligner]` / `[hfa]`），
+  父进程与 worker 的 stderr 混在同一个终端里分不清谁写的。
+  现在：stdout 与 stderr 的分工写死为「界面 / 诊断」（逐项失败也走诊断流），
+  三个入口共用 `--log-level` / `-v` / `--log-file`，每行带进程标签，
+  父进程把级别与日志文件通过 `KARAKARA_LOG_LEVEL` / `KARAKARA_LOG_FILE` 传给 worker，
+  两边的 `setup_*` 都改成幂等（重复配置不再累积 handler）。
+  worker 侧因为 import 不到包，格式串与环境变量名各存一份，由
+  `tests/test_worker_logging.py` 机械比对。现状见
+  [../current/logging.md](../current/logging.md)。
+
 ## 2026-09-24
 
 - **对齐服务「跑得越久越慢」**（`scripts/hubertfa_aligner_server.py`）。上游

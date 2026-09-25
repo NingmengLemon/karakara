@@ -39,7 +39,9 @@
 ## 与分离 worker 的协议
 
 `SubprocessStemSeparator` 用 **stdin/stdout 行分隔 JSON** 跟 worker 说话；stderr 直接继承给
-父进程（worker 日志与 Demucs 进度条从那里透出）。
+父进程（worker 日志与 Demucs 进度条从那里透出）。父进程还会把当前的日志级别与日志文件
+通过环境变量传给 worker，所以 `-v` / `--log-file` 覆盖整条链路；详见
+[logging.md](logging.md)。
 
 ```jsonc
 // 请求
@@ -97,7 +99,8 @@ CLI 只做参数解析与装配，逻辑都在包里，因此都能被直接测�
 | `karakara/paths.py` | 仓库内文件定位（worker 脚本路径等，一律绝对路径） |
 | `karakara/aligner/` | 对齐器契约与 HTTP `/align` 客户端（两个后端共用） |
 | `karakara/separator/` | 分离器契约与子进程 worker 适配 |
+| `karakara/logging.py` | 诊断日志的配置入口，以及传给 worker 的日志环境变量（见 [logging.md](logging.md)） |
 | `karakara/utils/` | 音频 IO、LRC 读写、语言判定、元数据过滤 |
 | `karakara/interactive.py` | 交互模式的文件对话框（tkinter，只在交互模式 import） |
-| `scripts/` | 跑在**独立环境**里的 worker 与服务（PEP 723 内联依赖） |
+| `scripts/` | 跑在**独立环境**里的 worker 与服务（PEP 723 内联依赖），日志配置共用 `scripts/worker_logging.py` |
 | `third_party/` | 上游代码的 git submodule（HubertFA；权重在 gitignored 的 `models/`） |

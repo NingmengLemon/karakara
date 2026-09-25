@@ -61,6 +61,7 @@ uv run --group gui python scripts/offset_gui.py song.lrc --audio song.flac
 | `--refine-collapsed-words` | 把零长度的词摊进其后的空隙（**推断值**，默认关闭） |
 | `--trim-line-tail` | 把每行的音频窗口裁到「人声结束 + 300ms」，免得行尾拖进间奏（默认关闭） |
 | `--metadata-filter`、`--strict-pairs` | 元数据行配置 / 要求所有 LRC 都有配对音频 |
+| `--log-level {debug,info,warning,error}`、`-v`、`--log-file` | 诊断日志的级别（默认 `info`）/ 等价于 `--log-level debug` / 再落一份到文件 |
 | `--dump-dir`、`--sep-work-dir` | 调试音频导出目录 / 分离中间产物目录 |
 | `--existing-byword-policy {realign,preserve}`、`--fail-fast` | 已有逐字标签的行怎么办 / 批处理遇错即停 |
 
@@ -84,6 +85,7 @@ uv run --group gui python scripts/offset_gui.py song.lrc --audio song.flac
 | 我想知道 | 去哪 |
 |---|---|
 | 数据怎么流动、worker 协议、代码布局 | [docs/current/pipeline.md](docs/current/pipeline.md) |
+| 输出分成哪几条通道、日志怎么调详略 | [docs/current/logging.md](docs/current/logging.md) |
 | 对齐契约、两个后端、零长度单元怎么处理 | [docs/current/aligner.md](docs/current/aligner.md) |
 | 时间轴偏了怎么办 | [docs/current/offset.md](docs/current/offset.md) |
 | 用图形工具调偏移、写回歌词 | [docs/current/offset-gui.md](docs/current/offset-gui.md) |

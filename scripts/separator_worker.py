@@ -71,6 +71,11 @@ import time
 from pathlib import Path
 from typing import Any
 
+# 日志配置与主程序共用一套格式（本文件跑在 PEP 723 的独立环境里，import 不到
+# karakara 包，所以只能按路径把 scripts/ 加进来）。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from worker_logging import add_log_file_argument, setup_worker_logging
+
 LOGGER = logging.getLogger("karakara.separator_worker")
 
 #: 项目根目录（本脚本位于 <root>/scripts/ 下），用于解析默认模型仓库。
@@ -286,7 +291,14 @@ class DemucsBackend:
             write_float_wav(out_path, data, sample_rate)
             written[name] = str(out_path)
 
-        return {"stems": written, "samplerate": sample_rate, "model": resolved_model}
+        return {
+            "stems": written,
+            "samplerate": sample_rate,
+            "model": resolved_model,
+            # 实际用上的设备（请求没给就是默认值）。父进程不读它，但它是
+            # 「到底跑在 CPU 还是 GPU 上」这个问题的直接答案。
+            "device": resolved_device,
+        }
 
     def info(self, model_dir: str | None) -> dict[str, Any]:
         resolved_dir = self._resolve_model_dir(model_dir)
@@ -372,6 +384,16 @@ def _handle(request: dict[str, Any], backend: DemucsBackend) -> dict[str, Any]:
         model_dir=request.get("model_dir"),
     )
     result["elapsed_s"] = round(time.perf_counter() - started, 3)
+    # 请求参数与耗时。`-v` 之前在这个 worker 上完全不起作用（一个 debug 调用都没有），
+    # 而「这一条为什么慢」「实际用的是哪个模型 / 设备」正是最常要问的。
+    LOGGER.debug(
+        "separated %s -> %s (model=%s device=%s) in %.1fs",
+        Path(str(audio)).name,
+        dest_dir,
+        result.get("model"),
+        result.get("device"),
+        result["elapsed_s"],
+    )
     return {"ok": True, **result}
 
 
@@ -448,12 +470,11 @@ def main(argv: list[str] | None = None) -> int:
         help="只打印后端信息后退出（自检用，不需要父进程）",
     )
     parser.add_argument("--verbose", "-v", action="store_true", help="调试日志")
+    add_log_file_argument(parser)
     args = parser.parse_args(argv)
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s [worker] %(name)s: %(message)s",
-        stream=sys.stderr,
+    setup_worker_logging(
+        "demucs", verbose=args.verbose, log_file=args.log_file, noisy=("av",)
     )
 
     model_dir = Path(args.model_dir) if args.model_dir else None

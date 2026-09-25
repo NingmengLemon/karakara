@@ -50,8 +50,10 @@ from __future__ import annotations
 import argparse
 import logging
 import shutil
+import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 import torch
@@ -59,6 +61,11 @@ import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 from qwen_asr import Qwen3ForcedAligner
+
+# 日志配置与主程序共用一套格式（本文件跑在 PEP 723 的独立环境里，import 不到
+# karakara 包，所以只能按路径把 scripts/ 加进来）。
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from worker_logging import add_log_file_argument, setup_worker_logging
 
 logger = logging.getLogger("karakara.aligner_server")
 
@@ -139,6 +146,7 @@ def align(
     is_batch = len(audios) > 1
     texts = _normalise_list(text, len(audios), "text")
     languages = _normalise_list(language, len(audios), "language")
+    started = time.perf_counter()
 
     tmp_paths: list[str] = []
     try:
@@ -181,6 +189,17 @@ def align(
         ]
         if not responses:
             raise HTTPException(status_code=500, detail="对齐器没有返回任何结果")
+
+        # 每次请求的耗时与规模。这一行是「服务是不是越跑越慢」的直接证据，
+        # 出问题时不至于只能靠猜（实测过一例，见 docs/records/）。
+        logger.debug(
+            "aligned %d clip(s), %d char(s) -> %d word(s) in %.0fms (language=%s)",
+            len(audios),
+            sum(len(t) for t in texts),
+            sum(len(r.words) for r in responses),
+            (time.perf_counter() - started) * 1000,
+            ",".join(languages),
+        )
 
         # 契约要点：单文件返回对象，多文件返回数组。
         return responses if is_batch else responses[0]
@@ -248,12 +267,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", default=str(MODEL_PATH), help="模型目录")
     parser.add_argument("--device", default=None, help="推理设备，如 cuda:0 / cpu")
     parser.add_argument("--verbose", "-v", action="store_true", help="调试日志")
+    add_log_file_argument(parser)
     args = parser.parse_args(argv)
 
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s [aligner] %(name)s: %(message)s",
-    )
+    setup_worker_logging("qwen3", verbose=args.verbose, log_file=args.log_file)
 
     model_path = Path(args.model)
     if not model_path.is_dir():
