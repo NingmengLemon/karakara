@@ -1,21 +1,19 @@
 """CLI 入口的装配与编排。
 
 逻辑本身住在包里（见 ``test_batch.py`` / ``test_aligner_backends.py``），这里只测
-``main.py`` 自己的职责：把参数解成包的入参、复用 worker、逐项回收资源。
+``karakara.cli`` 自己的职责：把参数解成包的入参、复用 worker、逐项回收资源。
 """
 
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Any
 
 import pytest
-
 from karakara import backends
+from karakara import cli as main_module
 from karakara.backends import ALIGNER_BACKENDS, SEPARATOR_BACKENDS
-
-_ROOT = Path(__file__).resolve().parent.parent
+from karakara.paths import REPO_ROOT as _ROOT
 
 
 def _write_pair(directory: Path, stem: str, suffix: str = ".flac") -> None:
@@ -87,7 +85,7 @@ def _aligner_args(**overrides: object) -> argparse.Namespace:
 
 
 def test_run_batch_reuses_workers_and_releases_after_each_job(
-    main_module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     _write_pair(tmp_path, "one")
     _write_pair(tmp_path, "two")
@@ -134,7 +132,7 @@ def test_run_batch_reuses_workers_and_releases_after_each_job(
 
 
 def test_run_batch_reports_failures_without_stopping(
-    main_module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """一个任务失败不该终止整批：退出码非 0、但其余任务照跑。"""
     _write_pair(tmp_path, "one")
@@ -170,7 +168,7 @@ def test_run_batch_reports_failures_without_stopping(
 
 
 def test_run_batch_closes_workers_even_when_every_job_fails(
-    main_module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """回归：`finally` 里的 close 必须执行。
 
@@ -208,7 +206,7 @@ def test_run_batch_closes_workers_even_when_every_job_fails(
 
 
 def test_run_batch_fail_fast_stops_but_still_closes_workers(
-    main_module: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """`--fail-fast`：第一个失败就停，后续任务不再尝试。
 
@@ -254,7 +252,7 @@ def test_run_batch_fail_fast_stops_but_still_closes_workers(
 # --------------------------------------------------------------------------
 
 
-def test_build_separator_uses_uv_script_for_demucs(main_module: Any) -> None:
+def test_build_separator_uses_uv_script_for_demucs() -> None:
     """默认后端走 uv 管理的独立环境，主环境的依赖里因此不需要 torch。"""
     separator = main_module.build_separator(_separator_args())
 
@@ -267,7 +265,7 @@ def test_build_separator_uses_uv_script_for_demucs(main_module: Any) -> None:
     )
 
 
-def test_build_separator_selects_audio_separator_backend(main_module: Any) -> None:
+def test_build_separator_selects_audio_separator_backend() -> None:
     separator = main_module.build_separator(
         _separator_args(
             separator_backend="audio-separator",
@@ -281,7 +279,7 @@ def test_build_separator_selects_audio_separator_backend(main_module: Any) -> No
     )
 
 
-def test_explicit_separator_cmd_wins_over_backend(main_module: Any) -> None:
+def test_explicit_separator_cmd_wins_over_backend() -> None:
     """显式命令优先级最高：便于接自有环境或远程 worker。"""
     separator = main_module.build_separator(
         _separator_args(
@@ -294,7 +292,7 @@ def test_explicit_separator_cmd_wins_over_backend(main_module: Any) -> None:
 
 
 def test_build_aligner_uses_the_backend_default_url(
-    main_module: Any, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     recorded: dict[str, object] = {}
 
@@ -315,7 +313,7 @@ def test_build_aligner_uses_the_backend_default_url(
 
 
 def test_build_aligner_turns_non_positive_timeout_into_none(
-    main_module: Any, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     recorded: dict[str, object] = {}
 
@@ -335,7 +333,7 @@ def test_build_aligner_turns_non_positive_timeout_into_none(
 
 
 def test_main_rejects_a_language_the_backend_lacks(
-    main_module: Any, capsys: pytest.CaptureFixture[str]
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """`hfa` 不支持 yue/ko：必须在开跑前以退出码 2 拦下，并指出能用的后端。
 
@@ -353,7 +351,7 @@ def test_main_rejects_a_language_the_backend_lacks(
 
 
 def test_main_accepts_the_same_language_on_qwen3(
-    main_module: Any, monkeypatch: pytest.MonkeyPatch
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """同一个语言在 qwen3 上不该被拦（拦的是能力，不是语言本身）。"""
     seen: list[argparse.Namespace] = []

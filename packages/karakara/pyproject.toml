@@ -1,0 +1,29 @@
+[project]
+name = "karakara"
+version = "0.1.0"
+description = "把「音频 + 行级 LRC」变成「词级逐字 LRC」"
+requires-python = "==3.12.*"
+dependencies = [
+    "av>=15.1.0",
+    "eval-type-backport>=0.3.0",
+    # "faster-whisper>=1.2.1",
+    # "funasr>=1.2.7",
+    "lemony-lrc-parser>=0.4.0b2,<0.5.0",
+    "numpy<2",
+    # "openai-whisper>=20250625",
+    # "phonemizer>=3.3.0",
+    "pydantic>=2.12.4",
+    "pypinyin>=0.55.0",
+    "regex>=2025.11.3",
+    "requests>=2.32.5",
+    "soundfile>=0.13.1",
+    "typing-extensions>=4.15.0",
+    "zhconv>=1.4.3",
+]
+
+[project.scripts]
+karakara = "karakara.cli:main"
+
+[tool.uv]
+# 与 workspace 里的图形包分开两个发行版，所以两边都要显式声明。
+package = true

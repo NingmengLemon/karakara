@@ -9,14 +9,13 @@ from typing import Literal
 import numpy as np
 import pytest
 import soundfile as sf
-from lemony_lrc_parser import Lyrics
-
 from karakara.aligner.abc import AbstractAligner, AlignedWord, LangCode
 from karakara.core import gen_kara
 from karakara.preprocess import AudioPreprocessConfig
 from karakara.separator.abc import AbstractStemSeparator
 from karakara.trim import TailTrimConfig
 from karakara.utils.metadata import MetadataFilter
+from lemony_lrc_parser import Lyrics
 
 #: 测试用的分离采样率。刻意取一个非默认值（不是 44100），这样"主进程到底有
 #: 没有从音轨文件读采样率"是能被测出来的。

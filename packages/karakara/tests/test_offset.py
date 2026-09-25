@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from lemony_lrc_parser import Lyrics
-from numpy.typing import NDArray
-
 from karakara.offset import (
     _build_lrc_presence_curve,
     _score_at_offset,
@@ -15,6 +12,8 @@ from karakara.offset import (
     score_vocal_activity,
 )
 from karakara.utils.metadata import MetadataFilter
+from lemony_lrc_parser import Lyrics
+from numpy.typing import NDArray
 
 RATE = 1000
 WINDOW_MS = 50.0

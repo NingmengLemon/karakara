@@ -7,13 +7,13 @@
 用法::
 
     # 歌词 + 音频（音频缺省时找同目录同名的）
-    uv run --group gui python scripts/offset_gui.py song.lrc --audio song.flac
-
-    # 只看波形/标记，不播放（没装 sounddevice 时的自动状态）
-    uv run --group gui python scripts/offset_gui.py song.lrc --audio song.flac
+    uv run --group gui karakara-gui song.lrc --audio song.flac
 
     # 起手就带一个初值（例如 CLI 提示的 --offset）
-    uv run --group gui python scripts/offset_gui.py song.lrc --offset -120
+    uv run --group gui karakara-gui song.lrc --offset -120
+
+    # 没装 sounddevice 时也能跑（只有播放不可用）
+    uv run --package karakara-gui --no-dev karakara-gui song.lrc --audio song.flac
 
 操作：空格播放/暂停、``停止``、``上一行``/``下一行``（或 ``[`` ``]``）、``,`` ``.`` 微调
 10ms、滚轮缩放、拖动平移、点画布定位、``循环本行`` 反复听当前行、``写回歌词文件`` 落地
@@ -28,12 +28,10 @@ import argparse
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT / "src"))
+from karakara.batch import AUDIO_SUFFIXES
+from karakara.logging import add_logging_arguments, setup_logging
 
-from karakara.batch import AUDIO_SUFFIXES  # noqa: E402
-from karakara.gui.session import OffsetSession, find_vocals  # noqa: E402
-from karakara.logging import add_logging_arguments, setup_logging  # noqa: E402
+from karakara_gui.session import OffsetSession, find_vocals
 
 
 def find_audio(lyrics_path: Path) -> Path | None:
@@ -50,6 +48,9 @@ def find_audio(lyrics_path: Path) -> Path | None:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
+        # prog 写死：argparse 缺省取 sys.argv[0]，`python -m karakara_gui` 时会渲染成
+        # "__main__.py"。
+        prog="karakara-gui",
         description="人工对照波形与歌词、调全局偏移、原地写回 LRC",
     )
     parser.add_argument("lyrics", type=Path, help="歌词文件（会被原地写回）")
@@ -135,7 +136,7 @@ def main(argv: list[str] | None = None) -> int:
             print("没有分离人声，波形用混音画（起唱点会看不清）")
     session.set_offset(args.offset)
 
-    from karakara.gui.app import OffsetApp, run_app  # 延迟到需要 GUI 时再 import
+    from karakara_gui.app import OffsetApp, run_app  # 延迟到需要 GUI 时再 import
 
     if args.selftest:
         import tkinter as tk

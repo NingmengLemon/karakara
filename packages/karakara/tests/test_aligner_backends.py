@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-
 from karakara import backends
+from karakara import cli as main_module
 from karakara.backends import (
     ALIGNER_BACKENDS,
     SEPARATOR_BACKENDS,
@@ -25,8 +25,7 @@ from karakara.backends import (
     resolve_aligner_url,
     resolve_timeout,
 )
-
-_ROOT = Path(__file__).resolve().parent.parent
+from karakara.paths import REPO_ROOT as _ROOT
 
 
 def _module_constant(script: str, name: str) -> Any:
@@ -124,7 +123,7 @@ def test_qwen3_registry_languages_are_all_mappable_by_the_client() -> None:
     assert not unmappable, f"登记表里有客户端映射不了的语言: {sorted(unmappable)}"
 
 
-def test_registry_languages_are_offered_by_the_cli(main_module: Any) -> None:
+def test_registry_languages_are_offered_by_the_cli() -> None:
     """登记表里的语言必须都是 `--aligner-language` 的可选值，否则等于摆设。"""
     offered = set(_language_choices(main_module))
     for name, backend in ALIGNER_BACKENDS.items():
@@ -132,9 +131,7 @@ def test_registry_languages_are_offered_by_the_cli(main_module: Any) -> None:
         assert not missing, f"{name} 声称支持但 CLI 选不到: {sorted(missing)}"
 
 
-def test_every_cli_language_choice_has_at_least_one_backend(
-    main_module: Any,
-) -> None:
+def test_every_cli_language_choice_has_at_least_one_backend() -> None:
     """反向检查：CLI 给的每个语言都得有后端能处理（`auto` 除外）。"""
     for language in _language_choices(main_module):
         if language == "auto":
@@ -144,7 +141,7 @@ def test_every_cli_language_choice_has_at_least_one_backend(
         )
 
 
-def test_default_backend_is_registered(main_module: Any) -> None:
+def test_default_backend_is_registered() -> None:
     """CLI 的默认后端必须真的在登记表里（help 里的默认值与实现不能脱节）。"""
     parser = main_module.build_parser()
     assert parser.get_default("aligner_backend") in ALIGNER_BACKENDS

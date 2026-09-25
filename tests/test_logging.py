@@ -16,10 +16,9 @@ import logging
 from collections.abc import Iterator
 from logging import DEBUG, INFO, WARNING
 from pathlib import Path
-from typing import Any
 
 import pytest
-
+from karakara import cli as main_module
 from karakara import logging as klogging
 from karakara.logging import (
     ENV_FILE,
@@ -30,6 +29,7 @@ from karakara.logging import (
     setup_logging,
     worker_env,
 )
+from karakara_gui import cli as offset_gui_module
 
 _LOGGERS = ("karakara.core", "torch")
 
@@ -247,13 +247,11 @@ def test_unknown_level_is_rejected_by_argparse() -> None:
 
 
 @pytest.mark.parametrize("entry", ["main", "offset_gui"])
-def test_every_entry_point_offers_the_same_logging_switches(
-    entry: str, main_module: Any, offset_gui_module: Any
-) -> None:
+def test_every_entry_point_offers_the_same_logging_switches(entry: str) -> None:
     """两个入口的日志开关必须一致。
 
     它们的定义共用 `add_logging_arguments`，但「有没有调用它」只能这样查：
-    漏掉的那个入口在图形界面下根本看不到 stderr，出了问题会毫无线索。
+    漏掉的那个入口（图形界面下根本看不到 stderr）出了问题会毫无线索。
     """
     module = main_module if entry == "main" else offset_gui_module
     parser = module.build_parser()

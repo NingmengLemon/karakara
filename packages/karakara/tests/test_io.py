@@ -7,9 +7,8 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from numpy.typing import NDArray
-
 from karakara.utils.io import load_audio_native, save_audio
+from numpy.typing import NDArray
 
 
 def _stereo(seconds: float = 0.05, sr: int = 8000) -> NDArray[np.float32]:

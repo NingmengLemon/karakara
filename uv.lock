@@ -8,6 +8,13 @@ supported-markers = [
     "sys_platform == 'win32'",
 ]
 
+[manifest]
+members = [
+    "karakara",
+    "karakara-gui",
+    "karakara-workspace",
+]
+
 [[package]]
 name = "accelerate"
 version = "1.12.0"
@@ -584,7 +591,7 @@ wheels = [
 [[package]]
 name = "karakara"
 version = "0.1.0"
-source = { editable = "." }
+source = { editable = "packages/karakara" }
 dependencies = [
     { name = "av" },
     { name = "eval-type-backport" },
@@ -597,6 +604,54 @@ dependencies = [
     { name = "soundfile" },
     { name = "typing-extensions" },
     { name = "zhconv" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "av", specifier = ">=15.1.0" },
+    { name = "eval-type-backport", specifier = ">=0.3.0" },
+    { name = "lemony-lrc-parser", specifier = ">=0.4.0b2,<0.5.0", index = "https://pypi.org/simple" },
+    { name = "numpy", specifier = "<2" },
+    { name = "pydantic", specifier = ">=2.12.4" },
+    { name = "pypinyin", specifier = ">=0.55.0" },
+    { name = "regex", specifier = ">=2025.11.3" },
+    { name = "requests", specifier = ">=2.32.5" },
+    { name = "soundfile", specifier = ">=0.13.1" },
+    { name = "typing-extensions", specifier = ">=4.15.0" },
+    { name = "zhconv", specifier = ">=1.4.3" },
+]
+
+[[package]]
+name = "karakara-gui"
+version = "0.1.0"
+source = { editable = "packages/karakara-gui" }
+dependencies = [
+    { name = "karakara" },
+    { name = "lemony-lrc-parser" },
+    { name = "numpy" },
+]
+
+[package.optional-dependencies]
+playback = [
+    { name = "sounddevice" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "karakara", editable = "packages/karakara" },
+    { name = "lemony-lrc-parser", specifier = ">=0.4.0b2,<0.5.0", index = "https://pypi.org/simple" },
+    { name = "numpy", specifier = "<2" },
+    { name = "sounddevice", marker = "extra == 'playback'", specifier = ">=0.5.1" },
+]
+provides-extras = ["playback"]
+
+[[package]]
+name = "karakara-workspace"
+version = "0.0.0"
+source = { virtual = "." }
+dependencies = [
+    { name = "karakara" },
+    { name = "karakara-gui" },
 ]
 
 [package.dev-dependencies]
@@ -622,17 +677,8 @@ qwenaligner = [
 
 [package.metadata]
 requires-dist = [
-    { name = "av", specifier = ">=15.1.0" },
-    { name = "eval-type-backport", specifier = ">=0.3.0" },
-    { name = "lemony-lrc-parser", specifier = ">=0.4.0b2,<0.5.0", index = "https://pypi.org/simple" },
-    { name = "numpy", specifier = "<2" },
-    { name = "pydantic", specifier = ">=2.12.4" },
-    { name = "pypinyin", specifier = ">=0.55.0" },
-    { name = "regex", specifier = ">=2025.11.3" },
-    { name = "requests", specifier = ">=2.32.5" },
-    { name = "soundfile", specifier = ">=0.13.1" },
-    { name = "typing-extensions", specifier = ">=4.15.0" },
-    { name = "zhconv", specifier = ">=1.4.3" },
+    { name = "karakara", editable = "packages/karakara" },
+    { name = "karakara-gui", editable = "packages/karakara-gui" },
 ]
 
 [package.metadata.requires-dev]

@@ -1,4 +1,4 @@
-"""`karakara.gui.lrctext` 的已知答案测试。
+"""`karakara_gui.lrctext` 的已知答案测试。
 
 这一层决定「原地写回」会不会毁掉用户的歌词文件，所以断言要钉死两件事：
 **只有时间戳的数字变了**，以及**小数位数不会被悄悄砍掉精度**。
@@ -7,8 +7,7 @@
 from __future__ import annotations
 
 import pytest
-
-from karakara.gui.lrctext import iter_timetags, shift_lrc_text
+from karakara_gui.lrctext import iter_timetags, shift_lrc_text
 
 SAMPLE = """[ti:测试]
 [ar:某人]

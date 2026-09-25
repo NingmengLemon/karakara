@@ -16,11 +16,11 @@
 - 逐项的失败（`FAILED <文件>: <原因>`）走诊断流，不走界面流。它是排查依据，
   本来就该和级别、文件一起被控制；`--log-level debug` 时还会带上完整回溯。
 - 用 `2>` 把诊断流重定向到文件也可以。`--log-file` 多出来的是：不用记住这件事、
-  以及图形界面下没有终端可看（`scripts/offset_gui.py` 的 stderr 平时根本不可见）。
+  以及图形界面下没有终端可看（`karakara-gui` 的 stderr 平时根本不可见）。
 
 ## 开关
 
-三个入口（`main.py`、`scripts/offset_gui.py`，以及四个 worker 脚本）共用同一份定义，
+三个入口（`karakara`、`karakara-gui`，以及四个 worker 脚本）共用同一份定义，
 所以选项集合永远一致。
 
 | 开关 | 作用 |
@@ -48,8 +48,8 @@
 
 | 标签 | 谁 |
 |---|---|
-| `main` | `main.py` |
-| `gui` | `scripts/offset_gui.py` |
+| `main` | `karakara`（`karakara.cli`） |
+| `gui` | `karakara-gui`（`karakara_gui.cli`） |
 | `demucs` / `audio-sep` | 两个分离 worker |
 | `hfa` / `qwen3` | 两个对齐服务 |
 
@@ -66,7 +66,7 @@
 
 方向与优先级：
 
-- `main.py` 拉起分离 worker 时**自动**把当前的级别与日志文件传过去。所以
+- `karakara` 拉起分离 worker 时**自动**把当前的级别与日志文件传过去。所以
   `-v`、`--log-file` 是覆盖整条链路的，不是只管父进程。
 - **父进程没配置过就什么都不传**，不会凭空塞一个默认值进子进程。
 - 手动起对齐服务时可以自己指定：`--log-file` 或直接设这两个环境变量
@@ -78,11 +78,12 @@
 
 | 位置 | 谁用 |
 |---|---|
-| `src/karakara/logging.py` | 主程序与图形工具（`setup_logging`、`add_logging_arguments`、`worker_env`） |
+| `packages/karakara/src/karakara/logging.py` | 核心与图形工具（`setup_logging`、`add_logging_arguments`、`worker_env`） |
 | `scripts/worker_logging.py` | 四个 worker / 服务脚本（`setup_worker_logging`、`add_log_file_argument`） |
 
-worker 脚本由 `uv run --script` 在自己的环境里运行，那个环境没有本仓库的包，
-所以格式串与两个环境变量名**只能再写一份**。`tests/test_worker_logging.py` 机械比对
+worker 由 `uv run --script` 在自己的环境里运行（PEP 723 内联依赖），那个环境没有
+`karakara` 这个包，所以格式串与两个环境变量名**只能再写一份**。
+`tests/test_worker_logging.py` 机械比对
 两边的一致性，以及「每个 worker 脚本都接上了这套配置」；漂移了测试会红，而不是等到
 看日志时才发现两边格式对不上。
 

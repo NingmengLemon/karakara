@@ -20,9 +20,9 @@ uv run --script scripts/hubertfa_aligner_server.py --preload
 uv run --script scripts/qwen3aligner_server.py
 
 # 主程序：地址按后端缺省，也可以直接指地址
-uv run main.py -l song.lrc -a song.flac
-uv run main.py -l song.lrc -a song.flac --aligner-backend qwen3
-uv run main.py -l song.lrc -a song.flac --aligner-url http://other-host:9000
+uv run karakara -l song.lrc -a song.flac
+uv run karakara -l song.lrc -a song.flac --aligner-backend qwen3
+uv run karakara -l song.lrc -a song.flac --aligner-url http://other-host:9000
 ```
 
 两个后端的**能力差异会写进登记表**：`--aligner-language` 的选项是两个后端语言集合的并集

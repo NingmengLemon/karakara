@@ -5,6 +5,30 @@
 >
 > 早期条目按主题归并（当时的文档是「已修 + 已知问题」混排的），日期是它们进入仓库的时间。
 
+## 2026-09-25（包结构）
+
+- **仓库改成 uv workspace 管理的 monorepo**。此前根目录就是 `karakara` 这个包
+  （`src/` + 根 `main.py`），图形工具塞在 `karakara/gui/` 里却靠 `scripts/offset_gui.py`
+  拉起，两者共享一套依赖与一个入口约定，边界只存在于文档里。现在：
+
+  | 位置 | 是什么 |
+  |---|---|
+  | `packages/karakara/` | 核心发行版，CLI 是 `karakara/cli.py`，命令名 `karakara` |
+  | `packages/karakara-gui/` | 图形工具发行版，导入名 `karakara_gui`，命令名 `karakara-gui` |
+  | 根 `pyproject.toml` | 虚拟根（`package = false`），只管工作区与工具配置 |
+
+  图形工具**改了导入名**（`karakara.gui` → `karakara_gui`）而不是继续占 `karakara/` 的
+  子目录：两个发行版各往同一个目录里塞东西会让 editable 安装互相打架。
+- **测试跟着包走**：`packages/*/tests/` 放各包自己的测试，根 `tests/` 只留仓库级检查
+  （文档链接、入口一致性、worker 脚本契约）。共用夹具因此移到仓库根 `conftest.py`
+  （pytest 只加载从 rootdir 到测试文件路径上的 conftest），顺带删掉了「按路径加载
+  `main.py`」的那套 hack，CLI 与图形入口现在都是正常 import。
+- **`metadata_filter.toml` 的定位收进 `paths.repo_file`**：以前是相对 `main.py` 所在目录，
+  现在它是仓库里的可编辑配置，按仓库根定位（`scripts/compare_separators.py` 那个
+  CWD 相对的默认值也一并修掉）。
+- **补一条文档闸门**：现状文档与 README 里再出现 `main.py` / `scripts/offset_gui.py`
+  就报错。这类「文档还在教旧命令」的问题不会让任何测试变红，只会让人照着做然后失败。
+
 ## 2026-09-25
 
 - **日志补成一套**。此前 `setup_logging()` 在 `parse_args` **之前**以硬编码级别调用，

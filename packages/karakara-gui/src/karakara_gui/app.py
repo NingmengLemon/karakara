@@ -4,8 +4,8 @@
 
 * **只做一件事**：让「歌词标记」和「波形上人声出现的位置」对上，然后把偏移写回文件。
   对齐本身、分离、生成逐字产物仍然由 CLI 与两个 worker 负责，这里不重复它们。
-* 逻辑都在 :mod:`karakara.gui.session` / :mod:`karakara.gui.peaks` /
-  :mod:`karakara.gui.lrctext` 里，本模块只负责画和收事件，因此可以在没有显示器的
+* 逻辑都在 :mod:`karakara_gui.session` / :mod:`karakara_gui.peaks` /
+  :mod:`karakara_gui.lrctext` 里，本模块只负责画和收事件，因此可以在没有显示器的
   环境里把逻辑测完。
 * 播放是**可选能力**：没有 ``sounddevice`` 或没有输出设备时只禁用播放按钮，
   波形与偏移照常可用。
@@ -19,9 +19,9 @@ from logging import getLogger
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-from karakara.gui.peaks import peaks_for_range
-from karakara.gui.player import AudioPlayer
-from karakara.gui.session import AudioTrack, OffsetSession, SaveReport
+from karakara_gui.peaks import peaks_for_range
+from karakara_gui.player import AudioPlayer
+from karakara_gui.session import AudioTrack, OffsetSession, SaveReport
 
 logger = getLogger(__name__)
 

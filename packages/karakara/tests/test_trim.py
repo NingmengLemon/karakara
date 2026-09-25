@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
 from karakara.offset import detect_last_vocal_activity
 from karakara.trim import TailTrimConfig, trim_window_end
 

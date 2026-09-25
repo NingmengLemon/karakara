@@ -3,7 +3,7 @@
 这一层刻意**不 import 任何 GUI 库**，因为「写回用户的歌词文件」是这里最容易出事、
 也最值得单测的部分：
 
-* 只动时间戳的数字（见 :mod:`karakara.gui.lrctext`），其余字节原样保留；
+* 只动时间戳的数字（见 :mod:`karakara_gui.lrctext`），其余字节原样保留；
 * 写回是**原子替换**（先写同目录临时文件再 ``os.replace``），中途失败不会留下半截文件；
 * 写回前把**本次写入之前**的内容复制成 ``<文件名>.bak``，等于一次撤销；
 * 编码按原文件来（UTF-8 / GB18030 / CP932 依次严格试解），写回时用同一个编码，
@@ -18,13 +18,13 @@ from logging import getLogger
 from pathlib import Path
 
 import numpy as np
+from karakara.paths import REPO_ROOT
+from karakara.utils.io import load_audio_native
 from lemony_lrc_parser import Lyrics
 from numpy.typing import NDArray
 
-from karakara.gui.lrctext import shift_lrc_text
-from karakara.gui.peaks import DEFAULT_BUCKET_MS, PeakEnvelope, compute_peaks
-from karakara.paths import REPO_ROOT
-from karakara.utils.io import load_audio_native
+from karakara_gui.lrctext import shift_lrc_text
+from karakara_gui.peaks import DEFAULT_BUCKET_MS, PeakEnvelope, compute_peaks
 
 logger = getLogger(__name__)
 

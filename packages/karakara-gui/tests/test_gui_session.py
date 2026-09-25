@@ -1,4 +1,4 @@
-"""`karakara.gui.session` 的测试：写回必须安全。
+"""`karakara_gui.session` 的测试：写回必须安全。
 
 重点不是「能不能写」，而是**写坏的可能性**：累加平移、留下半截文件、把 GBK 悄悄转成
 UTF-8、把 .bak 覆盖掉。每条都用手算得出的输入输出钉住。
@@ -11,8 +11,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
-
-from karakara.gui.session import (
+from karakara_gui.session import (
     OffsetSession,
     decode_lrc_bytes,
     load_track,

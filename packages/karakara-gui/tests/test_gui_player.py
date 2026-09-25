@@ -1,4 +1,4 @@
-"""`karakara.gui.player` 的测试：注入一个假的 sounddevice，手工驱动回调。
+"""`karakara_gui.player` 的测试：注入一个假的 sounddevice，手工驱动回调。
 
 播放器的窗口/循环/定位逻辑不该只在有声卡的机器上才被验证，所以这里把 ``sd`` 换掉，
 直接调用输出回调检查填进去的样本。样本值就等于它的采样序号（0..999），
@@ -11,9 +11,8 @@ from typing import Any
 
 import numpy as np
 import pytest
-
-from karakara.gui import player as player_module
-from karakara.gui.player import AudioPlayer
+from karakara_gui import player as player_module
+from karakara_gui.player import AudioPlayer
 
 RATE = 1000  # 1kHz：1ms = 1 个采样
 TOTAL = 1000

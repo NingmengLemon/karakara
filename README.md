@@ -17,6 +17,7 @@
 ## 跑起来
 
 需要 `uv`、一块能跑 Demucs 的机器（CPU 也行，慢），以及对齐服务要用的模型。
+仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好两个包。
 
 ```bash
 # ① 起对齐服务（默认后端 hfa → 127.0.0.1:8788）
@@ -25,10 +26,10 @@ uv run --script scripts/hubertfa_aligner_server.py --preload
 #   git submodule update --init third_party/HubertFA   （模型来源见 models/aligner/HubertFA/SOURCE.md）
 
 # ② 单文件
-uv run main.py -l song.lrc -a song.flac -o song.kara.lrc
+uv run karakara -l song.lrc -a song.flac -o song.kara.lrc
 
 # ③ 批量：递归找同目录同名的 lrc/音频对；配不上对的 LRC 跳过并汇总
-uv run main.py --batch-dir /path/to/album --output-dir /path/to/out
+uv run karakara --batch-dir /path/to/album --output-dir /path/to/out
 ```
 
 分离 worker 与服务都可以单独自检，不需要主程序：
@@ -41,10 +42,10 @@ uv run --script scripts/separator_worker_audio_separator.py --list-models
 时间轴整体偏了（自动估计不可靠、需要人工判断），用图形工具对照波形调偏移并写回歌词：
 
 ```bash
-uv run --group gui python scripts/offset_gui.py song.lrc --audio song.flac
+uv run --group gui karakara-gui song.lrc --audio song.flac
 ```
 
-`uv run main.py --help` 是完整的开关清单。
+`uv run karakara --help` 是完整的开关清单。
 
 ## 常用开关
 
@@ -98,12 +99,22 @@ uv run --group gui python scripts/offset_gui.py song.lrc --audio song.flac
 ## 开发
 
 ```bash
+uv sync                        # 把两个工作区成员装进根 .venv（editable）
 uv run ruff check . && uv run ruff format --check .
 uv run ty check
 uv run pytest                  # 需要模型/GPU 的用例默认跳过，见 pytest.ini 的 integration 标记
 ```
 
-仓库没有 CI，这四件事都是手动跑。
+仓库没有 CI，这几件事都是手动跑。代码分两个包，测试跟着包走：
+
+| 位置 | 内容 |
+|---|---|
+| `packages/karakara/` | 核心：流水线、后端客户端、CLI（`uv run karakara`） |
+| `packages/karakara-gui/` | 图形工具（`uv run --group gui karakara-gui`） |
+| `tests/` | 仓库级检查：文档链接、入口一致性、worker 脚本契约 |
+| `scripts/`、`third_party/`、`models/`、`samples/`、`docs/` | 跑在独立环境里的 worker、上游代码、模型、样本、文档 |
+
+为什么这么分、每个包的环境从哪来，见 [docs/current/environments.md](docs/current/environments.md)。
 
 ## 参考资料
 

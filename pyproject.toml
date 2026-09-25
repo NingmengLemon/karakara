@@ -1,31 +1,80 @@
 [project]
-name = "karakara"
-version = "0.1.0"
-description = "Add your description here"
-readme = "README.md"
-dependencies = [
-    "av>=15.1.0",
-    "eval-type-backport>=0.3.0",
-    # "faster-whisper>=1.2.1",
-    # "funasr>=1.2.7",
-    "lemony-lrc-parser>=0.4.0b2,<0.5.0",
-    "numpy<2",
-    # "openai-whisper>=20250625",
-    # "phonemizer>=3.3.0",
-    "pydantic>=2.12.4",
-    "pypinyin>=0.55.0",
-    "regex>=2025.11.3",
-    "requests>=2.32.5",
-    "soundfile>=0.13.1",
-    "typing-extensions>=4.15.0",
-    "zhconv>=1.4.3",
-]
+name = "karakara-workspace"
+version = "0.0.0"
+description = "karakara 的 monorepo 根：只管工作区与工具配置，本身不分发"
 requires-python = "==3.12.*"
+# 虚拟根：把要**一起开发**的成员列出来，`uv sync` 才会把它们装进根 .venv。
+# 那几个重环境的 worker 不是 workspace 成员（它们各自需要独立的 lock 与 .venv），
+# 见 docs/current/environments.md。
+dependencies = ["karakara", "karakara-gui"]
+
+[tool.uv.workspace]
+members = ["packages/*"]
+
+[tool.uv.sources]
+karakara = { workspace = true }
+karakara-gui = { workspace = true }
+# 这个 beta 只发在 PyPI，镜像站没有；索引是 explicit 的，必须在这里显式引用。
+# workspace 根上的 sources 对所有成员生效，成员不用各写一份。
+lemony_lrc_parser = { index = "pypi" }
+
+[tool.uv]
+package = false
+environments = ["sys_platform == 'win32'"]
+
+[[tool.uv.index]]
+name = "ustc"
+url = "https://mirrors.ustc.edu.cn/pypi/simple"
+default = true
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+
+explicit = true
+[[tool.uv.index]]
+name = "pytorch_cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch_cu118"
+url = "https://download.pytorch.org/whl/cu118"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch_cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[[tool.uv.index]]
+name = "pytorch_cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[dependency-groups]
+dev = [
+    "ipykernel>=6.31.0",
+    "modelscope>=1.35.3",
+    "pytest>=8.4.2",
+    "pytest-asyncio>=1.2.0",
+    "pytest-cov>=7.0.0",
+    "ruff>=0.15.8",
+    # 放在 dev 里是为了让 ty 能解析 `karakara_gui.player` 的 import；
+    # 运行时它通过 karakara-gui 的 playback extra 或下面的 gui 组给。
+    "sounddevice>=0.5.1",
+    "ty>=0.0.80",
+    "types-requests>=2.32.4.20250913",
+]
+qwenaligner = ["fastapi>=0.135.3", "pydantic>=2.12.4", "qwen-asr>=0.0.6"]
+# 图形工具（`uv run karakara-gui`）用：tkinter 是标准库，只有播放需要额外依赖。
+# 缺这个包时 GUI 仍能看波形、调偏移、写回，只是不能出声。
+gui = ["sounddevice>=0.5.1"]
 
 [tool.ty.src]
-# 这四个脚本**故意**运行在自己的虚拟环境里（PEP 723 内联依赖，见各脚本头部），
+# 这几个脚本**故意**运行在自己的虚拟环境里（PEP 723 内联依赖，见各脚本头部），
 # 它们 import 的 torch / demucs / librosa / fastapi / qwen_asr / audio_separator
-# 本来就不属于主环境。拿主环境的依赖集合去检查它们只会得到一堆
+# 本来就不属于根环境。拿根环境的依赖集合去检查它们只会得到一堆
 # unresolved-import，把真正的类型错误淹掉。
 exclude = [
     "scripts/separator_worker.py",
@@ -85,63 +134,3 @@ extend-immutable-calls = [
     "fastapi.Body",
     "fastapi.Path",
 ]
-
-
-[tool.uv.sources]
-lemony_lrc_parser = { index = "pypi" }
-
-[[tool.uv.index]]
-name = "ustc"
-url = "https://mirrors.ustc.edu.cn/pypi/simple"
-default = true
-
-[[tool.uv.index]]
-name = "pypi"
-url = "https://pypi.org/simple"
-
-explicit = true
-[[tool.uv.index]]
-name = "pytorch_cpu"
-url = "https://download.pytorch.org/whl/cpu"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch_cu118"
-url = "https://download.pytorch.org/whl/cu118"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch_cu126"
-url = "https://download.pytorch.org/whl/cu126"
-explicit = true
-
-[[tool.uv.index]]
-name = "pytorch_cu130"
-url = "https://download.pytorch.org/whl/cu130"
-explicit = true
-
-[dependency-groups]
-dev = [
-    "ipykernel>=6.31.0",
-    "modelscope>=1.35.3",
-    "pytest>=8.4.2",
-    "pytest-asyncio>=1.2.0",
-    "pytest-cov>=7.0.0",
-    "ruff>=0.15.8",
-    # 放在 dev 里是为了让 ty 能解析 `karakara.gui.player` 的 import；
-    # 运行时它属于下面的 gui 组（GUI 是可选入口，主程序不需要它）。
-    "sounddevice>=0.5.1",
-    "ty>=0.0.80",
-    "types-requests>=2.32.4.20250913",
-]
-qwenaligner = ["fastapi>=0.135.3", "pydantic>=2.12.4", "qwen-asr>=0.0.6"]
-# 图形工具（`scripts/offset_gui.py`）用：tkinter 是标准库，只有播放需要额外依赖。
-# 缺这个包时 GUI 仍能看波形、调偏移、写回，只是不能出声。
-gui = ["sounddevice>=0.5.1"]
-
-[tool.uv]
-package = true
-# 音轨分离（Demucs 等）与对齐模型都跑在独立进程/独立环境里：
-# scripts/separator_worker.py 与 scripts/qwen3aligner_server.py 通过 PEP 723
-# 内联依赖由 `uv run --script` 准备环境，因此主环境不需要 torch。
-environments = ["sys_platform == 'win32'"]

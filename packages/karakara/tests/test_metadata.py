@@ -7,7 +7,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
-
+from karakara.paths import repo_file
 from karakara.utils.metadata import MetadataFilter
 
 # ===========================================================================
@@ -611,7 +611,7 @@ class TestFromFile:
 
 
 def repo_filter() -> MetadataFilter:
-    path = Path(__file__).resolve().parent.parent / "metadata_filter.toml"
+    path = repo_file("metadata_filter.toml")
     return MetadataFilter.from_file(path)
 
 
@@ -740,7 +740,7 @@ class TestShippedConfigInvariants:
         """
         import tomllib
 
-        path = Path(__file__).resolve().parent.parent / "metadata_filter.toml"
+        path = repo_file("metadata_filter.toml")
         data = tomllib.loads(path.read_text(encoding="utf-8"))
         patterns: list[str] = list(data.get("custom", {}).get("patterns", []))
         assert patterns, "仓库配置里应当有自定义模式"

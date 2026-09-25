@@ -1,4 +1,4 @@
-"""`karakara.gui.peaks` 的已知答案测试。
+"""`karakara_gui.peaks` 的已知答案测试。
 
 包络是「时间 ↔ 像素」换算的地基，所以用**手算就能得出答案**的合成信号来钉：
 一段满幅、一段静音、一段半幅，桶边界与聚合列都必须落在预期值上。
@@ -8,8 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
-from karakara.gui.peaks import compute_peaks, peaks_for_range
+from karakara_gui.peaks import compute_peaks, peaks_for_range
 
 RATE = 1000  # 1kHz：1ms 正好 1 个采样，桶边界好算
 

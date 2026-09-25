@@ -3,6 +3,8 @@
 这里刻意保留三样东西：参数解析器、两个运行模式（单文件/批处理）的**编排**、
 以及仓库自带配置文件的定位。真正的逻辑（发现配对、跑一组输入、后端登记表、
 文件对话框）都在包本体里，可以被直接测试。
+
+命令名 ``karakara``（``[project.scripts]``），也可以用 ``python -m karakara``。
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from karakara.batch import (
 )
 from karakara.interactive import ask_for_input_file, ask_for_output_path
 from karakara.logging import add_logging_arguments, setup_logging
+from karakara.paths import repo_file
 from karakara.preprocess import AudioPreprocessConfig
 from karakara.separator import SubprocessStemSeparator
 from karakara.trim import TailTrimConfig
@@ -36,9 +39,9 @@ from karakara.utils.metadata import MetadataFilter
 
 logger = getLogger(__name__)
 
-#: 仓库自带的元数据过滤配置。刻意相对**本文件**定位而不是 CWD，
-#: 否则从别的目录运行就会去找那个目录下的同名文件（然后 FileNotFoundError）。
-_DEFAULT_METADATA_FILTER = Path(__file__).resolve().parent / "metadata_filter.toml"
+#: 仓库自带的元数据过滤配置。它是**仓库里的可编辑配置**，不是包数据，所以按仓库根
+#: 定位（走 `paths.repo_file`），而不是 CWD，也不是包目录。
+_DEFAULT_METADATA_FILTER = repo_file("metadata_filter.toml")
 
 
 def _describe(descriptions: Iterable[str]) -> str:
@@ -49,6 +52,9 @@ def _describe(descriptions: Iterable[str]) -> str:
 def build_parser() -> argparse.ArgumentParser:
     """构建命令行参数解析器。"""
     parser = argparse.ArgumentParser(
+        # prog 写死：argparse 缺省取 sys.argv[0]，`python -m karakara` 时会渲染成
+        # "__main__.py"，与命令行上的 `karakara` 看起来像两个程序。
+        prog="karakara",
         description="Karaoke lyrics alignment tool — 根据音频和行级 LRC 歌词生成词级逐字歌词",
     )
     input_group = parser.add_mutually_exclusive_group()
@@ -444,7 +450,3 @@ def main(argv: list[str] | None = None) -> None:
     if args.batch_dir is not None:
         raise SystemExit(run_batch(args))
     raise SystemExit(run_single(args))
-
-
-if __name__ == "__main__":
-    main()

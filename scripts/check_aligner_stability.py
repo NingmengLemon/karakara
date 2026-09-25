@@ -45,16 +45,14 @@ from __future__ import annotations
 import argparse
 import json
 import statistics
-import sys
 import tempfile
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
 from karakara import backends
 from karakara.aligner import HttpAligner
 from karakara.core import _line_sample_range
+from karakara.paths import repo_file
 from karakara.separator import SubprocessStemSeparator
 from karakara.typ import NpAudioData
 from karakara.utils.io import load_audio, save_audio
@@ -69,9 +67,7 @@ DEFAULT_FRAME_MS = 10.0
 DEFAULT_MAX_LINES = 20
 DEFAULT_OUT_DIR = Path("tmp/perturbation")
 DEFAULT_SEPARATOR_MODEL = "UVR_Demucs_Model_1"
-DEFAULT_METADATA_FILTER = (
-    Path(__file__).resolve().parent.parent / "metadata_filter.toml"
-)
+DEFAULT_METADATA_FILTER = repo_file("metadata_filter.toml")
 
 
 # --------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 # 偏移对照工具（GUI）
 
-`scripts/offset_gui.py`。它解决一件事：**这份歌词整体偏了多少**。左边是波形（人声在什么时候
-进来），右边是歌词每行的起点，挪到对得上，然后写回歌词文件。
+`karakara-gui`（代码在 `packages/karakara-gui`）。它解决一件事：**这份歌词整体偏了多少**。
+左边是波形（人声在什么时候进来），右边是歌词每行的起点，挪到对得上，然后写回歌词文件。
 
 它**不**做分离、不做对齐、不生成逐字产物，也不处理逐行漂移（那需要重新对齐，属于 CLI 的活）。
 
@@ -13,17 +13,17 @@
 
 ```bash
 # 歌词 + 音频（音频缺省时自动找同目录同名的 wav/mp3/flac/m4a）
-uv run --group gui python scripts/offset_gui.py song.lrc --audio song.flac
+uv run --group gui karakara-gui song.lrc --audio song.flac
 
 # 带分离人声（推荐）：混音波形几乎铺满全曲，看不出起唱点
-uv run --group gui python scripts/offset_gui.py song.lrc --audio song.flac \
+uv run --group gui karakara-gui song.lrc --audio song.flac \
   --vocals tmp/perturbation/song_vocals.wav
 
 # 起手就带一个初值（例如 CLI 提示的那个 --offset）
-uv run --group gui python scripts/offset_gui.py song.lrc --offset -120
+uv run --group gui karakara-gui song.lrc --offset -120
 
 # 只建窗口画一帧就退出（自检，不需要人工介入）
-uv run --group gui python scripts/offset_gui.py song.lrc --audio song.flac --selftest
+uv run --group gui karakara-gui song.lrc --audio song.flac --selftest
 ```
 
 `--vocals` 缺省时会自动找：音频同目录的 `<名字>_vocals.wav` / `<名字>.vocals.wav` /
@@ -61,18 +61,23 @@ uv run --group gui python scripts/offset_gui.py song.lrc --audio song.flac --sel
 
 ## 依赖边界
 
-`tkinter` 是标准库；只有**播放**需要 `sounddevice`，它在 `gui` 依赖组里
-（`uv run --group gui ...`）。缺这个包或机器没有输出设备时，界面会在顶栏写明原因，
+`tkinter` 是标准库；只有**播放**需要 `sounddevice`。它在开发环境里由仓库根的 `gui`
+依赖组提供（`uv run --group gui karakara-gui ...`），对单独安装这个包的人则是
+`karakara-gui[playback]` 这个 extra。缺这个包或机器没有输出设备时，界面会在顶栏写明原因，
 禁用播放按钮，波形、缩放、偏移、写回全部照常可用。
 
 ## 实现位置
 
+它是**独立的发行版** `packages/karakara-gui`，导入名 `karakara_gui`（不占 `karakara`
+的子目录：两个发行版各往 `karakara/` 里塞东西会让 editable 安装互相打架）。
+
 | 模块 | 职责 |
 |---|---|
-| `karakara/gui/peaks.py` | 波形包络与「时间 ↔ 像素」聚合（纯 numpy） |
-| `karakara/gui/lrctext.py` | 文本级时间戳平移（原地写回的地基） |
-| `karakara/gui/session.py` | 会话状态、音频载入、安全写回（不 import GUI 库） |
-| `karakara/gui/player.py` | 播放（`sounddevice`，可选） |
-| `karakara/gui/app.py` | tkinter 界面 |
+| `karakara_gui/peaks.py` | 波形包络与「时间 ↔ 像素」聚合（纯 numpy） |
+| `karakara_gui/lrctext.py` | 文本级时间戳平移（原地写回的地基） |
+| `karakara_gui/session.py` | 会话状态、音频载入、安全写回（不 import GUI 库） |
+| `karakara_gui/player.py` | 播放（`sounddevice`，可选） |
+| `karakara_gui/app.py` | tkinter 界面 |
+| `karakara_gui/cli.py` | 命令行入口（命令名 `karakara-gui`） |
 
 逻辑都在前四个模块里，界面只负责画和收事件，因此它们都能在没有人工介入的情况下测。

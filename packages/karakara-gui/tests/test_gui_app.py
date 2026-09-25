@@ -1,4 +1,4 @@
-"""`karakara.gui.app` 的测试：纯函数 + 有显示时的整体冒烟。
+"""`karakara_gui.app` 的测试：纯函数 + 有显示时的整体冒烟。
 
 界面本身没法在这里点，所以拆成两半：
 * 不依赖显示器的格式化/刻度函数，直接断言；
@@ -12,9 +12,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
-
-from karakara.gui.app import OffsetApp, format_ms, ruler_step_ms
-from karakara.gui.session import OffsetSession
+from karakara_gui.app import OffsetApp, format_ms, ruler_step_ms
+from karakara_gui.session import OffsetSession
 
 LYRICS = "[00:01.000]第一行\n[00:05.500]第二行\n"
 

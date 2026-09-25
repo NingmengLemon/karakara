@@ -1,8 +1,14 @@
-"""文档的机械检查：相对链接必须指向真实存在的文件。
+"""文档的机械检查。
 
-起因：2026-09-21 把 `docs/` 拆成 `current/` / `records/` / `archive/` 三层，一次性移动了
-七八个文件。这类重构靠人眼核对链接必然漏（`grep` 只能找到写死的路径，找不到指向已删除
-文件的链接），所以做成闸门。
+三件事：
+
+* 相对链接必须指向真实存在的文件。起因：2026-09-21 把 `docs/` 拆成
+  `current/` / `records/` / `archive/` 三层，一次性移动了七八个文件。这类重构靠人眼核对
+  链接必然漏（`grep` 只能找到写死的路径，找不到指向已删除文件的链接），所以做成闸门。
+* 三层结构本身不能退回平铺。
+* 现状文档里不能出现**已经搬走的入口路径**。起因：2026-09-25 把 CLI 与图形工具搬进
+  `packages/`，命令从 `uv run main.py` 变成 `uv run karakara`。这类「文档还在教旧命令」
+  的问题不会让任何测试变红，只会让人照着做然后失败。
 
 只查**相对链接**：外部 URL、纯锚点、以及 `mailto:` 之类不查。
 """
@@ -17,12 +23,23 @@ import pytest
 ROOT = Path(__file__).resolve().parent.parent
 _LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)\)")
 _SKIP_PREFIXES = ("http://", "https://", "mailto:", "#")
+#: 已经搬走的入口：现状文档与 README 里出现就说明有人照着旧结构写。
+#: 归档与记录是历史，不扫（它们本来就该保留当时的路径与命令）。
+_MOVED_ENTRIES = {
+    r"(?<![A-Za-z0-9_])main\.py": "uv run karakara",
+    "scripts/offset_gui.py": "uv run --group gui karakara-gui",
+}
 
 
 def _markdown_files() -> list[Path]:
     files = [ROOT / "README.md"]
     files.extend(sorted((ROOT / "docs").rglob("*.md")))
     return [path for path in files if path.is_file()]
+
+
+def _current_reader_facing_files() -> list[Path]:
+    """README 与现状文档：这些是「照着做就能跑」的那一层。"""
+    return [ROOT / "README.md", *sorted((ROOT / "docs" / "current").rglob("*.md"))]
 
 
 def _relative_links(path: Path) -> list[tuple[int, str]]:
@@ -60,3 +77,24 @@ def test_docs_root_has_the_three_layers() -> None:
 def test_old_flat_doc_paths_are_gone(stale: str) -> None:
     """旧路径不能复活：内容已经拆到 current/records/archive 里了。"""
     assert not (ROOT / "docs" / stale).exists()
+
+
+@pytest.mark.parametrize("stale", sorted(_MOVED_ENTRIES))
+def test_current_docs_do_not_teach_the_old_entry_points(stale: str) -> None:
+    offenders: list[str] = []
+    for path in _current_reader_facing_files():
+        if re.search(stale, path.read_text(encoding="utf-8")):
+            offenders.append(
+                f"{path.relative_to(ROOT)} 还在提 {stale!r}，"
+                f"应改成 {_MOVED_ENTRIES[stale]!r}"
+            )
+
+    assert not offenders, "\n".join(offenders)
+
+
+@pytest.mark.parametrize("stale", ["main.py", "scripts/offset_gui.py"])
+def test_moved_entry_point_files_are_gone(stale: str) -> None:
+    """文件本身也没了：CLI 在 `karakara/cli.py`，图形工具在 `karakara_gui/cli.py`。"""
+    assert not (ROOT / stale).exists()
+
+    assert not (ROOT / "src").exists(), "旧布局的 src/ 不该还在"

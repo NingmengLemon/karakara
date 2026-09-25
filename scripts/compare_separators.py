@@ -44,16 +44,14 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
-from lemony_lrc_parser import Lyrics
-from lemony_lrc_parser.offset import apply_delta
-
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "src"))
-
 from karakara.backends import SEPARATOR_BACKENDS
 from karakara.offset import build_energy_curve, estimate_offset
+from karakara.paths import repo_file
 from karakara.separator import SubprocessStemSeparator
 from karakara.utils.io import load_audio_native
 from karakara.utils.metadata import MetadataFilter
+from lemony_lrc_parser import Lyrics
+from lemony_lrc_parser.offset import apply_delta
 
 WINDOW_MS = 50.0
 
@@ -227,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         "--work-dir", type=Path, default=None, help="分离产物目录（缺省用系统临时目录）"
     )
     parser.add_argument(
-        "--metadata-filter", type=Path, default=Path("metadata_filter.toml")
+        "--metadata-filter", type=Path, default=repo_file("metadata_filter.toml")
     )
     parser.add_argument(
         "--reference-config",

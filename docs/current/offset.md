@@ -7,7 +7,7 @@
 | 做法 | 怎么用 | 说明 |
 |---|---|---|
 | 手动指定 | `--offset <ms>` | 用户的显式意图，不受任何校验约束 |
-| 图形工具 | `scripts/offset_gui.py` | 对着波形调，推荐（见 [offset-gui.md](offset-gui.md)） |
+| 图形工具 | `karakara-gui` | 对着波形调，推荐（见 [offset-gui.md](offset-gui.md)） |
 | 自动估计 | `--estimate-offset` | **默认关闭**，因为实测误判偏多（见下） |
 
 ## 为什么自动估计默认关闭

@@ -11,9 +11,6 @@ from logging import INFO, WARNING
 
 import numpy as np
 import pytest
-from lemony_lrc_parser import Lyrics
-from lemony_lrc_parser.offset import iter_all_timestamps
-
 from karakara.core import _apply_offset, _check_alignment_health
 from karakara.offset import (
     detect_first_vocal_onset,
@@ -22,6 +19,8 @@ from karakara.offset import (
     validate_estimated_offset,
 )
 from karakara.utils.metadata import MetadataFilter
+from lemony_lrc_parser import Lyrics
+from lemony_lrc_parser.offset import iter_all_timestamps
 
 
 def filter_with_keywords(*keywords: str) -> MetadataFilter:

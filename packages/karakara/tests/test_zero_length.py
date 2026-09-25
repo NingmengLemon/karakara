@@ -23,8 +23,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
-from lemony_lrc_parser import Lyrics, LyricToken, SerializationOptions
-
 from karakara.aligner.abc import AbstractAligner, AlignedWord, LangCode
 from karakara.aligner.postprocess import (
     DEGENERATE_RATIO_WARN,
@@ -36,6 +34,7 @@ from karakara.separator.abc import AbstractStemSeparator
 from karakara.typ import NpAudioData, NpAudioSamples
 from karakara.utils.io import DEFAULT_SAMPLE_RATE
 from karakara.utils.metadata import MetadataFilter
+from lemony_lrc_parser import Lyrics, LyricToken, SerializationOptions
 
 SERIALIZE = SerializationOptions(
     use_bracket_for_byword_tag=True,

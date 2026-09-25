@@ -86,21 +86,34 @@
 
 ## 代码布局
 
-CLI 只做参数解析与装配，逻辑都在包里，因此都能被直接测试。
+仓库是 **uv workspace 管理的 monorepo**。两件事分开看：谁是可一起开发的包（工作区成员，
+共享根 `.venv`），谁是需要独立环境的进程（各自一个 project）。后者是那几个 worker，它们
+的环境怎么来见 [environments.md](environments.md)。
+
+```
+packages/karakara/          核心（发行版 karakara）：CLI + 流水线 + 两个后端客户端
+packages/karakara-gui/      图形工具（发行版 karakara-gui，导入名 karakara_gui）
+scripts/                    跑在独立环境里的 worker 与服务（PEP 723 内联依赖）
+tests/                      仓库级检查：文档链接、入口一致性、worker 脚本契约
+```
+
+CLI 只做参数解析与装配，逻辑都在包里，因此都能被直接测试。命令名 `karakara`
+（`uv run karakara`，等价于 `python -m karakara`）。
 
 | 位置 | 职责 |
 |---|---|
-| `main.py` | 参数表 + 单文件/批处理两种模式的编排 |
+| `karakara/cli.py` | 参数表 + 单文件/批处理两种模式的编排 |
 | `karakara/core.py` | 流水线主体：预处理 → 偏移 → 逐行切段 → 对齐 → 产物 |
 | `karakara/backends.py` | 后端登记表（分离/对齐）、默认地址、对齐后端的语言能力 |
 | `karakara/batch.py` | 批处理：配对发现、跑一组输入、逐项回收 |
 | `karakara/offset.py` | 全局偏移估计与两道校验 |
 | `karakara/preprocess.py` | 归一化 / 颤音抑制 / 可选压缩 |
-| `karakara/paths.py` | 仓库内文件定位（worker 脚本路径等，一律绝对路径） |
+| `karakara/paths.py` | 仓库内文件定位（worker 路径、配置文件，一律绝对路径） |
 | `karakara/aligner/` | 对齐器契约与 HTTP `/align` 客户端（两个后端共用） |
 | `karakara/separator/` | 分离器契约与子进程 worker 适配 |
 | `karakara/logging.py` | 诊断日志的配置入口，以及传给 worker 的日志环境变量（见 [logging.md](logging.md)） |
 | `karakara/utils/` | 音频 IO、LRC 读写、语言判定、元数据过滤 |
 | `karakara/interactive.py` | 交互模式的文件对话框（tkinter，只在交互模式 import） |
+| `karakara_gui/cli.py` | 图形工具的入口（命令名 `karakara-gui`，见 [offset-gui.md](offset-gui.md)） |
 | `scripts/` | 跑在**独立环境**里的 worker 与服务（PEP 723 内联依赖），日志配置共用 `scripts/worker_logging.py` |
 | `third_party/` | 上游代码的 git submodule（HubertFA；权重在 gitignored 的 `models/`） |
