@@ -6,7 +6,7 @@ requires-python = "==3.12.*"
 # 虚拟根：把要**一起开发**的成员列出来，`uv sync` 才会把它们装进根 .venv。
 # 那几个重环境的 worker 不是 workspace 成员（它们各自需要独立的 lock 与 .venv），
 # 见 docs/current/environments.md。
-dependencies = ["karakara", "karakara-gui"]
+dependencies = ["karakara", "karakara-gui", "karakara-runtime"]
 
 [tool.uv.workspace]
 members = ["packages/*"]
@@ -14,6 +14,7 @@ members = ["packages/*"]
 [tool.uv.sources]
 karakara = { workspace = true }
 karakara-gui = { workspace = true }
+karakara-runtime = { workspace = true }
 # 这个 beta 只发在 PyPI，镜像站没有；索引是 explicit 的，必须在这里显式引用。
 # workspace 根上的 sources 对所有成员生效，成员不用各写一份。
 lemony_lrc_parser = { index = "pypi" }
@@ -72,18 +73,17 @@ qwenaligner = ["fastapi>=0.135.3", "pydantic>=2.12.4", "qwen-asr>=0.0.6"]
 gui = ["sounddevice>=0.5.1"]
 
 [tool.ty.src]
-# 这几个脚本**故意**运行在自己的虚拟环境里（PEP 723 内联依赖，见各脚本头部），
+# 排除清单：`workers/` 下的代码**故意**跑在自己的环境里（各自一个 uv project），
 # 它们 import 的 torch / demucs / librosa / fastapi / qwen_asr / audio_separator
 # 本来就不属于根环境。拿根环境的依赖集合去检查它们只会得到一堆
-# unresolved-import，把真正的类型错误淹掉。
+# unresolved-import，把真正的类型错误淹掉。`scripts/check_all.py` 会逐个 project 查。
 exclude = [
-    "scripts/separator_worker.py",
-    "scripts/separator_worker_audio_separator.py",
-    "scripts/qwen3aligner_server.py",
-    "scripts/hubertfa_aligner_server.py",
     "tmp",
     "models",
     "third_party",
+    # worker 与对齐服务是**独立 project**，重依赖（torch / onnxruntime / qwen-asr）
+    # 不在根环境里。它们的检查在自己的环境里跑：uv --project workers/<名字> run ty check。
+    "workers",
 ]
 
 

@@ -28,6 +28,9 @@ _SKIP_PREFIXES = ("http://", "https://", "mailto:", "#")
 _MOVED_ENTRIES = {
     r"(?<![A-Za-z0-9_])main\.py": "uv run karakara",
     "scripts/offset_gui.py": "uv run --group gui karakara-gui",
+    # worker 从 PEP 723 单文件脚本变成独立 uv project，启动方式跟着换了。
+    "uv run --script": "uv --project workers/<名字> run python -m <模块>",
+    "scripts/separator_worker": "workers/separator-demucs 或 workers/separator-audio-separator",
 }
 
 

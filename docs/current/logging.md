@@ -40,8 +40,8 @@
 10:46:03 INFO    [main] karakara.core: aligning line 12: sample_point[1234567, 2345678] '……'
 ```
 
-格式是 `时间 级别 [进程标签] logger 名: 消息`，由 `karakara.logging.LOG_FORMAT` 与
-`scripts/worker_logging.LOG_FORMAT` 定义（两份，见下）。
+格式是 `时间 级别 [进程标签] logger 名: 消息`，定义在
+`karakara_runtime/logging.py` 的 `LOG_FORMAT`（**只有一份**，主进程与 worker 共用）。
 
 进程标签是必需的：父进程与 worker 的 stderr 混在同一个终端里，没有标签就分不清
 一行是谁写的。
@@ -55,9 +55,9 @@
 
 ## 跨进程怎么传
 
-分离 worker 与对齐服务跑在**独立环境**里（PEP 723 内联依赖，见
-[environments.md](environments.md)），import 不到 `karakara` 包，因此配置靠两个环境
-变量传递：
+分离 worker 与对齐服务跑在**独立环境**里（各自一个 uv project，见
+[environments.md](environments.md)）。它们装得到 `karakara-runtime`（只有标准库），
+所以代码是共用的一份；但**级别与日志文件**仍然是进程各自的，靠两个环境变量传递：
 
 | 变量 | 含义 |
 |---|---|
@@ -74,32 +74,34 @@
 - worker 侧 `-v` 与 `KARAKARA_LOG_LEVEL` 同时存在时**环境变量赢**：父进程明确要了
   `warning`，不该被一个子进程的默认值顶掉。
 
-## 代码在哪，为什么有两份
+## 代码在哪
 
-| 位置 | 谁用 |
+只有一处：`packages/karakara-runtime/src/karakara_runtime/logging.py`。
+
+| 入口 | 谁用 |
 |---|---|
-| `packages/karakara/src/karakara/logging.py` | 核心与图形工具（`setup_logging`、`add_logging_arguments`、`worker_env`） |
-| `scripts/worker_logging.py` | 四个 worker / 服务脚本（`setup_worker_logging`、`add_log_file_argument`） |
+| `setup_logging` | 主进程：核心 CLI（`tag="main"`）与图形工具（`tag="gui"`） |
+| `setup_worker_logging` | worker 与服务：级别来自环境变量，脚本自己的 `-v` 只是兜底 |
+| `worker_env` | 父进程算给子进程的环境变量 |
+| `add_logging_arguments` / `add_log_file_argument` | 两边的 argparse 开关 |
 
-worker 由 `uv run --script` 在自己的环境里运行（PEP 723 内联依赖），那个环境没有
-`karakara` 这个包，所以格式串与两个环境变量名**只能再写一份**。
-`tests/test_worker_logging.py` 机械比对
-两边的一致性，以及「每个 worker 脚本都接上了这套配置」；漂移了测试会红，而不是等到
-看日志时才发现两边格式对不上。
+放在 `karakara-runtime` 而不是核心包里的原因：worker 装不下整个 `karakara`（numpy 的版本
+诉求与分离侧相反），但这个格式必须与主进程一致，否则同一个终端里两边的行没法一起读。
+这个包只有标准库，塞进任何一个重环境都几乎免费。
 
-两边的 `setup_*` 都是**幂等**的：重复调用会先摘掉上一次装的 handler。不这么做，
-每调一次就多打一行，而症状（输出翻倍）离原因很远。
+`setup_*` 都是**幂等**的：重复调用会先摘掉上一次装的 handler。不这么做，每调一次就多打
+一行，而症状（输出翻倍）离原因很远。
 
-第三方库的日志被压回 `INFO`（名单在两边各自的 `THIRD_PARTY_NOISE` 常量里，worker
-侧更长，因为那边还 import torch / numba / onnxruntime）。调低级别是为了看本项目的
-细节，不是看它们的。
+第三方库的日志被压回 `INFO`（名单是 `THIRD_PARTY_NOISE`，核心侧与 worker 侧的并集：
+名单里出现一个没装的包只是多设置一个占位 logger 的级别，代价为零，换来这条纪律只需要
+在一处维护）。调低级别是为了看本项目的细节，不是看它们的。
 
 ## 已知限制
 
 - **父进程与 worker 写同一个日志文件时是各写各的**（各持一个追加句柄，单条记录一次
   `write`）。正常情况下一行是完整的，极端情况下两行可能交错。需要严格按进程看日志时，
   给对齐服务单独的 `--log-file`。
-- **uv 自己的输出不走这套**：PEP 723 环境首次准备、依赖安装的提示由 uv 直接写
+- **uv 自己的输出不走这套**：worker 环境的首次准备、依赖安装的提示由 uv 直接写
   stderr，没有时间戳也没有标签。
 - **批处理的汇总只走 stdout**（它是结果，不是诊断）。要事后知道「这一批几个成功」，
   看终端输出；日志文件里留下的是逐项失败的明细。

@@ -6,6 +6,7 @@ requires-python = "==3.12.*"
 dependencies = [
     "av>=15.1.0",
     "eval-type-backport>=0.3.0",
+    "karakara-runtime",
     # "faster-whisper>=1.2.1",
     # "funasr>=1.2.7",
     "lemony-lrc-parser>=0.4.0b2,<0.5.0",

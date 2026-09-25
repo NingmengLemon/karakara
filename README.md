@@ -21,7 +21,7 @@
 
 ```bash
 # ① 起对齐服务（默认后端 hfa → 127.0.0.1:8788）
-uv run --script scripts/hubertfa_aligner_server.py --preload
+uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 # 首次使用 HubertFA 还要准备模型与上游代码：
 #   git submodule update --init third_party/HubertFA   （模型来源见 models/aligner/HubertFA/SOURCE.md）
 
@@ -32,11 +32,11 @@ uv run karakara -l song.lrc -a song.flac -o song.kara.lrc
 uv run karakara --batch-dir /path/to/album --output-dir /path/to/out
 ```
 
-分离 worker 与服务都可以单独自检，不需要主程序：
+worker 与服务都在自己的 uv project 里，都可以单独自检，不需要主程序：
 
 ```bash
-uv run --script scripts/separator_worker.py --info
-uv run --script scripts/separator_worker_audio_separator.py --list-models
+uv --project workers/separator-demucs run python -m karakara_sep_demucs --info
+uv --project workers/separator-audio-separator run python -m karakara_sep_audio_separator --list-models
 ```
 
 时间轴整体偏了（自动估计不可靠、需要人工判断），用图形工具对照波形调偏移并写回歌词：
@@ -111,10 +111,18 @@ uv run pytest                  # 需要模型/GPU 的用例默认跳过，见 py
 |---|---|
 | `packages/karakara/` | 核心：流水线、后端客户端、CLI（`uv run karakara`） |
 | `packages/karakara-gui/` | 图形工具（`uv run --group gui karakara-gui`） |
-| `tests/` | 仓库级检查：文档链接、入口一致性、worker 脚本契约 |
-| `scripts/`、`third_party/`、`models/`、`samples/`、`docs/` | 跑在独立环境里的 worker、上游代码、模型、样本、文档 |
+| `packages/karakara-runtime/` | 核心与 worker 共用的底座：仓库定位、日志配置、行协议 |
+| `workers/*/` | 四个重依赖的 worker / 服务，**各自一个 uv project**（自己的 lock 与 `.venv`） |
+| `tests/` | 仓库级检查：文档链接、入口一致性、worker project 的结构闸门 |
+| `scripts/`、`third_party/`、`models/`、`samples/`、`docs/` | 开发脚本、上游代码、模型、样本、文档 |
 
-为什么这么分、每个包的环境从哪来，见 [docs/current/environments.md](docs/current/environments.md)。
+一次跑完所有环境的检查（ruff 全仓库 + 每个环境各自的 ty 与 pytest）：
+
+```bash
+uv run python scripts/check_all.py
+```
+
+为什么这么分、每个环境从哪来，见 [docs/current/environments.md](docs/current/environments.md)。
 
 ## 参考资料
 

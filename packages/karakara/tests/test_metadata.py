@@ -7,8 +7,8 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from karakara.paths import repo_file
 from karakara.utils.metadata import MetadataFilter
+from karakara_runtime.paths import repo_file
 
 # ===========================================================================
 # 辅助函数：构建默认的"仅关键字匹配" filter

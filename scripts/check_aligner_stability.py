@@ -52,13 +52,13 @@ from pathlib import Path
 from karakara import backends
 from karakara.aligner import HttpAligner
 from karakara.core import _line_sample_range
-from karakara.paths import repo_file
 from karakara.separator import SubprocessStemSeparator
 from karakara.typ import NpAudioData
 from karakara.utils.io import load_audio, save_audio
 from karakara.utils.lang import detect_dominant_lang
 from karakara.utils.lrc import load_lyrics
 from karakara.utils.metadata import MetadataFilter
+from karakara_runtime.paths import repo_file
 
 SAMPLE_RATE = 44100
 DEFAULT_PAD_MS = 100

@@ -1,0 +1,45 @@
+[project]
+name = "karakara-sep-demucs"
+version = "0.1.0"
+description = "karakara 的 Demucs 人声分离 worker（常驻子进程，行分隔 JSON 协议）"
+requires-python = "==3.12.*"
+dependencies = [
+    "av>=15.1.0",
+    "demucs @ git+https://github.com/adefossez/demucs@eeac1d15891af95b1288d2884b95baa3e5baa96c",
+    # 与主程序共用协议与日志配置。它只有标准库，塞进这个 2.7GB 的环境几乎免费。
+    "karakara-runtime",
+    "numpy<2",
+    "soundfile>=0.13.1",
+    "torch>=2.9.0",
+]
+
+[project.scripts]
+karakara-sep-demucs = "karakara_sep_demucs.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8.4.2", "ruff>=0.15.8", "ty>=0.0.80"]
+
+[tool.uv]
+# 不是 workspace 成员：它要自己的 .venv（torch 不该进根环境，numpy 的版本诉求还与
+# audio-separator 那个 worker 相反）。由仓库根的 karakara 用
+# `uv --project <这个目录> run python -m karakara_sep_demucs` 拉起。
+package = true
+# 与仓库根同一个理由，而且这里更硬：`uv lock` 默认要**按所有平台**解一遍，
+# 而 demucs 的 git 版本在 darwin 上把 torch 钉在 <2.3（本项目要 >=2.9），
+# 于是不加这行就 lock 不出来，报错还指向一个根本不会运行的平台。
+environments = ["sys_platform == \"win32\""]
+
+[tool.uv.sources]
+karakara-runtime = { path = "../../packages/karakara-runtime", editable = true }
+# PyTorch 的索引是 explicit 的，必须在这里显式引用才生效。不加这一段，torch 会从 PyPI
+# 解析到 CPU 版，分离会悄悄退化到 CPU（实测同一首歌：GPU 4.2s / CPU 22.3s，不看日志发现不了）。
+torch = { index = "pytorch_cu130" }
+
+# 换 CUDA 版本只需改 url；只用 CPU 就把这个块与上面的 sources.torch 一起删掉。
+[[tool.uv.index]]
+name = "pytorch_cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

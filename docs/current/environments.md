@@ -1,24 +1,70 @@
 # 环境
 
-仓库是 uv workspace：**能一起开发的包**共享根 `.venv`，**需要重依赖的进程**各有自己的环境。
-这一页讲它们各自怎么来、CUDA 索引怎么配，以及一个会让你「改了配置却没生效」的 uv 缓存坑。
+仓库里同时存在**两类**环境，界线是「能不能一起开发」：
 
 | 谁 | 环境从哪来 | 需要 torch 吗 |
 |---|---|---|
-| 核心 `karakara` + 图形工具 `karakara-gui` | 根 `.venv`（`uv sync`，两个成员都是 editable） | **不需要** |
-| 分离 worker | 脚本头部的 PEP 723 内联依赖 | 需要（CUDA 版更好） |
-| 对齐服务（`hfa`） | 同上 | **不需要 torch**：HubertFA 走 onnxruntime，且现在是 **CPU** 版 |
-| 对齐服务（`qwen3`） | 同上 | 需要（CUDA 版更好） |
+| 核心 `karakara` | 根 `.venv`（`uv sync`，editable） | **不需要** |
+| 图形工具 `karakara-gui` | 同上 | **不需要** |
+| 共用底座 `karakara-runtime` | 同上（只有标准库） | **不需要** |
+| 分离 worker（`demucs`） | `workers/separator-demucs` 自己的 `.venv` | 需要（CUDA 版） |
+| 分离 worker（`audio-separator`） | `workers/separator-audio-separator` 自己的 `.venv` | 需要（**CPU** 版） |
+| 对齐服务（`hfa`） | `workers/aligner-hfa` 自己的 `.venv` | **不需要**：走 onnxruntime，且是 **CPU** 版 |
+| 对齐服务（`qwen3`） | `workers/aligner-qwen3` 自己的 `.venv` | 需要（CUDA 版） |
 
-为什么重依赖的那些**不能**也当工作区成员：workspace 是单一 lockfile + 一个 `.venv`，而四个
-worker 环境里 numpy 就各不相同（实测 `separator-worker` 是 1.26.4、`separator-worker-audio-separator`
-是 2.5.3），再加上根环境刻意不要 torch。uv 官方对这种情况的指引就是「用带路径依赖的独立
-project」，也正是后面 worker 转成包时的方向。
+- **`packages/*` 是 uv workspace 的成员**，共享一个 lockfile 与一个根 `.venv`。
+- **`workers/*` 不是成员**，各自一个独立 project：自己的 `pyproject.toml`、自己的
+  `uv.lock`、自己的 `.venv`。原因很硬：workspace 是单一 lockfile + 一个 `.venv`，而四个
+  worker 环境的 numpy 就不一样（实测 `separator-demucs` 是 1.26.4、`separator-audio-separator`
+  是 2.5.3），再加上根环境刻意不要 torch（CUDA 版单独占约 2.7GB）。uv 官方对这种情况的指引
+  就是「用带路径依赖的独立 project」。
 
 根 `pyproject.toml` 是**虚拟根**（`[tool.uv] package = false`）：它靠
-`dependencies = ["karakara", "karakara-gui"]` 把两个成员拉进根 `.venv`，自己不产出分发包。
-工作区根上的 `[tool.uv.sources]` 与 `[[tool.uv.index]]` 对成员生效，所以成员里不用各写一份
-（`lemony_lrc_parser` 只发在 PyPI 这件事只声明了一次）。
+`dependencies = ["karakara", "karakara-gui", "karakara-runtime"]` 把三个成员拉进根 `.venv`，
+自己不产出分发包。工作区根上的 `[tool.uv.sources]` 与 `[[tool.uv.index]]` 对成员生效，所以
+成员里不用各写一份（`lemony_lrc_parser` 只发在 PyPI 这件事只声明了一次）。
+
+## 怎么跑起来
+
+主程序与图形工具：
+
+```bash
+uv sync                          # 装三个成员
+uv run karakara -l song.lrc -a song.flac -o song.kara.lrc
+```
+
+worker 与服务：它们不在根 `.venv` 里，所以命令要带 `--project`：
+
+```bash
+# 起动一个对齐服务
+uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
+
+# 自检（不需要父进程）
+uv --project workers/separator-demucs run python -m karakara_sep_demucs --info
+uv --project workers/separator-audio-separator run python -m karakara_sep_audio_separator --list-models
+```
+
+主程序自己拉起分离 worker 时用的也是这条命令（登记表在 `karakara/backends.py`，实现是
+`karakara_runtime.paths.uv_project_command`），所以手动与自动两条路径的行为一致。用
+`--project` 而不是 `--directory`：后者会**改掉子进程的工作目录**，日志与相对路径的解析
+跟着变，与手动运行不一致。
+
+## 依赖改动之后要 `uv lock`
+
+每个 project 的依赖被自己的 `uv.lock` 钉住。改了 `pyproject.toml`（加包、换索引、改版本）
+之后：
+
+```bash
+uv lock --project workers/aligner-qwen3     # 或该目录下 uv lock
+```
+
+主程序会在下次 `uv --project … run` 时按 lock 同步环境（几毫秒；wheel 已在缓存里，
+同盘是硬链，不重复占空间）。**没有锁住的部分**只有开发工具那点东西。
+
+**为什么要限定平台**：四个 worker 的 `[tool.uv]` 都写了
+`environments = ["sys_platform == \"win32\""]`，与仓库根同一个理由，而且这里更硬：
+`uv lock` 默认要**按所有平台**解一遍，而 demucs 的 git 版本在 darwin 上把 torch 钉在
+`<2.3`（本项目要 `>=2.9`），不加这行就 lock 不出来，报错还指向一个根本不会运行的平台。
 
 ## HubertFA 对齐器跑在 CPU 上
 
@@ -41,74 +87,66 @@ DLL 在分离 worker 的 torch 环境里），属于「有收益但要多一层 
 
 ## CUDA 索引
 
-`scripts/separator_worker.py`、`scripts/separator_worker_audio_separator.py` 与
-`scripts/qwen3aligner_server.py` 的头部都带了 PyTorch 的 CUDA 索引：
+torch 的 CUDA 索引写在需要它的 worker project 里（`workers/separator-demucs` 与
+`workers/aligner-qwen3`），形状是：
 
 ```toml
-# [[tool.uv.index]]
-# name = "pytorch_cu130"
-# url = "https://download.pytorch.org/whl/cu130"
-# explicit = true
-#
-# [tool.uv.sources]
-# torch = { index = "pytorch_cu130" }
+[tool.uv.sources]
+torch = { index = "pytorch_cu130" }
+
+[[tool.uv.index]]
+name = "pytorch_cu130"
+url = "https://download.pytorch.org/whl/cu130"
+explicit = true
 ```
 
-两个要点：
+要点：
 
-- **索引是 `explicit` 的**，必须由 `[tool.uv.sources]` 显式引用才生效。不加这一段，torch 会
+- **索引是 `explicit` 的**，必须由 `[tool.uv.sources]` 显式引用才生效。少了这一段，torch 会
   从 PyPI 解析到 CPU 版，于是在 GPU 机器上也跑在 CPU 上，慢一个数量级，而且**不看日志根本
   发现不了**（实测同一首歌：GPU 4.2s / CPU 22.3s）。
 - **`[tool.uv.sources]` 只对直接依赖生效**，所以 `torch` 必须被显式列进 `dependencies`。
   qwen3 服务里 torch 只是 `qwen-asr` 的间接依赖，漏了它就索引不到。
-- 两个 worker 在 CUDA 不可用时都会**打印显式告警**，不会静默降级。
+- `separator-audio-separator` 刻意装**CPU 版** torch：它的人声质量优势来自模型本身，
+  与设备无关，而再占 2.7GB 不值得。
+- 改了索引之后要 `uv lock --project <目录>` 再让父进程拉起（见上一节）。
+- 分离 worker 在 CUDA 不可用时会**打印显式告警**，不会静默降级。
 
 自检：
 
 ```bash
-uv run --script scripts/separator_worker.py --info    # 看 device 与 torch 字段
+uv --project workers/separator-demucs run python -m karakara_sep_demucs --info   # 看 device 与 torch 字段
 ```
-
-## 改了索引之后必须删掉该脚本的缓存环境
-
-这是实测出来的，比「缓存键」的一般说法更细一层。uv 给 PEP 723 脚本准备的环境目录名形如
-`environments-v2/<脚本名>-<哈希>`，而那个哈希：
-
-- **不包含** `[tool.uv]` 里的索引配置；
-- **也不随依赖清单变化**：往清单里加一个包，uv 只是把那个包装进**同一个**环境里。
-
-于是有两种「改了没用」：只改索引时 uv 认为什么都没变；把 `torch` 加进依赖清单也没用，
-因为 CPU 版 torch 已经满足 `torch>=2.9.0`，uv 判定无需改动，索引根本不会被查询。
-
-```powershell
-uv cache dir
-Remove-Item "<cache>\environments-v2\qwen3aligner-server-*" -Recurse -Force
-# 或者粗暴一点：uv cache clean
-```
-
-删掉后重建约 10 秒（wheel 还在缓存里，直接硬链，不需要重新下载）。
 
 ## 不想动仓库？用 `--separator-cmd`
 
-指向任何已经装好依赖（含 CUDA 版 torch）的解释器即可：
+指向任何已经装好依赖（含 CUDA 版 torch）的解释器即可。那个环境里要有对应的 worker 包
+（`karakara_sep_demucs` 等），所以最省事的用法是指向另一个 project 的 `.venv`：
 
 ```bash
 uv run karakara --batch-dir ... \
-  --separator-cmd /path/to/cuda-env/python.exe scripts/separator_worker.py
+  --separator-cmd workers/separator-demucs/.venv/Scripts/python.exe -m karakara_sep_demucs
 # 或环境变量
-KARAKARA_SEPARATOR_CMD='"C:\sep-env\Scripts\python.exe" "scripts\separator_worker.py"'
+KARAKARA_SEPARATOR_CMD='"C:\sep-env\Scripts\python.exe" "-m" "karakara_sep_demucs"'
 ```
 
 对齐服务没有等价的开关，但它可以起在任何地址上，用 `--aligner-url` 指过去。
 
-## 根环境里有什么
+## 每个环境里有什么
 
-核心的运行时依赖闭包 11 个包，不含 torch：
+核心的运行时依赖闭包 11 个包 + 本地包 `karakara-runtime`，不含 torch：
 
 ```
-av / eval-type-backport / lemony-lrc-parser / numpy / pydantic /
+av / eval-type-backport / karakara-runtime / lemony-lrc-parser / numpy / pydantic /
 pypinyin / regex / requests / soundfile / typing-extensions / zhconv
 ```
 
 图形的包另外要 `numpy`、`lemony-lrc-parser`（都已在上面的闭包里）与可选的 `sounddevice`。
-开发工具（`ruff` / `ty` / `pytest`）在虚拟根的 dev 依赖组里；`uv sync` 会一并装上。
+开发工具（`ruff` / `ty` / `pytest`）在虚拟根的 dev 依赖组里，四个 worker project 也各自带了
+一份（这样每个环境能自己跑 pytest 与 ty）。
+
+一次跑完所有环境的检查：
+
+```bash
+uv run python scripts/check_all.py
+```

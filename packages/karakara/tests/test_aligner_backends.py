@@ -1,4 +1,4 @@
-"""对齐/分离后端登记表、脚本、CLI 三者之间的一致性。
+"""对齐/分离后端登记表、worker 包、CLI 三者之间的一致性。
 
 起因：这个项目踩过一次「客户端默认指向 8787、服务端默认监听 8000」的坑
 （见 docs/archive/changelog.md）。现在后端有多个、各自有默认端口与**语言能力**，
@@ -25,18 +25,24 @@ from karakara.backends import (
     resolve_aligner_url,
     resolve_timeout,
 )
-from karakara.paths import REPO_ROOT as _ROOT
+from karakara_runtime.paths import REPO_ROOT as _ROOT
 
 
-def _module_constant(script: str, name: str) -> Any:
-    """把脚本里的一个**字面量**模块级常量取出来（不 import，避免拉起重依赖）。"""
-    source = (_ROOT / script).read_text(encoding="utf-8")
+def _module_file(entry: Any, name: str) -> Path:
+    """worker 包里某个模块的路径（登记表给的是 project 目录与模块名）。"""
+    return _ROOT / entry.project / "src" / entry.module / name
+
+
+def _module_constant(entry: Any, name: str, *, module: str = "server.py") -> Any:
+    """把 worker 模块里的一个**字面量**常量取出来（不 import，避免拉起重依赖）。"""
+    path = _module_file(entry, module)
+    source = path.read_text(encoding="utf-8")
     for node in ast.parse(source).body:
         if isinstance(node, ast.Assign) and any(
             getattr(target, "id", None) == name for target in node.targets
         ):
             return ast.literal_eval(node.value)
-    raise AssertionError(f"{script} 里没有字面量常量 {name}")
+    raise AssertionError(f"{path} 里没有字面量常量 {name}")
 
 
 def _language_choices(main_module: Any) -> tuple[str, ...]:
@@ -55,15 +61,20 @@ def _language_choices(main_module: Any) -> tuple[str, ...]:
 
 
 @pytest.mark.parametrize("backend", sorted(ALIGNER_BACKENDS))
-def test_every_aligner_backend_script_exists(backend: str) -> None:
-    script = ALIGNER_BACKENDS[backend].script
-    assert (_ROOT / script).is_file(), f"后端 {backend} 的服务脚本不存在: {script}"
+def test_every_aligner_backend_project_exists(backend: str) -> None:
+    """登记表指的是 worker 包，所以 project 目录、pyproject 与入口模块都要在。"""
+    entry = ALIGNER_BACKENDS[backend]
+    assert (_ROOT / entry.project / "pyproject.toml").is_file()
+    assert (_ROOT / entry.project / "uv.lock").is_file(), "worker project 要自带 lock"
+    assert _module_file(entry, "__main__.py").is_file()
 
 
 @pytest.mark.parametrize("backend", sorted(SEPARATOR_BACKENDS))
-def test_every_separator_backend_script_exists(backend: str) -> None:
-    script = SEPARATOR_BACKENDS[backend].script
-    assert (_ROOT / script).is_file(), f"后端 {backend} 的 worker 脚本不存在: {script}"
+def test_every_separator_backend_project_exists(backend: str) -> None:
+    entry = SEPARATOR_BACKENDS[backend]
+    assert (_ROOT / entry.project / "pyproject.toml").is_file()
+    assert (_ROOT / entry.project / "uv.lock").is_file(), "worker project 要自带 lock"
+    assert _module_file(entry, "__main__.py").is_file()
 
 
 def test_aligner_backend_ports_are_unique() -> None:
@@ -75,11 +86,11 @@ def test_aligner_backend_ports_are_unique() -> None:
 @pytest.mark.parametrize("backend", sorted(ALIGNER_BACKENDS))
 def test_script_default_port_matches_the_registry(backend: str) -> None:
     """服务脚本里的 `DEFAULT_PORT` 必须等于登记表里的地址端口。"""
-    script = ALIGNER_BACKENDS[backend].script
-    url = ALIGNER_BACKENDS[backend].default_url
-    port = _module_constant(script, "DEFAULT_PORT")
+    entry = ALIGNER_BACKENDS[backend]
+    url = entry.default_url
+    port = _module_constant(entry, "DEFAULT_PORT")
     assert str(port) == url.rsplit(":", 1)[-1], (
-        f"{script} 的默认端口与登记表不一致：{port} vs {url}"
+        f"{entry.project} 的默认端口与登记表不一致：{port} vs {url}"
     )
 
 
@@ -90,10 +101,12 @@ def test_script_default_host_matches_the_registry(backend: str) -> None:
     用 ``127.0.0.1`` 而不是 ``localhost``：Windows 上 ``localhost`` 可能先解析到
     ``::1``，于是客户端连不上只绑了 IPv4 的服务。
     """
-    script = ALIGNER_BACKENDS[backend].script
-    url = ALIGNER_BACKENDS[backend].default_url
-    host = _module_constant(script, "DEFAULT_HOST")
-    assert host in url, f"{script} 的默认监听地址({host})没出现在登记表地址里({url})"
+    entry = ALIGNER_BACKENDS[backend]
+    url = entry.default_url
+    host = _module_constant(entry, "DEFAULT_HOST")
+    assert host in url, (
+        f"{entry.project} 的默认监听地址({host})没出现在登记表地址里({url})"
+    )
 
 
 # --------------------------------------------------------------------------
@@ -107,7 +120,9 @@ def test_hfa_registry_languages_match_the_server() -> None:
     这是最要紧的一条：主程序靠登记表在开跑前拦下不支持的语言，表若比服务端宽松
     就拦不住（服务端会 400，但人声分离已经白跑完）。
     """
-    aliases = _module_constant(ALIGNER_BACKENDS["hfa"].script, "_LANGUAGE_ALIASES")
+    aliases = _module_constant(
+        ALIGNER_BACKENDS["hfa"], "LANGUAGE_ALIASES", module="languages.py"
+    )
     assert ALIGNER_BACKENDS["hfa"].languages == frozenset(aliases.values())
 
 
@@ -200,15 +215,22 @@ def test_resolve_timeout(value: float | None, expected: float | None) -> None:
     assert resolve_timeout(value) == expected
 
 
-def test_build_separator_registry_command_uses_the_backend_script() -> None:
+def test_build_separator_registry_command_uses_the_backend_project() -> None:
+    """命令形状：`uv --project <绝对目录> run python -m <模块>`。
+
+    worker 是独立 project（自带 lock 与 .venv），所以不能用 `uv run --script`；
+    用 `--project` 而不是 `--directory`，是因为后者会改掉子进程的工作目录。
+    """
+    entry = SEPARATOR_BACKENDS["audio-separator"]
     separator = backends.build_separator("audio-separator")
-    script = separator.command[-1]
-    assert separator.command[:3] == ["uv", "run", "--script"]
-    assert Path(script).is_absolute(), "worker 脚本路径必须是绝对路径（见下一个用例）"
-    assert (
-        Path(script).resolve()
-        == (_ROOT / SEPARATOR_BACKENDS["audio-separator"].script).resolve()
-    )
+    command = separator.command
+
+    assert command[0] == "uv"
+    assert command[1] == "--project"
+    project = Path(command[2])
+    assert project.is_absolute(), "project 目录必须是绝对路径（见下一个用例）"
+    assert project == (_ROOT / entry.project).resolve()
+    assert command[3:] == ["run", "python", "-m", entry.module]
 
 
 def test_build_separator_command_survives_another_cwd(
@@ -223,9 +245,11 @@ def test_build_separator_command_survives_another_cwd(
     monkeypatch.chdir(tmp_path)
     separator = backends.build_separator("demucs")
 
-    script = Path(separator.command[-1])
-    assert script.is_absolute()
-    assert script.is_file(), f"工作目录换到 {tmp_path} 后脚本路径就失效了: {script}"
+    project = Path(separator.command[2])
+    assert project.is_absolute()
+    assert (project / "pyproject.toml").is_file(), (
+        f"工作目录换到 {tmp_path} 后 project 路径就失效了: {project}"
+    )
 
 
 def test_build_separator_explicit_command_wins() -> None:

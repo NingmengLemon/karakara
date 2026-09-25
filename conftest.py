@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from karakara import logging as klogging
+from karakara_runtime import logging as klogging
 
 ROOT = Path(__file__).resolve().parent
 

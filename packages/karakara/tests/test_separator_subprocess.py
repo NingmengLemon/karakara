@@ -15,8 +15,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
-from karakara.logging import setup_logging
 from karakara.separator import StemSeparationError, SubprocessStemSeparator
+from karakara_runtime.logging import setup_logging
 
 VOCALS = "vocals"
 STEM_SAMPLES = np.linspace(-0.5, 0.5, 64, dtype=np.float32)

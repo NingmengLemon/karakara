@@ -2,11 +2,11 @@
 
 主程序只认**命令与地址**、不认后端：两侧都定义了后端无关的契约（分离是行分隔
 JSON 的 stdin/stdout 协议，对齐是 HTTP ``/align``），所以"换后端"在代码路径上
-只是换个脚本或换个端口。
+只是换个命令或换个端口。
 
-这张表放在包本体而不是 ``main.py``，有两个理由：
+这张表放在包本体而不是 CLI 里，有两个理由：
 
-* ``tests/`` 不必再用 importlib 的绕法加载 CLI 就能检查它；
+* 测试不必再用 importlib 的绕法加载 CLI 就能检查它；
 * "某个后端不支持某个语言"这类**能力**信息属于后端本身，不属于命令行——
   命令行只是把它呈现给用户。
 
@@ -20,66 +20,73 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from .paths import repo_file
+from karakara_runtime.paths import uv_project_command
+
 from .separator import SubprocessStemSeparator
 
 
 @dataclass(frozen=True)
 class SeparatorBackend:
-    """一个分离后端：worker 脚本 + 一句人话说明。"""
+    """一个分离后端：worker 所在的 uv project + 模块名 + 一句人话说明。"""
 
     name: str
-    script: str
+    project: str
+    module: str
     description: str
 
 
 @dataclass(frozen=True)
 class AlignerBackend:
-    """一个对齐后端：服务脚本 + 默认地址 + 能处理的语言。"""
+    """一个对齐后端：服务所在的 uv project + 模块名 + 默认地址 + 能处理的语言。"""
 
     name: str
-    script: str
+    project: str
+    module: str
     default_url: str
     #: 该后端能处理的语言代码。主程序据此在开跑前拦截不受支持的语言。
     languages: frozenset[str]
     description: str
 
 
-#: 分离后端 → worker 脚本。两者使用同一套行协议，所以主程序只认命令、不认后端。
+#: 分离后端 → worker 所在的 project。两者使用同一套行协议（`karakara_runtime.protocol`），
+#: 所以主程序只认命令、不认后端。
 SEPARATOR_BACKENDS: dict[str, SeparatorBackend] = {
     "demucs": SeparatorBackend(
         name="demucs",
-        script="scripts/separator_worker.py",
+        project="workers/separator-demucs",
+        module="karakara_sep_demucs",
         description="Demucs（默认模型 UVR_Demucs_Model_1）",
     ),
     "audio-separator": SeparatorBackend(
         name="audio-separator",
-        script="scripts/separator_worker_audio_separator.py",
+        project="workers/separator-audio-separator",
+        module="karakara_sep_audio_separator",
         description=(
             "audio-separator（人声质量更好，环境更重；需配合 --separator-model 指定模型文件名）"
         ),
     ),
 }
 
-#: 对齐后端 → (服务脚本, 默认地址, 语言能力)。两者提供**同一套 `/align` 契约**，
+#: 对齐后端 → (服务所在的 project, 默认地址, 语言能力)。两者提供**同一套 `/align` 契约**，
 #: 所以主程序只认地址、不认后端：换后端 = 换个端口，代码路径完全一致。
 #:
 #: * ``hfa``  —— HubertFA（歌声专用，10ms 帧，逐字/逐词都有真实时长）。实测在
 #:   Qwen 把歌词压扁的行上是对的，见 docs/records/2026-09-18-aligner-choice-and-stability.md。
-#:   语言来自它自带的
-#:   三份词典（`ds-zh-pinyin-lite` / `japanese_dict_full` / `ds_cmudict-07b`）。
+#:   语言来自它自带的三份词典（`ds-zh-pinyin-lite` / `japanese_dict_full` / `ds_cmudict-07b`）。
 #: * ``qwen3``—— Qwen3-ForcedAligner（多语言通用，边界量化在 80ms，零长度词多）。
 ALIGNER_BACKENDS: dict[str, AlignerBackend] = {
     "hfa": AlignerBackend(
         name="hfa",
-        script="scripts/hubertfa_aligner_server.py",
+        project="workers/aligner-hfa",
+        module="karakara_align_hfa",
         default_url="http://127.0.0.1:8788",
         languages=frozenset({"zh", "ja", "en"}),
         description="HubertFA（歌声专用，10ms 帧，实测在 Qwen 压扁歌词的行上更准）",
     ),
     "qwen3": AlignerBackend(
         name="qwen3",
-        script="scripts/qwen3aligner_server.py",
+        project="workers/aligner-qwen3",
+        module="karakara_align_qwen3",
         default_url="http://127.0.0.1:8787",
         languages=frozenset({"zh", "ja", "en", "yue", "ko"}),
         description="Qwen3-ForcedAligner（多语言通用，80ms 量化、零长度词多）",
@@ -149,6 +156,11 @@ def resolve_timeout(value: float | None) -> float | None:
     return value
 
 
+def worker_command(project: str, module: str) -> list[str]:
+    """worker / 服务的启动命令（见 :func:`karakara_runtime.paths.uv_project_command`）。"""
+    return uv_project_command(project, module)
+
+
 def build_separator(
     backend: str,
     *,
@@ -160,15 +172,12 @@ def build_separator(
 ) -> SubprocessStemSeparator:
     """按后端构造分离器。
 
-    ``command`` 优先（便于接自有环境或远程 worker）；否则按 ``backend`` 选脚本，用
-    ``uv run --script`` 拉起（worker 脚本头部自带 PEP 723 内联依赖）。
-
-    脚本路径取**绝对路径**（:func:`karakara.paths.repo_file`）：相对路径由 uv 按当前
-    工作目录解析，实测从仓库外运行时它会去找 ``E:\\scripts\\separator_worker.py``。
+    ``command`` 优先（便于接自有环境或远程 worker）；否则按 ``backend`` 找它的 uv
+    project，用 ``uv --project <目录> run python -m <模块>`` 拉起。
     """
     if command is None:
-        script = repo_file(SEPARATOR_BACKENDS[backend].script)
-        command = ["uv", "run", "--script", str(script)]
+        entry = SEPARATOR_BACKENDS[backend]
+        command = worker_command(entry.project, entry.module)
     return SubprocessStemSeparator(
         command=command,
         model=model,

@@ -47,35 +47,26 @@ FastAPI 对 ``list[UploadFile] | UploadFile`` 这种联合类型，对单个上�
 
 from __future__ import annotations
 
-import argparse
 import logging
 import shutil
-import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 
 import torch
-import uvicorn
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from karakara_runtime.paths import repo_root
 from pydantic import BaseModel
 from qwen_asr import Qwen3ForcedAligner
 
-# 日志配置与主程序共用一套格式（本文件跑在 PEP 723 的独立环境里，import 不到
-# karakara 包，所以只能按路径把 scripts/ 加进来）。
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from worker_logging import add_log_file_argument, setup_worker_logging
+logger = logging.getLogger("karakara.align_qwen3")
 
-logger = logging.getLogger("karakara.aligner_server")
+#: 模型位置按**仓库根**定位（`models/` 不进仓库）：从别的目录启动也能找到，
+#: 而不是去找 model 目录旁边那个不存在的同级目录。
+MODEL_PATH = repo_root() / "models" / "aligner" / "Qwen3-ForcedAligner-0.6B"
 
-#: 项目根目录（本脚本位于 <root>/scripts/ 下）。模型路径以此为基准，
-#: 否则从别的目录启动就会去别处找模型。
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
-
-MODEL_PATH = PROJECT_ROOT / "models" / "aligner" / "Qwen3-ForcedAligner-0.6B"
-
-#: 与 main.py 的 --aligner-url 默认值保持一致。
+#: 与 karakara CLI 的 --aligner-url 默认值保持一致。
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8787
 
@@ -161,7 +152,10 @@ def align(
             # 逐行调用。锁住它，同时保留事件循环/线程池对其他请求（如 /health）的响应。
             with _INFERENCE_LOCK:
                 results = current_aligner().align(
-                    audio=tmp_paths,
+                    # 上游的签名是 `Union[AudioLike, List[AudioLike]]`，而 list 是不变的：
+                    # 传 `list[str]` 严格来说不满足 `list[AudioLike]`（虽然运行时没问题）。
+                    # 上游本该写成 Sequence，这里只抑制这一处。
+                    audio=tmp_paths,  # ty: ignore[invalid-argument-type]
                     text=texts,
                     language=languages,
                 )
@@ -238,60 +232,11 @@ def _pick_device(requested: str | None) -> str:
     # 解析时会拿到 CPU 版，GPU 机器上也会悄悄跑在 CPU 上。
     logger.warning(
         "CUDA 不可用，对齐将在 CPU 上运行（会慢很多）。当前 torch=%s。"
-        "若要用 GPU，请在 scripts/qwen3aligner_server.py 的 PEP 723 头部加入 "
+        "若要用 GPU，请在 workers/aligner-qwen3/pyproject.toml 里加入 "
         '\'[[tool.uv.index]] name="pytorch_cu130" '
         'url="https://download.pytorch.org/whl/cu130" explicit=true\' 与 '
         "'[tool.uv.sources] torch = { index = \"pytorch_cu130\" }'，"
-        "然后清掉 uv 对该脚本的缓存环境再重建"
-        "（uv 的脚本环境缓存键不含索引配置，只改索引会照旧复用 CPU 环境）。",
+        "然后 uv lock 重建环境。",
         torch.__version__,
     )
     return "cpu"
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="Qwen3-ForcedAligner HTTP 服务（与 main.py --aligner-url 对接）"
-    )
-    parser.add_argument(
-        "--host",
-        default=DEFAULT_HOST,
-        help=f"监听地址（默认 {DEFAULT_HOST}；跨机访问才用 0.0.0.0，注意服务无鉴权）",
-    )
-    parser.add_argument(
-        "--port",
-        type=int,
-        default=DEFAULT_PORT,
-        help=f"监听端口（默认 {DEFAULT_PORT}，与 main.py 的默认值一致）",
-    )
-    parser.add_argument("--model", default=str(MODEL_PATH), help="模型目录")
-    parser.add_argument("--device", default=None, help="推理设备，如 cuda:0 / cpu")
-    parser.add_argument("--verbose", "-v", action="store_true", help="调试日志")
-    add_log_file_argument(parser)
-    args = parser.parse_args(argv)
-
-    setup_worker_logging("qwen3", verbose=args.verbose, log_file=args.log_file)
-
-    model_path = Path(args.model)
-    if not model_path.is_dir():
-        raise SystemExit(f"模型目录不存在: {model_path}")
-
-    device = _pick_device(args.device)
-    dtype = torch.bfloat16 if device.startswith("cuda") else torch.float32
-
-    global _aligner
-    logger.info("loading model from %s on %s ...", model_path, device)
-    _aligner = Qwen3ForcedAligner.from_pretrained(
-        str(model_path),
-        dtype=dtype,
-        device_map=device,
-    )
-    logger.info("model loaded successfully on %s", device)
-
-    logger.info("serving on http://%s:%d", args.host, args.port)
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

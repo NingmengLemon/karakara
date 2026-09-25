@@ -12,8 +12,9 @@ from pathlib import Path
 from queue import Empty, Queue
 from typing import Any
 
-from karakara.logging import worker_env
-from karakara.paths import repo_file
+from karakara_runtime.logging import worker_env
+from karakara_runtime.paths import uv_project_command
+
 from karakara.separator.abc import AbstractStemSeparator, StemSeparationError
 
 logger = getLogger(__name__)
@@ -33,22 +34,21 @@ _STARTUP_GRACE_S = 0.5
 #: 取值要留足首次运行的时间——第一次会由 uv 准备 worker 环境并加载模型。
 DEFAULT_REQUEST_TIMEOUT_S = 900.0
 
-#: 给 uv 管理的 worker 使用的默认命令（路径相对**仓库根**，经
-#: :func:`karakara.paths.repo_file` 解析成绝对路径）。
-DEFAULT_WORKER_SCRIPT = Path("scripts/separator_worker.py")
+#: 没给命令、也没设 ``KARAKARA_SEPARATOR_CMD`` 时用的默认 worker（与登记表的默认后端一致）。
+#: 正常路径是 `karakara.backends.build_separator` 显式给出命令；这里只是兜底，
+#: 免得直接 `SubprocessStemSeparator()` 的调用方（测试、脚本）拿到一个空命令。
+DEFAULT_WORKER_PROJECT = "workers/separator-demucs"
+DEFAULT_WORKER_MODULE = "karakara_sep_demucs"
 
 
 def _default_command() -> list[str]:
     """构造默认的 worker 启动命令。
 
-    ``uv run --script`` 会按脚本头部的 PEP 723 内联依赖准备一个缓存环境，
-    因此主环境的依赖里不需要出现 torch / demucs。
-
-    脚本路径走 :func:`karakara.paths.repo_file` 取绝对路径：相对路径会被 uv 按
-    **当前工作目录**解析，从仓库外运行时会去找 ``E:\\scripts\\separator_worker.py``
-    并以 ``returncode=2`` 退出。
+    worker 是**独立的 uv project**（自带 lock 与 `.venv`，里面有 torch/demucs），
+    因此主环境的依赖里不需要出现它们。命名与实现见
+    :func:`karakara_runtime.paths.uv_project_command`。
     """
-    return ["uv", "run", "--script", str(repo_file(DEFAULT_WORKER_SCRIPT))]
+    return uv_project_command(DEFAULT_WORKER_PROJECT, DEFAULT_WORKER_MODULE)
 
 
 class _WorkerProtocolError(StemSeparationError):

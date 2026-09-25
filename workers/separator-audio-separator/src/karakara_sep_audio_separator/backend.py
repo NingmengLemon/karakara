@@ -1,18 +1,8 @@
-# /// script
-# requires-python = "==3.12.*"
-# dependencies = [
-#     "audio-separator[cpu]>=0.47",
-#     # librosa 在部分格式/版本下会退回 audioread，缺它会直接 ImportError
-#     "audioread>=3.0",
-# ]
-# ///
-"""audio-separator 分离 worker：与 separator_worker.py 使用完全相同的行协议。
+"""audio-separator 分离后端：把混音里的人声轨取出来。
 
-用法（由主程序 ``SubprocessStemSeparator`` 拉起，一般无需手动运行）::
-
-    uv run --script scripts/separator_worker_audio_separator.py
-    uv run --script scripts/separator_worker_audio_separator.py --info
-    uv run --script scripts/separator_worker_audio_separator.py --list-models --list-filter vocals
+这个模块只管「怎么分离」，不管协议与命令行：请求的解析、计时、错误兜底在
+`karakara_runtime.protocol` 里（两个分离后端共用），命令行在
+:mod:`karakara_sep_audio_separator.__main__`。协议与 demucs 那个 worker **完全相同**。
 
 为什么值得多一个后端
 --------------------
@@ -31,28 +21,27 @@ onnx2torch / resampy 等，而且同样无条件需要 torch）。
 注意 UVR5 GUI 的 ``models/sep`` 是 ``MDX_Net_Models/`` + ``VR_Models/`` +
 ``Demucs_Models/`` 的嵌套布局，audio-separator **不认**；缺省的模型它会自己下载到
 ``--model-dir``。本 worker **绝不写入** ``models/sep``。
+
+输出位深
+--------
+audio-separator 会「按输入位深决定输出位深」，认不出位深的容器（典型如 mp3）会退回
+16 位。那等于在我们的归一化/颤音抑制**之前**多一次量化，所以
+:func:`prepare_float32_input` 先把输入转成 32 位浮点。
 """
 
 from __future__ import annotations
 
-import argparse
 import contextlib
 import io
 import json
 import logging
 import sys
-import time
 from pathlib import Path
 from typing import Any
 
-# 日志配置与主程序共用一套格式（本文件跑在 PEP 723 的独立环境里，import 不到
-# karakara 包，所以只能按路径把 scripts/ 加进来）。
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from worker_logging import add_log_file_argument, setup_worker_logging
+from karakara_runtime.paths import repo_root
 
-LOGGER = logging.getLogger("karakara.separator_worker")
-
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+LOGGER = logging.getLogger("karakara.sep_audio_separator")
 
 #: 已知音轨名 → 本项目的规范化键。audio-separator 的输出文件名里带括号化的音轨名，
 #: 这里按关键字识别，而不是依赖它具体的命名模板（模板随版本变过）。
@@ -69,9 +58,9 @@ _STEM_KEYWORDS: tuple[tuple[str, str], ...] = (
 #: 支持 ``--list-filter`` 的音轨名（audio-separator 的取值）。
 LIST_FILTERS = ("vocals", "instrumental", "drums", "bass", "guitar", "piano", "other")
 
-#: 默认模型目录。与 separator_worker.py 一样按**项目根目录**定位，而不是 CWD：
-#: worker 是被主程序以继承来的工作目录拉起的，用相对路径会在别的目录下找错地方。
-DEFAULT_MODEL_DIR = PROJECT_ROOT / "models" / "sep-audio-separator"
+#: 默认模型目录。按**仓库根**定位而不是 CWD：worker 是被主程序以继承来的工作目录拉起的，
+#: 用相对路径会在别的目录下找错地方。刻意与 UVR5 GUI 的嵌套布局分开（它不认扁平的）。
+DEFAULT_MODEL_DIR = repo_root() / "models" / "sep-audio-separator"
 
 
 def classify_stem(filename: str) -> str | None:
@@ -329,161 +318,3 @@ def _canonical_to_display(canonical: str) -> str:
         "other": "Other",
     }
     return mapping.get(canonical, canonical.capitalize())
-
-
-# --------------------------------------------------------------------------
-# 协议循环（与 separator_worker.py 完全一致）
-# --------------------------------------------------------------------------
-
-
-def _write_response(payload: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(payload, ensure_ascii=False) + "\n")
-    sys.stdout.flush()
-
-
-def _handle(request: dict[str, Any], backend: AudioSeparatorBackend) -> dict[str, Any]:
-    cmd = request.get("cmd")
-    if cmd == "shutdown":
-        return {"ok": True, "shutdown": True}
-    if cmd == "info":
-        return {"ok": True, **backend.info(request.get("model_dir"))}
-    if cmd == "list_models":
-        return {
-            "ok": True,
-            "models": backend.list_models(
-                request.get("model_dir"), request.get("list_filter")
-            ),
-        }
-    if cmd != "separate":
-        return {"ok": False, "error": f"未知命令: {cmd!r}"}
-
-    audio = request.get("audio")
-    dest_dir = request.get("dest_dir")
-    if not audio or not dest_dir:
-        return {"ok": False, "error": "separate 需要 audio 与 dest_dir"}
-
-    stems = request.get("stems")
-    if stems is not None and not isinstance(stems, list):
-        return {"ok": False, "error": "stems 必须是字符串数组或省略"}
-
-    started = time.perf_counter()
-    result = backend.separate(
-        audio=Path(str(audio)),
-        dest_dir=Path(str(dest_dir)),
-        stems=[str(s) for s in stems] if stems else None,
-        model=request.get("model"),
-        model_dir=request.get("model_dir"),
-        device=request.get("device"),
-    )
-    result["elapsed_s"] = round(time.perf_counter() - started, 3)
-    # 与 demucs 那个 worker 对齐：`-v` 至少要能回答「这一条为什么慢、用的哪个模型」。
-    LOGGER.debug(
-        "separated %s -> %s (model=%s) in %.1fs",
-        Path(str(audio)).name,
-        dest_dir,
-        result.get("model"),
-        result["elapsed_s"],
-    )
-    return {"ok": True, **result}
-
-
-def serve(backend: AudioSeparatorBackend) -> int:
-    LOGGER.info("audio-separator worker ready, waiting for requests on stdin")
-    for raw in sys.stdin:
-        raw = raw.strip()
-        if not raw:
-            continue
-        try:
-            request = json.loads(raw)
-        except json.JSONDecodeError as exc:
-            _write_response({"id": None, "ok": False, "error": f"非法 JSON: {exc}"})
-            continue
-        if not isinstance(request, dict):
-            _write_response({"id": None, "ok": False, "error": "请求必须是 JSON 对象"})
-            continue
-
-        request_id = request.get("id")
-        try:
-            # audio-separator 及其依赖会往 stdout 打东西，协议通道必须保持纯净
-            with contextlib.redirect_stdout(sys.stderr):
-                response = _handle(request, backend)
-        except SystemExit as exc:
-            # SystemExit 继承自 BaseException，``except Exception`` 抓不到；
-            # 依赖用 sys.exit() 报错时若不拦，worker 会直接死掉。
-            LOGGER.error("依赖以 SystemExit 终止了本次请求: %s", exc)
-            _write_response(
-                {
-                    "id": request_id,
-                    "ok": False,
-                    "error": f"依赖调用了 sys.exit({exc.code!r})，"
-                    f"请检查 worker 环境的依赖是否完整",
-                }
-            )
-            continue
-        except Exception as exc:
-            # 单条请求失败不能让 worker 退出，否则批量处理时一首歌会拖垮整批
-            LOGGER.exception("处理请求失败: %s", request.get("cmd"))
-            _write_response(
-                {"id": request_id, "ok": False, "error": f"{type(exc).__name__}: {exc}"}
-            )
-            continue
-
-        shutdown = bool(response.pop("shutdown", False))
-        _write_response({"id": request_id, **response})
-        if shutdown:
-            LOGGER.info("收到 shutdown，退出")
-            break
-
-    LOGGER.info("stdin 已关闭，退出")
-    return 0
-
-
-def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description="audio-separator 分离 worker（由主程序拉起）"
-    )
-    parser.add_argument("--model", default=None, help="默认模型文件名")
-    parser.add_argument(
-        "--model-dir",
-        default=None,
-        help="扁平的模型目录（缺省 models/sep-audio-separator）",
-    )
-    parser.add_argument(
-        "--info", action="store_true", help="打印后端信息后退出（自检用）"
-    )
-    parser.add_argument(
-        "--list-models", action="store_true", help="打印可用模型列表后退出"
-    )
-    parser.add_argument(
-        "--list-filter", default=None, choices=LIST_FILTERS, help="按音轨过滤模型列表"
-    )
-    parser.add_argument("--verbose", "-v", action="store_true", help="调试日志")
-    add_log_file_argument(parser)
-    args = parser.parse_args(argv)
-
-    setup_worker_logging(
-        "audio-sep",
-        verbose=args.verbose,
-        log_file=args.log_file,
-        noisy=("audio_separator",),
-    )
-
-    backend = AudioSeparatorBackend(
-        default_model=args.model,
-        default_model_dir=Path(args.model_dir) if args.model_dir else None,
-    )
-
-    if args.info:
-        payload = backend.info(args.model_dir)
-        sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
-        return 0
-    if args.list_models:
-        models = backend.list_models(args.model_dir, args.list_filter)
-        sys.stdout.write(json.dumps(models, ensure_ascii=False, indent=2) + "\n")
-        return 0
-
-    return serve(backend)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

@@ -16,7 +16,7 @@
 
 | 环节 | 做什么 | 在哪 |
 |---|---|---|
-| 分离 | 从混音里取出人声轨，写 32 位浮点 WAV 到临时目录 | `separator/`，worker 见 `scripts/separator_worker*.py` |
+| 分离 | 从混音里取出人声轨，写 32 位浮点 WAV 到临时目录 | `separator/`，worker 见 `workers/separator-*/` |
 | 预处理 | 响度归一化（默认开）、颤音抑制（默认开）、动态范围压缩（默认关） | `preprocess.py` |
 | 全局偏移 | 估计一个常量偏移，过不了校验就不动 | `offset.py`，现状见 [offset.md](offset.md) |
 | 逐行切段 | 每行取 `[本行起点, 下一行起点)` 交给对齐器 | `core._line_sample_range` |
@@ -34,7 +34,7 @@
 - **版本诉求不再打架**：分离侧要 `numpy>=2`、主程序锁 `numpy<2`，进程隔离后各用各的。
 - **不强制 GPU**：主进程不初始化 CUDA 上下文；两个 worker 都可以指向另一台机器或另一个环境。
 
-环境怎么准备、CUDA 索引怎么配、缓存有什么坑，见 [environments.md](environments.md)。
+环境怎么准备、CUDA 索引怎么配、改了依赖之后要做什么，见 [environments.md](environments.md)。
 
 ## 与分离 worker 的协议
 
@@ -42,6 +42,10 @@
 父进程（worker 日志与 Demucs 进度条从那里透出）。父进程还会把当前的日志级别与日志文件
 通过环境变量传给 worker，所以 `-v` / `--log-file` 覆盖整条链路；详见
 [logging.md](logging.md)。
+
+协议本身只有一份实现（`karakara_runtime.protocol`）：服务端循环、请求校验、计时、错误兜底
+都在那里，两个分离后端只实现 ``separate`` 与 ``info``。客户端那半边在
+`karakara/separator/subprocess.py`。
 
 ```jsonc
 // 请求
@@ -68,12 +72,12 @@
 
 ## 分离后端
 
-`--separator-backend` 只决定用哪个 worker 脚本，主程序不知道后端是什么。
+`--separator-backend` 只决定用哪个 worker project，主程序不知道后端是什么。
 
-| 后端 | 脚本 | 说明 |
+| 后端 | uv project | 说明 |
 |---|---|---|
-| `demucs`（默认） | `scripts/separator_worker.py` | 默认模型 `UVR_Demucs_Model_1`，实测比 `htdemucs_6s` 一致更好 |
-| `audio-separator` | `scripts/separator_worker_audio_separator.py` | 人声质量取向（MDX-Net / VR-Arch / MDX23C / RoFormer / ensemble），依赖更重，需要 `--separator-model` 指定模型文件名 |
+| `demucs`（默认） | `workers/separator-demucs` | 默认模型 `UVR_Demucs_Model_1`，实测比 `htdemucs_6s` 一致更好 |
+| `audio-separator` | `workers/separator-audio-separator` | 人声质量取向（MDX-Net / VR-Arch / MDX23C / RoFormer / ensemble），依赖更重，需要 `--separator-model` 指定模型文件名 |
 
 模型目录按**项目根目录**定位，不依赖 CWD。`demucs` 的模型在
 `models/sep/Demucs_Models/v3_v4_repo`（该目录是指向 UVR5 GUI 的 junction，**只读**）；
@@ -93,8 +97,13 @@
 ```
 packages/karakara/          核心（发行版 karakara）：CLI + 流水线 + 两个后端客户端
 packages/karakara-gui/      图形工具（发行版 karakara-gui，导入名 karakara_gui）
-scripts/                    跑在独立环境里的 worker 与服务（PEP 723 内联依赖）
-tests/                      仓库级检查：文档链接、入口一致性、worker 脚本契约
+packages/karakara-runtime/  共用底座（只有标准库）：仓库定位、日志配置、行协议
+workers/separator-demucs/   重依赖的 worker 各自一个 uv project（自己的 lock 与 .venv）
+workers/separator-audio-separator/
+workers/aligner-hfa/        两个对齐服务（同一套 /align 契约，各自一份实现）
+workers/aligner-qwen3/
+scripts/                    开发与评估脚本 + check_all.py（一次跑完所有环境的闸门）
+tests/                      仓库级检查：文档链接、入口一致性、worker project 的结构闸门
 ```
 
 CLI 只做参数解析与装配，逻辑都在包里，因此都能被直接测试。命令名 `karakara`
@@ -115,5 +124,6 @@ CLI 只做参数解析与装配，逻辑都在包里，因此都能被直接测�
 | `karakara/utils/` | 音频 IO、LRC 读写、语言判定、元数据过滤 |
 | `karakara/interactive.py` | 交互模式的文件对话框（tkinter，只在交互模式 import） |
 | `karakara_gui/cli.py` | 图形工具的入口（命令名 `karakara-gui`，见 [offset-gui.md](offset-gui.md)） |
-| `scripts/` | 跑在**独立环境**里的 worker 与服务（PEP 723 内联依赖），日志配置共用 `scripts/worker_logging.py` |
+| `workers/*/` | 重依赖的 worker 与服务：**独立 uv project**（各自 lock 与 `.venv`），通过路径依赖共用 `karakara-runtime`；启动命令由 `karakara/backends.py` 的登记表给出 |
+| `scripts/check_all.py` | 一次跑完所有环境的闸门（ruff + 每个环境各自的 ty 与 pytest）；project 清单按目录扫描 |
 | `third_party/` | 上游代码的 git submodule（HubertFA；权重在 gitignored 的 `models/`） |

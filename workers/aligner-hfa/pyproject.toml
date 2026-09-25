@@ -1,0 +1,45 @@
+[project]
+name = "karakara-align-hfa"
+version = "0.1.0"
+description = "karakara 的 HubertFA 对齐服务（歌声专用，ONNX / CPU）"
+requires-python = "==3.12.*"
+dependencies = [
+    "click",
+    "fastapi>=0.135.3",
+    "karakara-runtime",
+    "librosa<0.10.0",
+    "matplotlib",
+    "numpy<2",
+    "onnxruntime>=1.19",
+    "pydantic>=2.12.4",
+    "pykakasi>=2.3.0",
+    "pypinyin>=0.55.0",
+    "python-multipart>=0.0.20",
+    "PyYAML",
+    "setuptools<81",
+    "soundfile>=0.13.1",
+    "textgrid~=1.5",
+    "tqdm",
+    "uvicorn>=0.35.0",
+]
+
+[project.scripts]
+karakara-align-hfa = "karakara_align_hfa.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8.4.2", "ruff>=0.15.8", "ty>=0.0.80"]
+
+[tool.uv]
+# 不是 workspace 成员：onnxruntime / librosa<0.10 / numpy<2 这一套不该进根环境。
+package = true
+# 与仓库根同一个理由：`uv lock` 默认按所有平台解一遍，本项目只在 Windows 上跑。
+environments = ["sys_platform == \"win32\""]
+
+[tool.uv.sources]
+karakara-runtime = { path = "../../packages/karakara-runtime", editable = true }
+# 刻意**不**装 onnxruntime-gpu：实测这个模型在 CPU 上跑 8 秒片段约 0.5 秒（约 16 倍实时），
+# 瓶颈是分离而不是对齐，而 GPU 版要多一层 CUDA/cuDNN 的 DLL 版本耦合。
+# 换 GPU 见 docs/current/environments.md。
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

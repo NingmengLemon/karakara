@@ -18,8 +18,8 @@ from logging import getLogger
 from pathlib import Path
 
 import numpy as np
-from karakara.paths import REPO_ROOT
 from karakara.utils.io import load_audio_native
+from karakara_runtime.paths import REPO_ROOT
 from lemony_lrc_parser import Lyrics
 from numpy.typing import NDArray
 

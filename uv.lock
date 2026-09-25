@@ -12,6 +12,7 @@ supported-markers = [
 members = [
     "karakara",
     "karakara-gui",
+    "karakara-runtime",
     "karakara-workspace",
 ]
 
@@ -595,6 +596,7 @@ source = { editable = "packages/karakara" }
 dependencies = [
     { name = "av" },
     { name = "eval-type-backport" },
+    { name = "karakara-runtime" },
     { name = "lemony-lrc-parser" },
     { name = "numpy" },
     { name = "pydantic" },
@@ -610,6 +612,7 @@ dependencies = [
 requires-dist = [
     { name = "av", specifier = ">=15.1.0" },
     { name = "eval-type-backport", specifier = ">=0.3.0" },
+    { name = "karakara-runtime", editable = "packages/karakara-runtime" },
     { name = "lemony-lrc-parser", specifier = ">=0.4.0b2,<0.5.0", index = "https://pypi.org/simple" },
     { name = "numpy", specifier = "<2" },
     { name = "pydantic", specifier = ">=2.12.4" },
@@ -627,6 +630,7 @@ version = "0.1.0"
 source = { editable = "packages/karakara-gui" }
 dependencies = [
     { name = "karakara" },
+    { name = "karakara-runtime" },
     { name = "lemony-lrc-parser" },
     { name = "numpy" },
 ]
@@ -639,11 +643,17 @@ playback = [
 [package.metadata]
 requires-dist = [
     { name = "karakara", editable = "packages/karakara" },
+    { name = "karakara-runtime", editable = "packages/karakara-runtime" },
     { name = "lemony-lrc-parser", specifier = ">=0.4.0b2,<0.5.0", index = "https://pypi.org/simple" },
     { name = "numpy", specifier = "<2" },
     { name = "sounddevice", marker = "extra == 'playback'", specifier = ">=0.5.1" },
 ]
 provides-extras = ["playback"]
+
+[[package]]
+name = "karakara-runtime"
+version = "0.1.0"
+source = { editable = "packages/karakara-runtime" }
 
 [[package]]
 name = "karakara-workspace"
@@ -652,6 +662,7 @@ source = { virtual = "." }
 dependencies = [
     { name = "karakara" },
     { name = "karakara-gui" },
+    { name = "karakara-runtime" },
 ]
 
 [package.dev-dependencies]
@@ -679,6 +690,7 @@ qwenaligner = [
 requires-dist = [
     { name = "karakara", editable = "packages/karakara" },
     { name = "karakara-gui", editable = "packages/karakara-gui" },
+    { name = "karakara-runtime", editable = "packages/karakara-runtime" },
 ]
 
 [package.metadata.requires-dev]

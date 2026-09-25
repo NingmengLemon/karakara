@@ -46,10 +46,10 @@ from pathlib import Path
 import numpy as np
 from karakara.backends import SEPARATOR_BACKENDS
 from karakara.offset import build_energy_curve, estimate_offset
-from karakara.paths import repo_file
 from karakara.separator import SubprocessStemSeparator
 from karakara.utils.io import load_audio_native
 from karakara.utils.metadata import MetadataFilter
+from karakara_runtime.paths import repo_file, uv_project_command
 from lemony_lrc_parser import Lyrics
 from lemony_lrc_parser.offset import apply_delta
 
@@ -59,8 +59,8 @@ WINDOW_MS = 50.0
 #: 0.1 相当于距最响处约 -20dB。
 AUDIBLE_FLOOR = 0.1
 
-#: 后端 → worker 脚本。直接读主程序的登记表，避免两处各写一份而漂移。
-_WORKERS = {name: backend.script for name, backend in SEPARATOR_BACKENDS.items()}
+#: 后端 → 它的 uv project 与模块名。直接读主程序的登记表，避免两处各写一份而漂移。
+_WORKERS = dict(SEPARATOR_BACKENDS)
 
 
 @dataclass(frozen=True)
@@ -82,13 +82,13 @@ class SeparatorConfig:
     def command(self, python: str | None = None) -> list[str]:
         """返回 worker 启动命令。
 
-        ``python`` 非空时直接用该解释器运行脚本，跳过 ``uv run --script`` 的环境
-        准备——已经有一个装好依赖的环境时这样更快，也便于离线/受控环境。
+        ``python`` 非空时直接用该解释器的模块路径运行，跳过 ``uv`` 的环境准备——
+        已经有一个装好依赖的环境时这样更快，也便于离线/受控环境。
         """
-        script = str(Path(_WORKERS[self.backend]).resolve())
+        entry = _WORKERS[self.backend]
         if python:
-            return [python, script]
-        return ["uv", "run", "--script", _WORKERS[self.backend]]
+            return [python, "-m", entry.module]
+        return uv_project_command(entry.project, entry.module)
 
 
 def parse_config(text: str) -> SeparatorConfig:

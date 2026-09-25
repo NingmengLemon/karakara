@@ -5,6 +5,40 @@
 >
 > 早期条目按主题归并（当时的文档是「已修 + 已知问题」混排的），日期是它们进入仓库的时间。
 
+## 2026-09-25（worker 转包）
+
+- **四个单文件 worker 变成独立 project**。此前它们是 `scripts/*.py`，靠 PEP 723 内联依赖
+  由 `uv run --script` 拉起；一个 600 行的文件里塞着后端、协议循环、日志配置与命令行，
+  两个分离 worker 的协议循环与分发还是各写一份（注释都差不多）。
+
+  现在：
+
+  | 位置 | 是什么 |
+  |---|---|
+  | `workers/separator-demucs/` | Demucs 后端（`backend.py`）+ 入口（`__main__.py`），自己的 lock 与 `.venv` |
+  | `workers/separator-audio-separator/` | 同上，audio-separator 后端 |
+  | `workers/aligner-hfa/` | G2P / TextGrid 解析 / 推理 / HTTP 服务四层分开 |
+  | `workers/aligner-qwen3/` | 服务 + 入口 |
+  | `packages/karakara-runtime/` | 核心与 worker 共用的底座：仓库定位、日志配置、行协议（只有标准库） |
+
+- **协议与日志配置只剩一份**。行分隔 JSON 的服务端循环、请求校验、计时、错误兜底
+  （含 `SystemExit` 拦成 `ok: false`）搬进 `karakara_runtime.protocol`，两个分离后端只实现
+  `separate` 与 `info`；日志配置两边共用同一份 `LOG_FORMAT`，原先那份「格式串各写一份 +
+  测试比对」的权宜做法随之删除。
+- **仓库根定位改成往上找标记**。以前按 `__file__` 数层数（`parents[4]`），核心与四个 worker
+  的深度各不相同；现在统一走 `karakara_runtime.paths.repo_root()`：「pyproject.toml 里有
+  `[tool.uv.workspace]`」+ `packages/` + `docs/` 三个一起要求，找不到就报错。
+- **启动方式改成 `uv --project <目录> run python -m <模块>`**（登记表在 `karakara/backends.py`，
+  实现是 `karakara_runtime.paths.uv_project_command`）。用 `--project` 而不是 `--directory`：
+  后者会改掉子进程的工作目录，与手动运行时的行为不一致。
+- **实测发现平台限定是必需的**：`uv lock` 默认按所有平台解一遍，而 demucs 的 git 版本在
+  darwin 上把 torch 钉在 `<2.3`（本项目要 `>=2.9`），不写
+  `environments = ["sys_platform == \"win32\""]` 就 lock 不出来，报错还指向一个根本不会
+  运行的平台。这个冲突在 PEP 723 的脚本环境里看不到（脚本只按当前平台解析）。
+- **闸门拆成两层**：`uv run python scripts/check_all.py` 一次跑 ruff（全仓库）+ 每个环境
+  各自的 ty 与 pytest，project 清单按目录扫描，新加一个 worker 会被自动带上。根
+  `.venv` 的 `ty`/`pytest` 只覆盖 workspace 成员，因为 worker 的重依赖不在那里。
+
 ## 2026-09-25（包结构）
 
 - **仓库改成 uv workspace 管理的 monorepo**。此前根目录就是 `karakara` 这个包

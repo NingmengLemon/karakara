@@ -10,14 +10,14 @@
 
 | 后端 | 服务脚本 | 默认地址 | 说明 |
 |---|---|---|---|
-| **`hfa`（默认）** | `scripts/hubertfa_aligner_server.py` | `127.0.0.1:8788` | HubertFA，**为歌声训练**，ONNX，帧移 **10ms**；单元有真实时长，并显式标出呼吸音与静音 |
-| `qwen3` | `scripts/qwen3aligner_server.py` | `127.0.0.1:8787` | Qwen3-ForcedAligner，多语言通用，边界量化在 **80ms**，零长度单元多 |
+| **`hfa`（默认）** | `workers/aligner-hfa` | `127.0.0.1:8788` | HubertFA，**为歌声训练**，ONNX，帧移 **10ms**；单元有真实时长，并显式标出呼吸音与静音 |
+| `qwen3` | `workers/aligner-qwen3` | `127.0.0.1:8787` | Qwen3-ForcedAligner，多语言通用，边界量化在 **80ms**，零长度单元多 |
 
 ```bash
 # 起服务（默认后端；--preload 会在启动时就把模型加载好）
-uv run --script scripts/hubertfa_aligner_server.py --preload
+uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 # 可选后端
-uv run --script scripts/qwen3aligner_server.py
+uv --project workers/aligner-qwen3 run python -m karakara_align_qwen3
 
 # 主程序：地址按后端缺省，也可以直接指地址
 uv run karakara -l song.lrc -a song.flac

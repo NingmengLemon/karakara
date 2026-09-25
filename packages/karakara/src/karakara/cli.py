@@ -14,6 +14,9 @@ from collections.abc import Iterable
 from logging import DEBUG, getLogger
 from pathlib import Path
 
+from karakara_runtime.logging import add_logging_arguments, setup_logging
+from karakara_runtime.paths import repo_file
+
 from karakara import backends
 from karakara.aligner import HttpAligner
 from karakara.backends import (
@@ -30,8 +33,6 @@ from karakara.batch import (
     release_item_resources,
 )
 from karakara.interactive import ask_for_input_file, ask_for_output_path
-from karakara.logging import add_logging_arguments, setup_logging
-from karakara.paths import repo_file
 from karakara.preprocess import AudioPreprocessConfig
 from karakara.separator import SubprocessStemSeparator
 from karakara.trim import TailTrimConfig
@@ -266,7 +267,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="批处理时遇到第一个失败任务立即停止",
     )
-    # 日志开关在包本体里定义（`karakara.logging.add_logging_arguments`），
+    # 日志开关在包本体里定义（`karakara_runtime.logging.add_logging_arguments`），
     # 图形工具用的是同一份，免得两个入口的开关集合慢慢漂开。
     add_logging_arguments(parser)
     return parser

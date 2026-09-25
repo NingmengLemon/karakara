@@ -13,7 +13,7 @@ import pytest
 from karakara import backends
 from karakara import cli as main_module
 from karakara.backends import ALIGNER_BACKENDS, SEPARATOR_BACKENDS
-from karakara.paths import REPO_ROOT as _ROOT
+from karakara_runtime.paths import REPO_ROOT as _ROOT
 
 
 def _write_pair(directory: Path, stem: str, suffix: str = ".flac") -> None:
@@ -252,17 +252,23 @@ def test_run_batch_fail_fast_stops_but_still_closes_workers(
 # --------------------------------------------------------------------------
 
 
-def test_build_separator_uses_uv_script_for_demucs() -> None:
-    """默认后端走 uv 管理的独立环境，主环境的依赖里因此不需要 torch。"""
+def test_build_separator_uses_the_backend_project() -> None:
+    """默认后端走它自己的 uv project，主环境的依赖里因此不需要 torch。"""
     separator = main_module.build_separator(_separator_args())
 
-    assert separator.command[:3] == ["uv", "run", "--script"]
+    assert separator.command[:2] == ["uv", "--project"]
     # 用 Path 比较而不是字符串后缀：解析出来的是 Windows 绝对路径（反斜杠），
     # 「以后缀判断」会被路径分隔符坑掉。
     assert (
-        Path(separator.command[3]).resolve()
-        == (_ROOT / SEPARATOR_BACKENDS["demucs"].script).resolve()
+        Path(separator.command[2]).resolve()
+        == (_ROOT / SEPARATOR_BACKENDS["demucs"].project).resolve()
     )
+    assert separator.command[3:] == [
+        "run",
+        "python",
+        "-m",
+        SEPARATOR_BACKENDS["demucs"].module,
+    ]
 
 
 def test_build_separator_selects_audio_separator_backend() -> None:
@@ -272,11 +278,10 @@ def test_build_separator_selects_audio_separator_backend() -> None:
             separator_model="UVR_MDXNET_KARA_2.onnx",
         )
     )
+    entry = SEPARATOR_BACKENDS["audio-separator"]
 
-    assert (
-        Path(separator.command[3]).resolve()
-        == (_ROOT / SEPARATOR_BACKENDS["audio-separator"].script).resolve()
-    )
+    assert Path(separator.command[2]).resolve() == (_ROOT / entry.project).resolve()
+    assert separator.command[3:] == ["run", "python", "-m", entry.module]
 
 
 def test_explicit_separator_cmd_wins_over_backend() -> None:

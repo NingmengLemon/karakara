@@ -5,6 +5,7 @@ description = "人工对照波形与歌词、调全局偏移并原地写回 LRC 
 requires-python = "==3.12.*"
 dependencies = [
     "karakara",
+    "karakara-runtime",
     "lemony-lrc-parser>=0.4.0b2,<0.5.0",
     "numpy<2",
 ]

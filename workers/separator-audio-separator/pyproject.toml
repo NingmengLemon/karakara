@@ -1,0 +1,35 @@
+[project]
+name = "karakara-sep-audio-separator"
+version = "0.1.0"
+description = "karakara 的 audio-separator 人声分离 worker（与 demucs 版共用同一套行协议）"
+requires-python = "==3.12.*"
+dependencies = [
+    "audio-separator[cpu]>=0.47",
+    # librosa 在部分格式/版本下会退回 audioread，缺它会直接 ImportError
+    "audioread>=3.0",
+    "karakara-runtime",
+]
+
+[project.scripts]
+karakara-sep-audio-separator = "karakara_sep_audio_separator.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8.4.2", "ruff>=0.15.8", "ty>=0.0.80"]
+
+[tool.uv]
+# 不是 workspace 成员：它的 numpy 诉求（>=2）与 demucs 那个 worker（<2）相反，
+# 而 workspace 是单一 lockfile + 一个 .venv。
+package = true
+# 与仓库根同一个理由，而且这里更硬：`uv lock` 默认要**按所有平台**解一遍，
+# 而 demucs 的 git 版本在 darwin 上把 torch 钉在 <2.3（本项目要 >=2.9），
+# 于是不加这行就 lock 不出来，报错还指向一个根本不会运行的平台。
+environments = ["sys_platform == \"win32\""]
+
+[tool.uv.sources]
+karakara-runtime = { path = "../../packages/karakara-runtime", editable = true }
+# 这个后端刻意走 CPU 版 torch（`audio-separator[cpu]`）：实测它的人声质量优势来自模型
+# 本身，与设备无关，而 CUDA 版会再占 2.7GB。要换成 GPU 就在依赖里改成 `audio-separator`
+# 并照 separator-demucs 那份加上 pytorch 索引。
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
