@@ -125,7 +125,8 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 **② 合并（总是生效）。** 序列化按 `[start]文本[end]` 写标签，零长度单元会写出与前一个
 **完全相同**的标签；解析器把这种重复标签当异常丢掉（自带 `Unordered time tag dropped`）。
 `core._merge_zero_length_tokens` 把这件事显式化：文本一个字符不变，产物变规范、告警消失。
-合并后的产物里不会有连续重复的时间标签，`tests/test_zero_length.py` 直接断言这一点。
+合并后的产物里不会有连续重复的时间标签，`packages/karakara/tests/test_zero_length.py`
+直接断言这一点。
 
 **③ 细分（`--refine-collapsed-words`，默认关闭）。** 把折叠单元摊进**它后面**的空隙。
 三条不变量：不改动任何被模型报告过的边界；不越过下一个正常单元的起点；单个折叠单元的时长不

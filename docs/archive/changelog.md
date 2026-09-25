@@ -5,6 +5,33 @@
 >
 > 早期条目按主题归并（当时的文档是「已修 + 已知问题」混排的），日期是它们进入仓库的时间。
 
+## 2026-09-25（失效引用）
+
+- **修掉一批指向已删文件的失效引用**。`tests/` 跟着包走、worker 从 PEP 723 单文件脚本
+  变成独立 project 之后，说明文字里仍按旧结构写的地方有六处：
+
+  | 位置 | 原来写的 | 实际 |
+  |---|---|---|
+  | hfa 服务 docstring | `tests/test_aligner_contract.py` | 已拆成两侧各自的 `tests/test_server.py` |
+  | hfa 服务 docstring | `tests/test_aligner_backends.py` | `packages/karakara/tests/…` |
+  | hfa `languages.py` | `tests/test_languages.py` | 从来没存在过，改指 `tests/test_server.py` |
+  | qwen3 服务 docstring | `uv run --script scripts/qwen3aligner_server.py` | `uv --project workers/aligner-qwen3 run python -m karakara_align_qwen3` |
+  | CLI 与核心的偏移提示 | `scripts/offset_gui.py` | `karakara-gui` |
+  | `paths.py` 与两份现状文档 | `tests/test_xxx.py` | `packages/*/tests/…` |
+
+  另外删掉 qwen3 服务里残留的 PEP 723 内联元数据块（依赖早就在它自己的
+  `pyproject.toml` 里）与根 `pyproject.toml` 里一条指向已删脚本的 ruff 豁免
+  （`extend-immutable-calls` 已经覆盖了同一件事，所以那条豁免既死又多余）。
+
+- **补一条闸门**：说明文字里点名的仓库文件必须真的存在。此前只有「几个写死的入口路径」
+  那一条，拦不住搬家造成的任意路径失效。范围是生产代码与「照着做就能跑」的那一层
+  （README + 现状文档），不含测试文件：回归用例的 docstring 经常要引用当年那个已经不
+  存在的路径来描述现象。`models/` 与 `third_party/` 也不查，它们不进仓库。
+
+  这条闸门第一版**自己就是坏的**：前缀写成了捕获组，`re.findall` 于是只返回 `tests`
+  这样的前缀而不是整条路径，测试在任何情况下都绿。自检（塞一个不存在的路径看它红不红）
+  才发现。教训与 §9 那条一致：闸门写完必须喂一个已知会红的输入。
+
 ## 2026-09-25（日文粒度）
 
 - **日文产物可以细到逐字**（`--aligner-ja-granularity char`，默认仍是 `word`）。

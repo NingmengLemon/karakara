@@ -118,9 +118,9 @@ class Metrics:
     coverage: float
     peak: float
     rms_dbfs: float
-    #: 该配置的第一首歌包含 worker 冷启动（``uv run --script`` 准备环境 +
-    #: ``import torch`` + 模型加载）。汇总时必须把它排除，否则耗时对比量的主要
-    #: 是冷启动常数而不是分离本身。
+    #: 该配置的第一首歌包含 worker 冷启动（uv 准备环境 + ``import torch`` +
+    #: 模型加载）。汇总时必须把它排除，否则耗时对比量的主要是冷启动常数而不是
+    #: 分离本身。
     cold_start: bool = False
 
 
@@ -212,7 +212,7 @@ def main(argv: list[str] | None = None) -> int:
         "--worker-python",
         default=os.environ.get("KARAKARA_WORKER_PYTHON"),
         help=(
-            "用指定解释器直接运行 worker 脚本，跳过 uv run --script。"
+            "用指定解释器直接运行 worker 脚本，跳过 uv 准备环境。"
             "注意：它作用于**所有**配置，所以该解释器必须同时具备所有后端的依赖；"
             "只对比单一后端时才用得上"
         ),

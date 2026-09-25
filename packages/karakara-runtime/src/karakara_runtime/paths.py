@@ -10,7 +10,7 @@
 **为什么是「往上找标记」而不是「`__file__` 往上数几层」**：这个包同时被
 ``packages/karakara/src/karakara/…`` 与 ``workers/*/src/*/…`` 里的代码用，两边的深度不一样，
 数层数就得各写一个常数，布局一动还会静默指错目录。改成找标记之后，深度与调用者无关，
-``tests/test_paths.py`` 钉住标记本身。
+``packages/karakara-runtime/tests/test_paths.py`` 钉住标记本身。
 """
 
 from __future__ import annotations

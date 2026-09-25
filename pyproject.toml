@@ -118,12 +118,10 @@ select = [
 # cast。真正有价值的是 ANN 的其余部分：**函数必须有注解**（这条以前由 mypy 的
 # disallow_untyped_defs 保证，mypy 移除后交给 ruff）。
 ignore = ["RUF001", "RUF002", "RUF003", "ANN401"]
-# FastAPI 的依赖注入就是靠「在默认值里调用 File()/Form()/Depends()」，
-# B008 在这类文件上是误报。
-# scripts/ 下的 worker 脚本同样如此（它们要 decorate 路由或读 sys.argv）。
-[tool.ruff.lint.per-file-ignores]
-"scripts/qwen3aligner_server.py" = ["B008"]
 
+# FastAPI 的依赖注入就是靠「在默认值里调用 File()/Form()/Depends()」，B008 在这类
+# 文件上是误报。列在这里而不是按文件豁免：豁免清单会随着文件改名悄悄失效（曾经挂着
+# 一个早已删掉的 `scripts/qwen3aligner_server.py`），而这里是按调用点判定的。
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = [
     "fastapi.File",

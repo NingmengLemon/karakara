@@ -1,7 +1,7 @@
 """G2P：行文本 → 音节序列，并记住每个音节来自原文的哪一段。
 
 这一层是**纯函数**（除了 pykakasi / pypinyin 这两个库本身），不碰模型、不碰 HTTP，
-所以它可以在没有 GPU、没有 ONNX 的环境里被完整测到（见 tests/test_languages.py）。
+所以它可以在没有 GPU、没有 ONNX 的环境里被完整测到（见 workers/aligner-hfa/tests/test_server.py）。
 
 为什么需要「来自原文的哪一段」：上游 HubertFA 会静默丢掉它不认识的音节，只有在送进
 模型**之前**按词典过滤、并且把存活下来的音节归回原文片段，主程序的

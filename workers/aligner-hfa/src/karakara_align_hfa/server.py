@@ -136,10 +136,10 @@ def align(
 
 @app.get("/supported_languages")
 def supported_languages() -> list[str]:
-    """本服务能处理的语言（与 ``qwen3aligner_server.py`` 同名端点，便于统一探测）。
+    """本服务能处理的语言（与 qwen3 服务同名端点，便于统一探测）。
 
     返回的是**短代码**，即 ``LANGUAGE_ALIASES`` 的值域。主程序侧的语言能力登记表
-    与此处的漂移由 ``tests/test_aligner_backends.py`` 机械检查。
+    与此处的漂移由 ``packages/karakara/tests/test_aligner_backends.py`` 机械检查。
     """
     return sorted(set(LANGUAGE_ALIASES.values()))
 

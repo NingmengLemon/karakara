@@ -1,6 +1,6 @@
 """文档的机械检查。
 
-三件事：
+四件事：
 
 * 相对链接必须指向真实存在的文件。起因：2026-09-21 把 `docs/` 拆成
   `current/` / `records/` / `archive/` 三层，一次性移动了七八个文件。这类重构靠人眼核对
@@ -9,6 +9,9 @@
 * 现状文档里不能出现**已经搬走的入口路径**。起因：2026-09-25 把 CLI 与图形工具搬进
   `packages/`，命令从 `uv run main.py` 变成 `uv run karakara`。这类「文档还在教旧命令」
   的问题不会让任何测试变红，只会让人照着做然后失败。
+* **说明文字里点名的仓库文件必须真的存在**。上一条只能拦几个写死的入口，而搬家会让
+  任意路径失效：`tests/` 跟着包走之后，源码 docstring 与现状文档里仍写着 `tests/xxx.py`
+  的地方一次就有五处。这里改成按引用逐个查存在性。
 
 只查**相对链接**：外部 URL、纯锚点、以及 `mailto:` 之类不查。
 """
@@ -32,6 +35,24 @@ _MOVED_ENTRIES = {
     "uv run --script": "uv --project workers/<名字> run python -m <模块>",
     "scripts/separator_worker": "workers/separator-demucs 或 workers/separator-audio-separator",
 }
+
+#: 「点名的文件必须存在」查哪些前缀。只收**在 git 里**的顶层目录：`models/` 与
+#: `third_party/` 不进仓库（前者是下载物、后者是 submodule），在干净检出上本来就不存在。
+_TRACKED_PREFIXES = ("scripts", "packages", "workers", "tests", "docs")
+_PATH_REFERENCE = re.compile(
+    r"(?<![\w/.-])(?:"
+    + "|".join(_TRACKED_PREFIXES)
+    + r")/[\w./-]+\.(?:py|md|toml|lock|txt|json)"
+)
+#: 生产代码与「照着做就能跑」的那一层。测试文件故意不扫：回归用例的 docstring 经常
+#: 需要引用**当年**那个已经不存在的路径来描述现象。
+_REFERENCING_GLOBS = (
+    "README.md",
+    "docs/current/**/*.md",
+    "packages/*/src/**/*.py",
+    "workers/*/src/**/*.py",
+    "scripts/*.py",
+)
 
 
 def _markdown_files() -> list[Path]:
@@ -101,3 +122,28 @@ def test_moved_entry_point_files_are_gone(stale: str) -> None:
     assert not (ROOT / stale).exists()
 
     assert not (ROOT / "src").exists(), "旧布局的 src/ 不该还在"
+
+
+def _referencing_files() -> list[Path]:
+    files: list[Path] = []
+    for pattern in _REFERENCING_GLOBS:
+        files.extend(ROOT.glob(pattern))
+    return sorted({path for path in files if path.is_file()})
+
+
+def test_referenced_repo_paths_exist() -> None:
+    """说明文字里点名的仓库文件必须真的存在。
+
+    起因：`tests/` 跟着包走（根 `tests/` 只剩仓库级检查）之后，源码 docstring 与现状
+    文档里仍写着 `tests/test_xxx.py` 的地方一次就有五处，`tests/test_languages.py`
+    更是一个从来没存在过的文件。这类腐烂不会让任何测试变红，只会让人按图索骥找不到东西。
+    """
+    missing: list[str] = []
+    for path in _referencing_files():
+        text = path.read_text(encoding="utf-8")
+        for number, line in enumerate(text.splitlines(), 1):
+            for target in _PATH_REFERENCE.findall(line):
+                if not (ROOT / target).exists():
+                    missing.append(f"{path.relative_to(ROOT)}:{number} -> {target}")
+
+    assert not missing, "说明文字点名了不存在的文件：\n" + "\n".join(missing)

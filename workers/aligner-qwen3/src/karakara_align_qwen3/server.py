@@ -1,37 +1,21 @@
-# /// script
-# requires-python = "==3.12.*"
-# dependencies = [
-#     "fastapi>=0.135.3",
-#     "pydantic>=2.12.4",
-#     "python-multipart>=0.0.20",
-#     "qwen-asr>=0.0.6",
-#     "torch>=2.9.0",
-#     "uvicorn>=0.35.0",
-# ]
-#
-# # PyTorch 的 CUDA 索引。**torch 必须显式列在上面**：它在 qwen-asr 里只是间接
-# # 依赖，而 [tool.uv.sources] 只对直接依赖生效；不给它建索引的话 torch 会从 PyPI
-# # 解析到 CPU 版，于是 GPU 机器上也在 CPU 上跑，不看日志根本发现不了
-# # （worker 侧 scripts/separator_worker.py 是同样的写法）。
-# # 换 CUDA 版本只需改 url；只用 CPU 则把这两段一起删掉、并去掉上面的 torch。
-# [[tool.uv.index]]
-# name = "pytorch_cu130"
-# url = "https://download.pytorch.org/whl/cu130"
-# explicit = true
-#
-# [tool.uv.sources]
-# torch = { index = "pytorch_cu130" }
-# ///
 """Qwen3-ForcedAligner HTTP 服务（由主程序按 ``--aligner-url`` 调用）。
 
 启动::
 
-    uv run --script scripts/qwen3aligner_server.py                  # 127.0.0.1:8787
-    uv run --script scripts/qwen3aligner_server.py --port 9000
-    uv run --script scripts/qwen3aligner_server.py --host 0.0.0.0   # 跨机（服务无鉴权！）
+    uv --project workers/aligner-qwen3 run python -m karakara_align_qwen3
+    uv --project workers/aligner-qwen3 run python -m karakara_align_qwen3 --port 9000
+    uv --project workers/aligner-qwen3 run python -m karakara_align_qwen3 --host 0.0.0.0
 
-默认监听地址与 ``main.py --aligner-url`` 的默认值一致（8787），因此从仓库根目录
-按上面第一条命令启动后，主程序不需要任何额外参数。
+（``--host 0.0.0.0`` 供跨机使用，注意**服务没有鉴权**。仓库根有 `just aligner-qwen3`
+做同样的事。）
+
+默认监听地址与 ``karakara --aligner-url`` 的默认值一致（8787），因此按上面第一条命令
+启动后，主程序不需要任何额外参数。
+
+依赖与 CUDA 索引都在 `workers/aligner-qwen3/pyproject.toml`，不在本文件里。torch 必须
+在那里显式声明：它在 qwen-asr 里只是间接依赖，而 `[tool.uv.sources]` 只对直接依赖生效，
+不给它建索引的话 torch 会从 PyPI 解析到 CPU 版，于是 GPU 机器上也在 CPU 上跑，不看日志
+根本发现不了。换 CUDA 版本只需改那里的 url。
 
 **响应形状是这份契约的一部分**：``Q3FAClient`` 读的是 ``response["words"]``，所以
 

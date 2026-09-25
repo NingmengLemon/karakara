@@ -99,7 +99,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "手动指定全局时间偏移（ms）。正值=LRC偏早需延迟, 负值=LRC偏晚需提前。"
-            "默认不偏移；这是拿到正确偏移的推荐方式（也可用 scripts/offset_gui.py 对着波形调）"
+            "默认不偏移；这是拿到正确偏移的推荐方式（也可用 karakara-gui 对着波形调）"
         ),
     )
     offset_group.add_argument(

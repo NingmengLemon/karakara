@@ -23,7 +23,7 @@ MODEL_PATH = server.MODEL_PATH
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Qwen3-ForcedAligner HTTP 服务（与 main.py --aligner-url 对接）"
+        description="Qwen3-ForcedAligner HTTP 服务（与 karakara --aligner-url 对接）"
     )
     parser.add_argument(
         "--host",
@@ -34,7 +34,7 @@ def main(argv: list[str] | None = None) -> int:
         "--port",
         type=int,
         default=DEFAULT_PORT,
-        help=f"监听端口（默认 {DEFAULT_PORT}，与 main.py 的默认值一致）",
+        help=f"监听端口（默认 {DEFAULT_PORT}，与 karakara 的默认值一致）",
     )
     parser.add_argument("--model", default=str(MODEL_PATH), help="模型目录")
     parser.add_argument("--device", default=None, help="推理设备，如 cuda:0 / cpu")

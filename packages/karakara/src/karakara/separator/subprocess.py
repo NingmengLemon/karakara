@@ -134,7 +134,8 @@ class SubprocessStemSeparator(AbstractStemSeparator):
         """
         Args:
             command: worker 启动命令。``None`` 时依次尝试环境变量
-                ``KARAKARA_SEPARATOR_CMD``，再退回 ``uv run --script``。
+                ``KARAKARA_SEPARATOR_CMD``，再退回登记表里那个后端自己的
+                uv project（``uv --project <目录> run python -m <模块>``）。
             model: 传给 worker 的模型名；``None`` 用 worker 自身默认值。
             device: 传给 worker 的设备；``None`` 用 worker 自身默认值。
             model_dir: 模型仓库目录；``None`` 用 worker 自身默认值。
