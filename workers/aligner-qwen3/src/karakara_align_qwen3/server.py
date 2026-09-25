@@ -124,6 +124,13 @@ def align(
     language: list[str] | str = Form(
         "Chinese", description="语言 (Chinese/English/French/German/...)"
     ),
+    ja_granularity: str = Form(
+        "word",
+        description=(
+            "只为与 hfa 服务保持同一套表单字段而存在；本后端的粒度由模型自己决定，"
+            "只接受默认值 word"
+        ),
+    ),
 ) -> list[AlignResponse] | AlignResponse:
     """对音频和文本进行强制对齐，返回逐词时间戳。支持单样本和批量对齐。
 
@@ -131,7 +138,21 @@ def align(
     跑完整个生成过程，于是（实测）一个卡住或异常耗时的请求会把 ``/health`` 和所有
     后续请求一起堵死，客户端超时断开后服务端还在算，最后连监听套接字都一起废掉。
     同步端点由 FastAPI 丢进线程池执行，事件循环保持可用。
+
+    ``ja_granularity`` 在本后端**没有对应概念**：Qwen3-ForcedAligner 直接吃文本、
+    自己决定切成什么单元，没有 G2P 这一层可以调。它之所以出现在签名里，是为了让
+    客户端对两个后端发**同一套**表单字段。非默认值会明确报 400 而不是被静默忽略，
+    否则用户会以为拿到了逐字产物、实际拿到的还是模型自己的粒度。
     """
+    if ja_granularity != "word":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"qwen3 后端不支持 ja_granularity={ja_granularity!r}："
+                f"它的片段粒度由模型决定，没有 G2P 层可调。"
+                f"需要逐字日文请用 hfa 后端（--aligner-backend hfa）"
+            ),
+        )
     audios = audio if isinstance(audio, list) else [audio]
     # 契约：只有真的收到多个文件才算批量（详见模块 docstring）。
     is_batch = len(audios) > 1

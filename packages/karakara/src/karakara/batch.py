@@ -126,6 +126,7 @@ def process_job(
     aligner_language: str = "auto",
     target_lang: str | None = None,
     refine_collapsed_words: bool = False,
+    ja_granularity: str | None = None,
     trim_line_tail: TailTrimConfig | None = None,
 ) -> None:
     """处理一组输入，并在函数返回时释放该任务的大型音频对象。"""
@@ -146,6 +147,7 @@ def process_job(
         aligner_language=aligner_language,
         target_lang=target_lang,
         refine_collapsed_words=refine_collapsed_words,
+        ja_granularity=ja_granularity,
         trim_line_tail=trim_line_tail,
     )
     save_lyrics(aligned, job.output_path)

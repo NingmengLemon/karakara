@@ -35,6 +35,7 @@ def _batch_args(batch_dir: Path, **overrides: object) -> argparse.Namespace:
         "aligner_backend": "hfa",
         "aligner_timeout": 120.0,
         "aligner_language": "auto",
+        "aligner_ja_granularity": "word",
         "target_lang": None,
         "metadata_filter": Path("metadata_filter.toml"),
         "strict_pairs": False,
@@ -383,3 +384,94 @@ def test_main_accepts_the_same_language_on_qwen3(
 
     assert len(seen) == 1
     assert seen[0].aligner_language == "ko"
+
+
+# --------------------------------------------------------------------------
+# --aligner-ja-granularity：能力同样在开跑前拦
+# --------------------------------------------------------------------------
+
+
+def test_main_rejects_char_granularity_on_qwen3(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """`qwen3` 没有 G2P 层，拿不到逐字粒度：开跑前退出码 2，并指出该换哪个后端。
+
+    与语言那条同样的理由：留到服务端才报 400 的话，人声分离已经白跑完了。
+    """
+    with pytest.raises(SystemExit) as info:
+        main_module.main(
+            [
+                "--lyrics",
+                "a.lrc",
+                "--audio",
+                "a.flac",
+                "--aligner-backend",
+                "qwen3",
+                "--aligner-ja-granularity",
+                "char",
+            ]
+        )
+
+    assert info.value.code == 2
+    stderr = capsys.readouterr().err
+    assert "日文粒度" in stderr
+    assert "hfa" in stderr
+
+
+def test_main_accepts_char_granularity_on_hfa(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[argparse.Namespace] = []
+
+    def fake_run_single(args: argparse.Namespace) -> int:
+        seen.append(args)
+        return 0
+
+    monkeypatch.setattr(main_module, "run_single", fake_run_single)
+
+    with pytest.raises(SystemExit):
+        main_module.main(
+            [
+                "--lyrics",
+                "a.lrc",
+                "--audio",
+                "a.flac",
+                "--aligner-ja-granularity",
+                "char",
+            ]
+        )
+
+    assert len(seen) == 1
+    assert seen[0].aligner_ja_granularity == "char"
+
+
+def test_run_single_forwards_the_granularity_to_the_pipeline(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """开关必须一路走到 ``process_job``，不能只在参数表里存在。"""
+    seen: list[dict[str, object]] = []
+
+    def fake_process_job(_job: object, **kwargs: object) -> None:
+        seen.append(kwargs)
+
+    monkeypatch.setattr(main_module, "process_job", fake_process_job)
+    monkeypatch.setattr(main_module, "build_aligner", lambda _args: _Closable())
+    monkeypatch.setattr(main_module, "build_separator", lambda _args: _Closable())
+
+    args = _batch_args(
+        Path("."),
+        lyrics="a.lrc",
+        audio="a.flac",
+        output="a.kara.lrc",
+        aligner_ja_granularity="char",
+    )
+    main_module.run_single(args)
+
+    assert seen[0]["ja_granularity"] == "char"
+
+
+class _Closable:
+    """``run_single`` 在 finally 里会关掉对齐器与分离器，给个够用的替身。"""
+
+    def close(self) -> None:
+        pass

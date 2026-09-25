@@ -24,6 +24,7 @@ from karakara.backends import (
     DEFAULT_ALIGNER_BACKEND,
     DEFAULT_SEPARATOR_BACKEND,
     SEPARATOR_BACKENDS,
+    UnsupportedAlignerGranularity,
     UnsupportedAlignerLanguage,
 )
 from karakara.batch import (
@@ -152,6 +153,20 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("auto", "zh", "ja", "en", "yue", "ko"),
         default="auto",
         help="送给对齐器的语言；auto=按整首歌的行级多数票判定（默认: auto）",
+    )
+    parser.add_argument(
+        "--aligner-ja-granularity",
+        # 选项集合同样是两个后端粒度的**并集**（char 只有 hfa 支持），所以选了
+        # qwen3 又给 char 时由 main() 在开跑前拦下。
+        choices=("word", "char"),
+        default="word",
+        help=(
+            "日文片段的粒度：word=按 pykakasi 的分词，char=细到字符（默认: word）。"
+            "对齐器给的是モーラ级区间，char 只是把モーラ归回每个字符，送进模型的内容"
+            "完全相同，所以对齐质量与耗时不变，只是产物里的单元更多（实测某首歌 "
+            "154 -> 431 个）。代价是会有短于一帧的单元（同一首歌里 23%% 短于 30ms），"
+            "高亮时会一闪而过。只对日文有效，且只有 hfa 后端支持"
+        ),
     )
     parser.add_argument(
         "--target-lang",
@@ -366,6 +381,7 @@ def run_batch(args: argparse.Namespace) -> int:
                     aligner_language=args.aligner_language,
                     target_lang=args.target_lang,
                     refine_collapsed_words=args.refine_collapsed_words,
+                    ja_granularity=args.aligner_ja_granularity,
                     trim_line_tail=build_trim_config(args),
                 )
             except Exception as exc:
@@ -424,6 +440,7 @@ def run_single(args: argparse.Namespace) -> int:
             aligner_language=args.aligner_language,
             target_lang=args.target_lang,
             refine_collapsed_words=args.refine_collapsed_words,
+            ja_granularity=args.aligner_ja_granularity,
             trim_line_tail=build_trim_config(args),
         )
     finally:
@@ -439,14 +456,17 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     # 日志必须在 parse_args **之后**配置：级别与文件都是参数。
     setup_logging(args.log_level, log_file=args.log_file)
-    # 语言能力在**开跑之前**检查：不受支持的语言若留到服务端才报 400，
+    # 语言与粒度能力都在**开跑之前**检查：不受支持的值若留到服务端才报 400，
     # 人声分离（几十秒）已经白跑完了。
     try:
         backends.ensure_aligner_language(
             args.aligner_backend,
             None if args.aligner_language == "auto" else args.aligner_language,
         )
-    except UnsupportedAlignerLanguage as exc:
+        backends.ensure_aligner_granularity(
+            args.aligner_backend, args.aligner_ja_granularity
+        )
+    except (UnsupportedAlignerLanguage, UnsupportedAlignerGranularity) as exc:
         parser.error(str(exc))
     if args.batch_dir is not None:
         raise SystemExit(run_batch(args))

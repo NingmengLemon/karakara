@@ -1,8 +1,9 @@
 """`/align` 的 HTTP 服务：HubertFA 后端。
 
 契约与 qwen3 服务**逐字一致**（单文件返回对象、多文件返回数组、`language` 同时接受
-Qwen 那套名字与短代码）。两边的漂移由 `tests/test_aligner_contract.py` 机械检查，
-所以这里**刻意**各写一份而不是抽公共骨架：两个后端的依赖与发布节奏不同，
+Qwen 那套名字与短代码）。两边的漂移由
+``packages/karakara/tests/test_aligner_backends.py::test_both_servers_declare_the_same_form_fields``
+机械检查，所以这里**刻意**各写一份而不是抽公共骨架：两个后端的依赖与发布节奏不同，
 共同的只有接口形状。
 
 服务不持有模型状态：推理在 :mod:`karakara_align_hfa.inference` 里，模型常驻在那里。
@@ -16,7 +17,11 @@ from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from karakara_align_hfa.inference import align_one
-from karakara_align_hfa.languages import LANGUAGE_ALIASES
+from karakara_align_hfa.languages import (
+    DEFAULT_JA_GRANULARITY,
+    JA_GRANULARITIES,
+    LANGUAGE_ALIASES,
+)
 
 logger = logging.getLogger("karakara.align_hfa.server")
 
@@ -58,16 +63,33 @@ def align(
     language: list[str] | str = Form(
         "Chinese", description="语言 (Chinese/Japanese/English 或 zh/ja/en)"
     ),
+    ja_granularity: str = Form(
+        DEFAULT_JA_GRANULARITY,
+        description=(
+            f"日文的片段粒度（{'/'.join(JA_GRANULARITIES)}；其他语言忽略此字段）"
+        ),
+    ),
 ) -> list[AlignResponse] | AlignResponse:
     """对音频和文本做强制对齐，返回逐单元的 `(text, start, end)`。
 
-    契约与 Qwen 服务一致：**单文件返回对象，多文件返回数组**（详见
-    `qwen3aligner_server.py` 的说明）。`language` 既接受 Qwen 那套名字也接受短代码。
+     契约与 Qwen 服务一致：**单文件返回对象，多文件返回数组**（详见
+     `qwen3aligner_server.py` 的说明）。`language` 既接受 Qwen 那套名字也接受短代码。
+
+     `ja_granularity="char"` 把日文片段从 pykakasi 的分词细到**字符**：模型给的是
+    モーラ级区间，这里只改「把モーラ归回哪一段」。``.lab`` 不变，所以对齐结果与耗时
+     与 `word` 完全相同，只是产物里的单元更多、更细。
     """
     audios = audio if isinstance(audio, list) else [audio]
     is_batch = len(audios) > 1
     texts = _normalise_list(text, len(audios), "text")
     raw_languages = _normalise_list(language, len(audios), "language")
+    if ja_granularity not in JA_GRANULARITIES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"未知的日文粒度 {ja_granularity!r}；可用: {list(JA_GRANULARITIES)}"
+            ),
+        )
 
     languages = []
     for item in raw_languages:
@@ -85,7 +107,9 @@ def align(
     responses: list[AlignResponse] = []
     for item, line_text, lang in zip(audios, texts, languages, strict=True):
         try:
-            units = align_one(item.file.read(), line_text, lang)
+            units = align_one(
+                item.file.read(), line_text, lang, ja_granularity=ja_granularity
+            )
         except HTTPException:
             raise
         except Exception as exc:

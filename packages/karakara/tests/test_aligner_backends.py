@@ -47,12 +47,44 @@ def _module_constant(entry: Any, name: str, *, module: str = "server.py") -> Any
 
 def _language_choices(main_module: Any) -> tuple[str, ...]:
     """从 CLI 解析器里取出 `--aligner-language` 的可选值。"""
+    return _choices(main_module, "aligner_language")
+
+
+def _granularity_choices(main_module: Any) -> tuple[str, ...]:
+    """从 CLI 解析器里取出 `--aligner-ja-granularity` 的可选值。"""
+    return _choices(main_module, "aligner_ja_granularity")
+
+
+def _choices(main_module: Any, dest: str) -> tuple[str, ...]:
     action = next(
-        action
-        for action in main_module.build_parser()._actions
-        if action.dest == "aligner_language"
+        action for action in main_module.build_parser()._actions if action.dest == dest
     )
     return tuple(action.choices or ())
+
+
+def _form_fields(entry: Any) -> set[str]:
+    """服务端 ``align`` 签名里被声明成表单字段（``File`` / ``Form``）的参数名。
+
+    两个后端各写一份实现，靠这个集合机械地钉住「契约形状一致」这件事，而不是靠
+    注释里互相指认。不 import 服务端模块：它们要拉起 fastapi / onnxruntime / torch。
+    """
+    tree = ast.parse(_module_file(entry, "server.py").read_text(encoding="utf-8"))
+    func = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == "align"
+    )
+    padding = [None] * (len(func.args.args) - len(func.args.defaults))
+    fields: set[str] = set()
+    for arg, default in zip(
+        func.args.args, padding + list(func.args.defaults), strict=True
+    ):
+        if isinstance(default, ast.Call) and getattr(default.func, "id", None) in {
+            "File",
+            "Form",
+        }:
+            fields.add(arg.arg)
+    return fields
 
 
 # --------------------------------------------------------------------------
@@ -161,6 +193,82 @@ def test_default_backend_is_registered() -> None:
     parser = main_module.build_parser()
     assert parser.get_default("aligner_backend") in ALIGNER_BACKENDS
     assert parser.get_default("separator_backend") in SEPARATOR_BACKENDS
+
+
+# --------------------------------------------------------------------------
+# 响应契约：两个服务的表单字段必须一致
+# --------------------------------------------------------------------------
+
+
+def test_both_servers_declare_the_same_form_fields() -> None:
+    """两个后端的 `/align` 必须收同一套表单字段。
+
+    客户端**只认地址、不认后端**，所以它对两个服务发的是同一份 `data`。任何一边少
+    声明一个字段，客户端就会在那一侧被静默忽略（FastAPI 丢掉未声明的表单字段），
+    表现为「参数给了但没生效」。断言精确集合而不是包含关系：加字段必须两边一起加。
+    """
+    fields = {name: _form_fields(entry) for name, entry in ALIGNER_BACKENDS.items()}
+
+    assert fields["hfa"] == fields["qwen3"], fields
+    assert fields["hfa"] == {"audio", "text", "language", "ja_granularity"}
+
+
+# --------------------------------------------------------------------------
+# 日文片段粒度能力
+# --------------------------------------------------------------------------
+
+
+def test_hfa_registry_granularities_match_the_server() -> None:
+    """登记表的粒度 = 服务端 `JA_GRANULARITIES` 的值域（理由同语言那条）。"""
+    granularities = _module_constant(
+        ALIGNER_BACKENDS["hfa"], "JA_GRANULARITIES", module="languages.py"
+    )
+    assert ALIGNER_BACKENDS["hfa"].granularities == frozenset(granularities)
+
+
+def test_qwen3_offers_only_the_default_granularity() -> None:
+    """qwen3 没有 G2P 层，粒度由模型决定，所以只该声称支持默认值。"""
+    assert ALIGNER_BACKENDS["qwen3"].granularities == frozenset({"word"})
+
+
+def test_registry_granularities_are_offered_by_the_cli() -> None:
+    offered = set(_granularity_choices(main_module))
+    for name, backend in ALIGNER_BACKENDS.items():
+        missing = backend.granularities - offered
+        assert not missing, f"{name} 声称支持但 CLI 选不到: {sorted(missing)}"
+
+
+def test_every_cli_granularity_choice_has_at_least_one_backend() -> None:
+    for granularity in _granularity_choices(main_module):
+        assert backends.aligner_backends_for_granularity(granularity), (
+            f"--aligner-ja-granularity {granularity} 没有任何后端支持"
+        )
+
+
+def test_default_granularity_is_supported_by_every_backend() -> None:
+    """默认值必须所有后端都支持，否则不带这个开关的正常跑法会直接报错。"""
+    default = main_module.build_parser().get_default("aligner_ja_granularity")
+    for name, backend in ALIGNER_BACKENDS.items():
+        assert default in backend.granularities, name
+
+
+@pytest.mark.parametrize("granularity", ["word", "char"])
+def test_ensure_granularity_accepts_what_hfa_supports(granularity: str) -> None:
+    backends.ensure_aligner_granularity("hfa", granularity)  # 不抛就是通过
+
+
+def test_ensure_granularity_rejects_char_on_qwen3() -> None:
+    with pytest.raises(backends.UnsupportedAlignerGranularity) as info:
+        backends.ensure_aligner_granularity("qwen3", "char")
+    message = str(info.value)
+    # 报错必须**可执行**：说清支持什么、以及换哪个后端能拿到。
+    assert "char" in message
+    assert "hfa" in message
+    assert "word" in message
+
+
+def test_ensure_granularity_accepts_the_default_on_qwen3() -> None:
+    backends.ensure_aligner_granularity("qwen3", "word")
 
 
 # --------------------------------------------------------------------------

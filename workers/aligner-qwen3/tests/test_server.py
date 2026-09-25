@@ -60,14 +60,24 @@ class _FakeUpload:
         self.file = io.BytesIO(payload)
 
 
+def _align(**kwargs: Any) -> Any:
+    """直接调路由函数，并把表单默认值补齐。
+
+    真 fastapi 的 ``Form(...)`` 默认值只在 HTTP 那一层被解析，直接调函数拿到的是
+    ``Form`` 对象本身。所以这里显式给全，理由只写这一处。
+    """
+    kwargs.setdefault("language", "Chinese")
+    kwargs.setdefault("ja_granularity", "word")
+    return server.align(**kwargs)
+
+
 def test_server_returns_object_for_a_single_file(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """单个文件 → 对象。这正是客户端 ``response["words"]`` 依赖的形状。"""
     server = _stub_model(monkeypatch)
 
-    # 直接调路由函数：真 fastapi 的 `Form(...)` 默认值不会被解析，language 必须显式给。
-    result = server.align(audio=_FakeUpload("a.wav"), text="hello", language="Chinese")
+    result = _align(audio=_FakeUpload("a.wav"), text="hello")
 
     # FastAPI 会把它序列化成 {"words": [...]}，即客户端 response["words"] 需要的形状。
     assert not isinstance(result, list), (
@@ -80,12 +90,11 @@ def test_server_returns_object_for_a_single_file(
 def test_server_returns_array_for_multiple_files(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    server = _stub_model(monkeypatch)
+    _stub_model(monkeypatch)
 
-    result = server.align(
+    result = _align(
         audio=[_FakeUpload("a.wav"), _FakeUpload("b.wav")],
         text=["one", "two"],
-        language="Chinese",
     )
 
     assert isinstance(result, list)
@@ -96,9 +105,9 @@ def test_server_broadcasts_single_language_and_text(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """单个 language 应被广播到每个音频，而不是只作用于第一个。"""
-    server = _stub_model(monkeypatch)
+    _stub_model(monkeypatch)
 
-    result = server.align(
+    result = _align(
         audio=[_FakeUpload("a.wav"), _FakeUpload("b.wav")],
         text="same text",
         language="Japanese",
@@ -110,13 +119,30 @@ def test_server_broadcasts_single_language_and_text(
 def test_server_rejects_mismatched_text_count(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    server = _stub_model(monkeypatch)
+    _stub_model(monkeypatch)
 
     with pytest.raises(Exception, match="不匹配"):
-        server.align(
+        _align(
             audio=[_FakeUpload("a.wav"), _FakeUpload("b.wav")],
             text=["one", "two", "three"],
-            language="Chinese",
+        )
+
+
+def test_server_rejects_a_non_default_ja_granularity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """本后端没有 G2P 层，拿不到逐字粒度。
+
+    必须明确报错而不是静默按 ``word`` 返回：静默忽略会让用户以为拿到了逐字产物。
+    """
+    _stub_model(monkeypatch)
+
+    with pytest.raises(Exception, match="ja_granularity"):
+        _align(
+            audio=_FakeUpload("a.wav"),
+            text="hello",
+            language="Japanese",
+            ja_granularity="char",
         )
 
 

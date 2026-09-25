@@ -23,6 +23,8 @@ uv --project workers/aligner-qwen3 run python -m karakara_align_qwen3
 uv run karakara -l song.lrc -a song.flac
 uv run karakara -l song.lrc -a song.flac --aligner-backend qwen3
 uv run karakara -l song.lrc -a song.flac --aligner-url http://other-host:9000
+# 日文产物细到逐字（默认是按 pykakasi 分词，见「片段粒度」）
+uv run karakara -l song.lrc -a song.flac --aligner-ja-granularity char
 ```
 
 两个后端的**能力差异会写进登记表**：`--aligner-language` 的选项是两个后端语言集合的并集
@@ -45,8 +47,11 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 不是报错，而是**逐行降级把异常吞掉、最后写出一个没有词级时间戳却退出码为 0 的文件**。
 
 现在有三道防线：`is_batch` 按实际文件数判定；客户端同时容忍「长度为 1 的数组」，其他形状抛
-`Q3FAProtocolError`；`gen_kara` 在**整首歌全部对齐失败**时直接报错并拒绝写盘。两侧各有一条
-回归测试（`tests/test_aligner_contract.py`）。
+`Q3FAProtocolError`；`gen_kara` 在**整首歌全部对齐失败**时直接报错并拒绝写盘。响应形状两侧
+各有回归测试（服务端在 `workers/aligner-*/tests/test_server.py`，客户端在
+`packages/karakara/tests/test_qwen3_client.py`），两个服务**表单字段的一致性**由
+`packages/karakara/tests/test_aligner_backends.py` 机械检查：客户端只认地址不认后端，
+所以任何一边少声明一个字段，参数都会在那一侧被静默忽略。
 
 ## 语言怎么定
 
@@ -63,6 +68,49 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 
 `--target-lang` 是另一回事：它**跳过**语言不符的行（例如夹在日文歌词里的中文翻译行），
 这些行原样保留。它用的是逐行判据，所以对纯汉字行不可靠。
+
+## 片段粒度（`--aligner-ja-granularity`）
+
+对齐器给的是**モーラ级**区间：TextGrid 的 `words` 层一个区间一个モーラ（`o`/`wa`/`te`/`ru`），
+`phones` 层还细到音素（`o`/`w`/`a`/`t`/`e`）。产物里的单元是**聚合**出来的，所以粒度由
+「把モーラ归回哪一段」决定。
+
+| 值 | 日文片段 | 中文 | 英文 |
+|---|---|---|---|
+| `word`（默认） | pykakasi 的分词 | 逐字 | 逐词 |
+| `char` | 逐字 | 逐字 | 逐词 |
+
+`char` 只对日文有意义：中文本来就是逐字，英文的词典键是单词。而 LRC 的文本流最小单位是
+字符，所以逐字就是这套格式的**上限**（`phones` 层更细，但表达不出来）。
+
+改动只落在「聚合」这一步。两种粒度下的音节序列完全相同，拼出来的 `.lab` 一个字节都不变，
+因此模型的工作量、耗时与它报告的边界都不受影响。实测某首日文歌（51 行、分离后的人声）：
+
+| | `word` | `char` |
+|---|---|---|
+| 对齐器报告的单元 | 154 | 431 |
+| 产物里的 token | 212 | 509 |
+| 零长度单元 | 0 | 0 |
+| 单元跨度中位数 | 680ms | 257ms |
+| 短于 30ms 的单元 | 3% | 23% |
+
+`char` 更忠实，代价是短单元会一闪而过。那些短跨度是模型真实报告过的モーラ边界，`word`
+只是把它们平均掉了。**默认仍是 `word`**，要更细时显式打开。
+
+三条边界：
+
+* **一个汉字覆盖多个モーラ时切不开。** `俺`(おれ)、`胸`、`夢` 这类一个汉字两个モーラ，
+  没有 ruby 就无法把文本切开，它们保持整块。汉字加假名的词可以切，按读音比例分配
+  （`殺す` = `殺`[ko,ro] + `す`[su]、`神様` = `神`[ka,mi] + `様`[sa,ma]）。
+* **促音 `っ` 拿不到自己的单元。** 它不贡献モーラ（上游 `ja/cl` 的 bug，见「精度与代价」），
+  只会并进相邻字符：`ってる` 变成 `って` + `る`，词尾的 `笑っ` 则整块保留。
+* **只有 `hfa` 后端支持。** `qwen3` 直接吃文本、自己决定切什么单元，没有 G2P 这一层。
+  对它指定 `char` 会在**开跑前**报错（能力写在登记表里），而不是跑完人声分离才从服务端
+  拿到 400。
+
+实现是 `languages._expand_to_chars`：按读音把每个モーラ归到字符，切点只取「有モーラ的字符
+的开头」，因此不会造出模型没报告过的边界。展开后有两道自检（片段文本按序拼回原文、音节序列
+不变），任一条不成立就退回整块。已知答案与不变量在 `workers/aligner-hfa/tests/test_server.py`。
 
 ## 零长度单元怎么处理
 
@@ -115,6 +163,7 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 ## 精度与代价
 
 - 默认后端的帧移是 **10ms**，日文实测行区间覆盖率 88.8%、零长度单元 1.9%。
+- 片段粒度（`word`/`char`）**不影响精度**：它只改聚合方式，送进模型的东西完全一样。
 - 已知代价：日文路径会**丢掉促音**（上游 G2P 的 bug，见归档调研文档），汉字读音靠
   `pykakasi` 猜（用假名歌词可以完全绕开）；片段边界 ±100ms 对它的结果基本无影响，
   所以生产路径的紧切片段不需要加 padding。

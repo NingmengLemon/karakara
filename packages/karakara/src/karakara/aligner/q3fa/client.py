@@ -118,6 +118,7 @@ class Q3FAClient:
         language: str = "Chinese",
         filename: str = "upload.wav",
         timeout: float | None = None,
+        ja_granularity: str | None = None,
     ) -> Q3FAResponse:
         """
         提交内存中的音频字节进行强制对齐。
@@ -127,6 +128,8 @@ class Q3FAClient:
         :param language: 语言 (Chinese/English/French/German/...)
         :param filename: 上传时使用的文件名
         :param timeout: 覆盖默认超时
+        :param ja_granularity: 日文片段粒度（word/char）。``None`` 表示不发这个字段，
+            由服务端取默认值。只有带 G2P 层的后端认它。
         :return: AlignResponse
         :raises: requests.HTTPError
         """
@@ -134,6 +137,8 @@ class Q3FAClient:
         bio = io.BytesIO(audio_bytes)
         files = {"audio": (filename, bio)}
         data: dict[str, str] = {"text": text, "language": language}
+        if ja_granularity is not None:
+            data["ja_granularity"] = ja_granularity
         resp = self.session.post(
             url,
             files=files,

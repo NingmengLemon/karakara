@@ -29,8 +29,9 @@ class GentleAligner(AbstractAligner):
         sample_rate: int = DEFAULT_SAMPLE_RATE,
         *,
         language: LangCode | None = None,
+        ja_granularity: str | None = None,
     ) -> list[AlignedWord]:
-        # Gentle 只支持英语对齐，``language`` 在本实现中被忽略。
+        # Gentle 只支持英语对齐，``language`` 与 ``ja_granularity`` 都被忽略。
         if audio.ndim == 1:
             audio = np.expand_dims(audio, axis=0)
         elif audio.ndim == 2:

@@ -17,7 +17,11 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from karakara_align_hfa.languages import dictionary_for, g2p
+from karakara_align_hfa.languages import (
+    DEFAULT_JA_GRANULARITY,
+    dictionary_for,
+    g2p,
+)
 from karakara_align_hfa.paths import HUBERTFA_CODE, HUBERTFA_ROOT
 from karakara_align_hfa.units import build_units, parse_textgrid
 
@@ -65,10 +69,18 @@ def _load_inference() -> Any:
 
 
 def align_one(
-    audio_bytes: bytes, text: str, language: str
+    audio_bytes: bytes,
+    text: str,
+    language: str,
+    *,
+    ja_granularity: str = DEFAULT_JA_GRANULARITY,
 ) -> list[tuple[str, float, float]]:
-    """单个片段：写临时 wav + lab → 跑模型 → 解析 TextGrid → 聚合回原文片段。"""
-    chunks = g2p(text, language)
+    """单个片段：写临时 wav + lab → 跑模型 → 解析 TextGrid → 聚合回原文片段。
+
+    ``ja_granularity`` 只影响**把モーラ归回哪一段**（见 :func:`karakara_align_hfa
+    .languages.g2p`）：两种粒度下的 ``.lab`` 完全相同，所以模型的输出与耗时都不变。
+    """
+    chunks = g2p(text, language, ja_granularity=ja_granularity)
     if not chunks:
         logger.debug("g2p 没有产出任何单元，跳过: language=%s text=%r", language, text)
         return []
@@ -107,12 +119,14 @@ def align_one(
         # 每次请求的耗时与规模。这一行是「服务是不是越跑越慢」的直接证据，
         # 出问题时不至于只能靠猜（实测过一例，见 docs/records/）。
         logger.debug(
-            "aligned %.1fKB audio, %d char(s) -> %d unit(s) in %.0fms (language=%s)",
+            "aligned %.1fKB audio, %d char(s) -> %d unit(s) in %.0fms "
+            "(language=%s, ja_granularity=%s)",
             len(audio_bytes) / 1024,
             len(text),
             len(units),
             (time.perf_counter() - started) * 1000,
             language,
+            ja_granularity,
         )
         return units
     finally:

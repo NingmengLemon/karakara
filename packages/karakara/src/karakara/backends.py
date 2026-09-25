@@ -37,7 +37,7 @@ class SeparatorBackend:
 
 @dataclass(frozen=True)
 class AlignerBackend:
-    """一个对齐后端：服务所在的 uv project + 模块名 + 默认地址 + 能处理的语言。"""
+    """一个对齐后端：服务所在的 uv project + 模块名 + 默认地址 + 能处理的语言与粒度。"""
 
     name: str
     project: str
@@ -45,6 +45,8 @@ class AlignerBackend:
     default_url: str
     #: 该后端能处理的语言代码。主程序据此在开跑前拦截不受支持的语言。
     languages: frozenset[str]
+    #: 该后端能提供的日文片段粒度（``word`` / ``char``）。理由同 ``languages``。
+    granularities: frozenset[str]
     description: str
 
 
@@ -67,13 +69,16 @@ SEPARATOR_BACKENDS: dict[str, SeparatorBackend] = {
     ),
 }
 
-#: 对齐后端 → (服务所在的 project, 默认地址, 语言能力)。两者提供**同一套 `/align` 契约**，
-#: 所以主程序只认地址、不认后端：换后端 = 换个端口，代码路径完全一致。
+#: 对齐后端 → (服务所在的 project, 默认地址, 语言能力, 日文粒度能力)。两者提供**同一套
+#: `/align` 契约，所以主程序只认地址、不认后端：换后端 = 换个端口，代码路径完全一致。
 #:
 #: * ``hfa``  —— HubertFA（歌声专用，10ms 帧，逐字/逐词都有真实时长）。实测在
 #:   Qwen 把歌词压扁的行上是对的，见 docs/records/2026-09-18-aligner-choice-and-stability.md。
 #:   语言来自它自带的三份词典（`ds-zh-pinyin-lite` / `japanese_dict_full` / `ds_cmudict-07b`）。
+#:   粒度可调：模型给的是モーラ级区间，日文可以按 pykakasi 词聚合（``word``）或按字符
+#:   聚合（``char``）。
 #: * ``qwen3``—— Qwen3-ForcedAligner（多语言通用，边界量化在 80ms，零长度词多）。
+#:   它直接吃文本、自己决定切什么单元，没有 G2P 层，所以只有 ``word``。
 ALIGNER_BACKENDS: dict[str, AlignerBackend] = {
     "hfa": AlignerBackend(
         name="hfa",
@@ -81,6 +86,7 @@ ALIGNER_BACKENDS: dict[str, AlignerBackend] = {
         module="karakara_align_hfa",
         default_url="http://127.0.0.1:8788",
         languages=frozenset({"zh", "ja", "en"}),
+        granularities=frozenset({"word", "char"}),
         description="HubertFA（歌声专用，10ms 帧，实测在 Qwen 压扁歌词的行上更准）",
     ),
     "qwen3": AlignerBackend(
@@ -89,6 +95,7 @@ ALIGNER_BACKENDS: dict[str, AlignerBackend] = {
         module="karakara_align_qwen3",
         default_url="http://127.0.0.1:8787",
         languages=frozenset({"zh", "ja", "en", "yue", "ko"}),
+        granularities=frozenset({"word"}),
         description="Qwen3-ForcedAligner（多语言通用，80ms 量化、零长度词多）",
     ),
 }
@@ -138,6 +145,48 @@ def ensure_aligner_language(backend: str, language: str | None) -> None:
     )
     raise UnsupportedAlignerLanguage(
         f"对齐后端 {backend!r} 不支持语言 {language!r}"
+        f"（支持: {', '.join(sorted(supported))}）。{hint}"
+    )
+
+
+class UnsupportedAlignerGranularity(ValueError):
+    """所选对齐后端不支持请求的日文片段粒度。"""
+
+
+def aligner_backends_for_granularity(granularity: str) -> list[str]:
+    """支持该粒度的登记后端名，按名字排序。用来给出可执行的补救建议。"""
+    return sorted(
+        name
+        for name, backend in ALIGNER_BACKENDS.items()
+        if granularity in backend.granularities
+    )
+
+
+def ensure_aligner_granularity(backend: str, granularity: str) -> None:
+    """粒度不受支持时**在开跑之前**报错。
+
+    与 :func:`ensure_aligner_language` 同样的理由：留到服务端才报 400 的话，人声分离
+    已经白跑完了。默认值 ``word`` 是所有后端都支持的，所以只有显式要求 ``char`` 时
+    才可能拦下东西。
+
+    Args:
+        backend: ``--aligner-backend`` 的名字。
+        granularity: ``--aligner-ja-granularity`` 的值。
+
+    Raises:
+        UnsupportedAlignerGranularity: 该后端不支持这个粒度。
+    """
+    supported = ALIGNER_BACKENDS[backend].granularities
+    if granularity in supported:
+        return
+    alternatives = aligner_backends_for_granularity(granularity)
+    hint = (
+        f"可用 --aligner-backend {' 或 '.join(alternatives)} 拿到该粒度"
+        if alternatives
+        else "没有任何登记后端支持该粒度"
+    )
+    raise UnsupportedAlignerGranularity(
+        f"对齐后端 {backend!r} 不支持日文粒度 {granularity!r}"
         f"（支持: {', '.join(sorted(supported))}）。{hint}"
     )
 

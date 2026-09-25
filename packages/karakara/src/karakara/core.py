@@ -473,6 +473,7 @@ def _align_line(
     aligner: AbstractAligner,
     dumper: AudioDumper,
     language: LangCode | None,
+    ja_granularity: str | None = None,
     refine_collapsed: bool = False,
 ) -> tuple[LyricLine | None, ZeroLengthStats]:
     """对单行执行对齐，不能可靠映射时返回 ``(None, stats)``。
@@ -483,11 +484,20 @@ def _align_line(
     ``refine_collapsed`` 打开时，对齐器返回的零长度单元会被摊进其后的空隙
     （见 :func:`karakara.aligner.postprocess.refine_collapsed_words`）；无论开关与否，
     零长度单元的文本都会在 ``_build_aligned_content`` 里被并进相邻 token。
+
+    ``ja_granularity`` 原样转给对齐器：它只改变后端**把モーラ归回哪一段**，不改变
+    送进模型的内容，所以这里不需要任何额外处理。
     """
     audio_piece = audio
     dumper.dump(f"05_line_{index}", audio_piece, sample_rate)
     try:
-        words = aligner.align(audio_piece, text, sample_rate, language=language)
+        words = aligner.align(
+            audio_piece,
+            text,
+            sample_rate,
+            language=language,
+            ja_granularity=ja_granularity,
+        )
     except Exception as exc:  # noqa: BLE001 - 见 docstring：逐行降级是设计行为
         logger.error(f"Error occurred while aligning line {index}: {exc}")
         return None, ZeroLengthStats()
@@ -544,6 +554,7 @@ def gen_kara(
     min_vocal_activity: float = 0.01,
     existing_byword_policy: ExistingBywordPolicy = "realign",
     refine_collapsed_words: bool = False,
+    ja_granularity: str | None = None,
     trim_line_tail: TailTrimConfig | None = None,
 ) -> Lyrics:
     """根据音频和行级歌词生成词级逐字歌词。
@@ -558,6 +569,11 @@ def gen_kara(
     ``target_lang`` 用于**跳过**语言不符的行（例如夹在日文歌词里的中文翻译行）；
     ``aligner_language`` 决定**送给对齐器**的语言，``"auto"`` 时按整首歌的
     行级多数票判定。
+
+    ``ja_granularity`` 对应 ``--aligner-ja-granularity``：日文片段按 pykakasi 的词
+    聚合（``"word"``）还是按字符聚合（``"char"``）。默认 ``None`` 表示不指定、由服务端
+    取自己的默认值（``word``）。它只改变**把モーラ归回哪一段**，送进模型的 ``.lab``
+    完全相同，因此对齐质量与耗时都不受影响（见 :mod:`karakara_align_hfa.languages`）。
 
     ``separate_work_dir`` 是分离中间产物的落盘位置；``None`` 用系统临时目录。
 
@@ -706,6 +722,7 @@ def gen_kara(
             aligner=aligner,
             dumper=dumper,
             language=language,
+            ja_granularity=ja_granularity,
             refine_collapsed=refine_collapsed_words,
         )
         stats = stats.merged_with(line_stats)

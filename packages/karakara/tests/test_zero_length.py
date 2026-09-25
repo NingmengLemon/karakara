@@ -263,6 +263,7 @@ class ZeroLengthAligner(AbstractAligner):
         sample_rate: int = DEFAULT_SAMPLE_RATE,
         *,
         language: LangCode | None = None,
+        ja_granularity: str | None = None,
     ) -> list[AlignedWord]:
         return words(
             (text[:1], 0, 200),
@@ -281,6 +282,7 @@ class NoCollapseAligner(AbstractAligner):
         sample_rate: int = DEFAULT_SAMPLE_RATE,
         *,
         language: LangCode | None = None,
+        ja_granularity: str | None = None,
     ) -> list[AlignedWord]:
         return words((text[:1], 0, 200), (text[1:], 200, 600))
 

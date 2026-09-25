@@ -150,6 +150,161 @@ def test_g2p_drops_chunks_missing_from_the_dictionary(
 
 
 # --------------------------------------------------------------------------
+# 2b. 日文的片段粒度（word / char）
+# --------------------------------------------------------------------------
+
+
+def _install_dictionary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, keys: list[str]
+) -> None:
+    """把词典换成只含指定键的临时文件（粒度用例不关心真实词典）。"""
+    (tmp_path / "japanese_dict_full.txt").write_text(
+        "".join(f"{key}\t{key}\n" for key in keys), encoding="utf-8"
+    )
+    # 词典路径由 languages 解析（它按值 import 了 HUBERTFA_ROOT），所以打在这里。
+    monkeypatch.setattr(languages, "HUBERTFA_ROOT", tmp_path)
+    monkeypatch.setattr(languages, "_DICTIONARY_KEYS", {})
+
+
+@pytest.mark.parametrize(
+    ("original", "reading", "expected"),
+    [
+        # 纯假名：一个字一个モーラ，全切
+        ("なんもねえ", "なんもねえ", ["な", "ん", "も", "ね", "え"]),
+        # 一个汉字覆盖两个モーラ：文本切不开，整块保留
+        ("俺", "おれ", ["俺"]),
+        ("胸", "むね", ["胸"]),
+        # 汉字 + 假名：按读音比例分配（終 = o，わ = wa）
+        ("終わ", "おわ", ["終", "わ"]),
+        ("殺す", "ころす", ["殺", "す"]),  # 殺 覆盖 ko + ro
+        ("迷惑", "めいわく", ["迷", "惑"]),
+        ("今日", "きょう", ["今", "日"]),
+        # 促音不产出モーラ：词首并进后一个字符，词尾则整块保留
+        ("ってる", "ってる", ["って", "る"]),
+        ("笑っ", "わらっ", ["笑っ"]),
+        # 拗音两个字符合成一个モーラ → 不切
+        ("きょう", "きょう", ["きょ", "う"]),
+        # 长音自成モーラ（占它自己那一格）
+        ("コーヒー", "こーひー", ["コ", "ー", "ヒ", "ー"]),
+        # 外来语小写元音与前一字符合成一个モーラ（切出来的仍是原文的片假名）
+        ("ヴァイオリン", "ヴぁいおりん", ["ヴァ", "イ", "オ", "リ", "ン"]),
+    ],
+)
+def test_char_pieces_have_known_answers(
+    original: str, reading: str, expected: list[str]
+) -> None:
+    """逐字切分的已知答案。
+
+    读数是直接喂进去的：这些用例考的是「给定读音之后切在哪」，让 pykakasi 去猜汉字
+    读音反而测不准（读音库升级就会红，而那与切分规则无关）。
+    """
+    pieces = languages._split_to_chars(original, reading)
+
+    assert [piece.text for piece in pieces] == expected
+
+
+def test_char_pieces_never_invent_or_drop_syllables() -> None:
+    """逐字切分必须严格是原片段的细分：音节一个不多、一个不少、顺序不变。"""
+    for original, reading in [
+        ("なんもねえ", "なんもねえ"),
+        ("殺す", "ころす"),
+        ("迷惑", "めいわく"),
+        ("ってる", "ってる"),
+        ("コーヒー", "こーひー"),
+        ("ヴァイオリン", "ヴぁいおりん"),
+    ]:
+        pieces = languages._split_to_chars(original, reading)
+
+        assert "".join(piece.text for piece in pieces) == original
+        assert [s for piece in pieces for s in piece.syllables] == (
+            languages.kana_to_syllables(reading)
+        )
+
+
+def test_morae_with_spans_agrees_with_kana_to_syllables() -> None:
+    """带跨度版与原来的纯音节版必须是同一套规则（否则逐字会与 ``.lab`` 脱节）。"""
+    sample = (
+        "きゃくしゃしんがっこうコーヒーをちっちゃいじゃあ"
+        "ヴァイオリンファイトパーティーウィスキーシェア"
+    )
+
+    assert languages.kana_to_syllables(sample) == [
+        syllable for _, _, syllable in languages.morae_with_spans(sample)
+    ]
+
+
+def test_expansion_falls_back_instead_of_corrupting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """读数对不上时退回整块。
+
+    这是整条改动的安全阀：细化的两条不变量（文本拼得回、音节序列不变）只要有一条
+    不成立，宁可少切几刀，也不要交出一个会错位的产物。
+    """
+    without_reading = languages.G2PChunk(text="空", syllables=["so", "ra"])
+    assert languages._expand_to_chars(without_reading) == [without_reading]
+
+    unreadable = languages.G2PChunk(text="空", syllables=["so", "ra"], reading="??")
+    assert languages._expand_to_chars(unreadable) == [unreadable]
+
+
+def test_char_granularity_keeps_the_lab_identical(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """两种粒度下的音节序列必须逐字相同。
+
+    这是「细化不影响对齐质量」的全部依据：``.lab`` 由音节序列拼成，序列不变就意味着
+    模型看到的输入、耗时、边界全都一样，变的只是把モーラ归回哪一段。
+    """
+    _install_dictionary(tmp_path, monkeypatch, ["so", "ra", "no", "o", "to"])
+    install_conversion("空の音", [("空", "そら"), ("の", "の"), ("音", "おと")])
+
+    word = languages.g2p("空の音", "ja")
+    char = languages.g2p("空の音", "ja", ja_granularity="char")
+
+    assert [s for chunk in word for s in chunk.syllables] == [
+        s for chunk in char for s in chunk.syllables
+    ]
+    # 空 一个汉字两个モーラ，切不开；の / 音 各一个モーラ，各自一块
+    assert [chunk.text for chunk in char] == ["空", "の", "音"]
+
+
+def test_char_granularity_splits_pure_kana(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _install_dictionary(tmp_path, monkeypatch, ["na", "n", "mo", "ne", "e"])
+    install_conversion("なんもねえ", [("なんもねえ", "なんもねえ")])
+
+    word = languages.g2p("なんもねえ", "ja")
+    char = languages.g2p("なんもねえ", "ja", ja_granularity="char")
+
+    assert [chunk.text for chunk in word] == ["なんもねえ"]
+    assert [chunk.text for chunk in char] == ["な", "ん", "も", "ね", "え"]
+
+
+def test_granularity_only_affects_japanese(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """中文本来就是逐字、英文的词典键是单词，这个开关对它们不该有任何影响。"""
+    # 直接填词典缓存：三种语言的词典文件名各不相同，这里只关心键集合。
+    monkeypatch.setattr(
+        languages,
+        "_DICTIONARY_KEYS",
+        {"zh": {"feng", "yi", "xia", "zi"}, "en": {"hello"}},
+    )
+
+    for language, text in [("zh", "风一下子"), ("en", "hello")]:
+        assert [
+            c.text for c in languages.g2p(text, language, ja_granularity="char")
+        ] == [c.text for c in languages.g2p(text, language)]
+
+
+def test_g2p_rejects_an_unknown_granularity() -> None:
+    with pytest.raises(Exception, match="未知的日文粒度"):
+        languages.g2p("そら", "ja", ja_granularity="mora")
+
+
+# --------------------------------------------------------------------------
 # 3. TextGrid → 原文片段的聚合
 # --------------------------------------------------------------------------
 
@@ -244,12 +399,23 @@ class _FakeUpload:
         self.file = io.BytesIO(payload)
 
 
+def _align(**kwargs: object) -> object:
+    """直接调路由函数，并把表单默认值补齐。
+
+    真 fastapi 的 ``Form(...)`` 默认值只在 HTTP 那一层被解析，直接调函数拿到的是
+    ``Form`` 对象本身。所以这里显式给全，理由只写这一处。
+    """
+    kwargs.setdefault("language", "Chinese")
+    kwargs.setdefault("ja_granularity", "word")
+    return server.align(**kwargs)
+
+
 def test_align_returns_object_for_a_single_file(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(server, "align_one", lambda *_a, **_k: [("空", 300.0, 1400.0)])
 
-    result = server.align(audio=_FakeUpload(), text="空", language="Japanese")
+    result = _align(audio=_FakeUpload(), text="空", language="Japanese")
 
     assert not isinstance(result, list)
     assert [w.text for w in result.words] == ["空"]
@@ -261,9 +427,7 @@ def test_align_returns_array_for_multiple_files(
 ) -> None:
     monkeypatch.setattr(server, "align_one", lambda *_a, **_k: [("a", 0.0, 100.0)])
 
-    result = server.align(
-        audio=[_FakeUpload(), _FakeUpload()], text=["a", "b"], language="Chinese"
-    )
+    result = _align(audio=[_FakeUpload(), _FakeUpload()], text=["a", "b"])
 
     assert isinstance(result, list)
     assert len(result) == 2
@@ -273,7 +437,33 @@ def test_align_rejects_unsupported_language(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(server, "align_one", lambda *_a, **_k: [])
 
     with pytest.raises(Exception, match="不支持的语言"):
-        server.align(audio=_FakeUpload(), text="안녕", language="Korean")
+        _align(audio=_FakeUpload(), text="안녕", language="Korean")
+
+
+def test_align_forwards_the_granularity(monkeypatch: pytest.MonkeyPatch) -> None:
+    """粒度必须真的传到推理层，而不是收下就丢。"""
+    seen: dict[str, str] = {}
+
+    def fake_align_one(
+        _audio: bytes, _text: str, _language: str, *, ja_granularity: str
+    ) -> list[tuple[str, float, float]]:
+        seen["granularity"] = ja_granularity
+        return [("空", 0.0, 100.0)]
+
+    monkeypatch.setattr(server, "align_one", fake_align_one)
+
+    _align(audio=_FakeUpload(), text="空", language="Japanese", ja_granularity="char")
+
+    assert seen["granularity"] == "char"
+
+
+def test_align_rejects_an_unknown_granularity(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server, "align_one", lambda *_a, **_k: [])
+
+    with pytest.raises(Exception, match="未知的日文粒度"):
+        _align(
+            audio=_FakeUpload(), text="空", language="Japanese", ja_granularity="mora"
+        )
 
 
 @pytest.mark.parametrize(

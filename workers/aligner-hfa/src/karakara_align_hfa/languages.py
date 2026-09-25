@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import difflib
 import logging
 import re
 from dataclasses import dataclass
@@ -42,12 +43,24 @@ LANGUAGE_ALIASES = {
 # --------------------------------------------------------------------------
 
 
+#: 日文的片段粒度。``word`` 用 pykakasi 的分词，``char`` 细到字符（见
+#: :func:`_expand_to_chars`）。中文本来就是逐字，英文的词典键是单词，所以这个开关
+#: 只对日文有意义。
+JA_GRANULARITIES = ("word", "char")
+DEFAULT_JA_GRANULARITY = "word"
+
+
 @dataclass
 class G2PChunk:
-    """一段原文（连续子串）与它对应的音节序列。"""
+    """一段原文（连续子串）与它对应的音节序列。
+
+    ``reading`` 是这段原文的假名读音，只有日文有。逐字粒度靠它把音节归到每个字符
+    （见 :func:`_expand_to_chars`），所以它必须跟着片段一起传下去。
+    """
 
     text: str
     syllables: list[str]
+    reading: str | None = None
 
 
 #: 五十音 → HubertFA 的日文词典键（`japanese_dict_full.txt`）。
@@ -155,6 +168,56 @@ def _to_hiragana(text: str) -> str:
     return "".join(out)
 
 
+def morae_with_spans(kana: str) -> list[tuple[int, int, str]]:
+    """（平/片假名）读音 → ``[(起点, 终点, 音节键)]``，区间是**读音里**的字符下标。
+
+    与 :func:`kana_to_syllables` 是同一套规则，多出来的只有区间。逐字粒度需要它：
+    拗音（``きょ``）与外来语小写元音（``ヴァ``）会把两个字符合成一个モーラ，促音
+    （``っ``）不产出モーラ，长音（``ー``）产出一个只占自己那一格的新モーラ。所以要
+    把モーラ归回字符，必须知道每个モーラ占了哪几格。
+    """
+    out: list[tuple[int, int, str]] = []
+    index = 0
+    kana = _to_hiragana(kana)
+    while index < len(kana):
+        ch = kana[index]
+        if ch in _YOON:
+            vowel = _YOON[ch]
+            if out and out[-1][2] and out[-1][2][-1] in _VOWELS:
+                head = out[-1][2][:-1]
+                out[-1] = (
+                    out[-1][0],
+                    index + 1,
+                    head + (vowel if head in _YOON_NO_Y else "y" + vowel),
+                )
+            else:
+                out.append((index, index + 1, vowel))
+        elif ch in _SMALL_VOWEL:
+            # 外来语的小写元音：与前一音节合并（ヴァ→va、ティ→ti、ウィ→wi）
+            vowel = _SMALL_VOWEL[ch]
+            if out and out[-1][2] and out[-1][2][-1] in _VOWELS:
+                head = out[-1][2][:-1]
+                if head:
+                    out[-1] = (out[-1][0], index + 1, head + vowel)
+                else:
+                    out[-1] = (
+                        out[-1][0],
+                        index + 1,
+                        "w" + vowel if vowel in "ieo" else vowel,
+                    )
+            else:
+                out.append((index, index + 1, vowel))
+        elif ch in ("っ", "ッ"):
+            pass
+        elif ch in ("ー", "―", "‐", "‑", "−"):
+            if out and out[-1][2] and out[-1][2][-1] in _VOWELS:
+                out.append((index, index + 1, out[-1][2][-1]))  # 长音 → 重复前一个元音
+        elif ch in _KANA_BASE:
+            out.append((index, index + 1, _KANA_BASE[ch]))
+        index += 1
+    return out
+
+
 def kana_to_syllables(kana: str) -> list[str]:
     """（平/片假名）读音 → HubertFA 的音节键序列。
 
@@ -162,38 +225,102 @@ def kana_to_syllables(kana: str) -> list[str]:
     以外的音素一律加上 ``{language}/`` 前缀，而 ``cl`` 在 vocab 里属于无前缀的静音组，
     于是会拼出不存在的 ``ja/cl`` 并 KeyError（上游 bug，本文件不改它的代码）。
     """
-    out: list[str] = []
-    index = 0
-    kana = _to_hiragana(kana)
-    while index < len(kana):
-        ch = kana[index]
-        if ch in _YOON:
-            vowel = _YOON[ch]
-            if out and out[-1] and out[-1][-1] in _VOWELS:
-                head = out[-1][:-1]
-                out[-1] = head + (vowel if head in _YOON_NO_Y else "y" + vowel)
-            else:
-                out.append(vowel)
-        elif ch in _SMALL_VOWEL:
-            # 外来语的小写元音：与前一音节合并（ヴァ→va、ティ→ti、ウィ→wi）
-            vowel = _SMALL_VOWEL[ch]
-            if out and out[-1] and out[-1][-1] in _VOWELS:
-                head = out[-1][:-1]
-                if head:
-                    out[-1] = head + vowel
-                else:
-                    out[-1] = "w" + vowel if vowel in "ieo" else vowel
-            else:
-                out.append(vowel)
-        elif ch in ("っ", "ッ"):
-            pass
-        elif ch in ("ー", "―", "‐", "‑", "−"):
-            if out and out[-1] and out[-1][-1] in _VOWELS:
-                out.append(out[-1][-1])  # 长音 → 重复前一个元音
-        elif ch in _KANA_BASE:
-            out.append(_KANA_BASE[ch])
-        index += 1
-    return out
+    return [syllable for _, _, syllable in morae_with_spans(kana)]
+
+
+def _char_hira_ranges(orig: str, reading: str) -> list[tuple[int, int]]:
+    """原文每个字符对应读音的哪一段（单调、覆盖全部字符）。
+
+    汉字与假名的读音长度常常对不上（``笑っ`` = ``わらっ``、``殺す`` = ``ころす``），
+    所以不能按下标硬对。用 :class:`difflib.SequenceMatcher` 求出单调对齐，再把
+    ``replace`` 段按比例分给其中的字符；读音里多出来的字符（促音等）归给前一个字符，
+    开头则归给后一个。这样至少能保证：每个读音字符都被某个原文字符认领，且顺序不变。
+    """
+    ranges = [(0, 0)] * len(orig)
+    if not orig:
+        return ranges
+    matcher = difflib.SequenceMatcher(a=orig, b=reading, autojunk=False)
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            for offset in range(i2 - i1):
+                ranges[i1 + offset] = (j1 + offset, j1 + offset + 1)
+        elif tag == "replace":
+            count = i2 - i1
+            span = j2 - j1
+            for offset in range(count):
+                ranges[i1 + offset] = (
+                    j1 + span * offset // count,
+                    j1 + span * (offset + 1) // count,
+                )
+        elif tag == "delete":
+            for offset in range(i2 - i1):
+                ranges[i1 + offset] = (j1, j1)
+        elif i1 > 0:
+            low, high = ranges[i1 - 1]
+            ranges[i1 - 1] = (low, max(high, j2))
+        else:
+            low, high = ranges[0]
+            ranges[0] = (min(low, j1), max(high, j2))
+    return ranges
+
+
+def _split_to_chars(orig: str, reading: str) -> list[G2PChunk]:
+    """一个片段 → 按字符切开的片段列表，每个字符带上它占的モーラ。
+
+    切点只取「有モーラ的字符的开头」，因此不存在的边界不会被造出来：拗音 ``きょ``
+    仍然是一块（``ょ`` 没有自己的モーラ），促音 ``っ`` 并进相邻字符，一个汉字覆盖
+    两个モーラ时（``殺`` = ``ko``+``ro``）也仍然是一块，因为它的文本切不开。
+    """
+    morae = morae_with_spans(reading)
+    ranges = _char_hira_ranges(orig, reading)
+    pieces: list[G2PChunk] = []
+    text_buffer: list[str] = []
+    mora_buffer: list[str] = []
+    for char, (low, high) in zip(orig, ranges, strict=True):
+        char_morae = (
+            [mora for start, _, mora in morae if low <= start < high]
+            if high > low
+            else []
+        )
+        if char_morae and mora_buffer:
+            pieces.append(G2PChunk(text="".join(text_buffer), syllables=mora_buffer))
+            text_buffer, mora_buffer = [], []
+        text_buffer.append(char)
+        mora_buffer.extend(char_morae)
+    if text_buffer:
+        pieces.append(G2PChunk(text="".join(text_buffer), syllables=mora_buffer))
+    # 尾段没有モーラ（理论上到不了这里）时并回前一段，避免出现无モーラ的片段
+    if len(pieces) > 1 and not pieces[-1].syllables:
+        tail = pieces.pop()
+        head = pieces.pop()
+        pieces.append(G2PChunk(text=head.text + tail.text, syllables=head.syllables))
+    return [piece for piece in pieces if piece.syllables]
+
+
+def _expand_to_chars(chunk: G2PChunk) -> list[G2PChunk]:
+    """把一个片段细到字符；任何一条不变量不成立就退回原片段。
+
+    两条不变量缺一不可，它们是「细化不影响别处」的全部依据：
+
+    * 片段文本按序拼起来仍是原文（主程序 ``_build_aligned_content`` 靠 ``text.find``
+      把单元映射回原行文本）；
+    * 音节按序拼起来仍是原音节序列（送进模型的 ``.lab`` 因此一个字节都不变，模型的
+      工作量与对齐质量不受影响，变的只是把モーラ归回哪一段）。
+
+    宁可整块保留，也不要交出一个会错位的产物。
+    """
+    if not chunk.reading:
+        return [chunk]
+    pieces = _split_to_chars(chunk.text, chunk.reading)
+    if not pieces:
+        return [chunk]
+    if "".join(piece.text for piece in pieces) != chunk.text:
+        logger.warning("逐字切分改变了文本，退回整块: %r", chunk.text)
+        return [chunk]
+    if [s for piece in pieces for s in piece.syllables] != chunk.syllables:
+        logger.warning("逐字切分改变了音节序列，退回整块: %r", chunk.text)
+        return [chunk]
+    return pieces
 
 
 def split_ja(text: str) -> list[G2PChunk]:
@@ -207,7 +334,7 @@ def split_ja(text: str) -> list[G2PChunk]:
             hira = {"は": "わ", "へ": "え", "を": "お"}[hira]
         syllables = kana_to_syllables(hira)
         if original and syllables:
-            chunks.append(G2PChunk(text=original, syllables=syllables))
+            chunks.append(G2PChunk(text=original, syllables=syllables, reading=hira))
     return chunks
 
 
@@ -234,13 +361,26 @@ def split_en(text: str) -> list[G2PChunk]:
     return chunks
 
 
-def g2p(text: str, language: str) -> list[G2PChunk]:
+def g2p(
+    text: str, language: str, *, ja_granularity: str = DEFAULT_JA_GRANULARITY
+) -> list[G2PChunk]:
     """文本 → 片段列表（**已按词典过滤**）。
 
     必须过滤：上游 G2P 对不在词典里的词只打一条 warning 然后**丢弃**，那样送进模型的
     音节数就与我这里的片段对不上，后面「按顺序把音节归回片段」会整体错位。宁可在这里
     明确丢掉（并记日志），也不要在产物里给出错位的时间。
+
+    过滤在**词级**做完之后再细化到字符（``ja_granularity="char"``）：这样日志里报的
+    仍是「哪个词不在词典里」，而不是散成一堆单字。两种粒度下的音节序列完全相同，
+    所以 ``.lab`` 与模型看到的东西一模一样。
     """
+    if ja_granularity not in JA_GRANULARITIES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"未知的日文粒度 {ja_granularity!r}；可用: {list(JA_GRANULARITIES)}"
+            ),
+        )
     if language == "ja":
         chunks = split_ja(text)
     elif language == "zh":
@@ -266,6 +406,8 @@ def g2p(text: str, language: str) -> list[G2PChunk]:
             language,
             dropped[:10],
         )
+    if language == "ja" and ja_granularity == "char":
+        kept = [piece for chunk in kept for piece in _expand_to_chars(chunk)]
     return kept
 
 

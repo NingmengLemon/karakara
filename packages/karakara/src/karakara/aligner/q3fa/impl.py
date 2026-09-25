@@ -116,6 +116,7 @@ class HttpAligner(AbstractAligner):
         sample_rate: int = DEFAULT_SAMPLE_RATE,
         *,
         language: LangCode | None = None,
+        ja_granularity: str | None = None,
     ) -> list[AlignedWord]:
         if audio.ndim == 1:
             audio = np.expand_dims(audio, axis=0)
@@ -135,7 +136,10 @@ class HttpAligner(AbstractAligner):
         # 在 HubertFA 上的逐单元边界完全一致（见该 commit 的 A/B 记录）。
         save_audio(buffer, audio, sample_rate, subtype="float32")
         response = self._client.align_bytes(
-            buffer.getvalue(), text=text, language=service_language
+            buffer.getvalue(),
+            text=text,
+            language=service_language,
+            ja_granularity=ja_granularity,
         )
 
         result: list[AlignedWord] = []

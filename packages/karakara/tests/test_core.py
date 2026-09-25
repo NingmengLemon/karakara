@@ -63,6 +63,7 @@ class FakeAligner(AbstractAligner):
         self._align_impl = align_impl
         self.received_audio: list[np.ndarray] = []
         self.received_languages: list[str | None] = []
+        self.received_granularities: list[str | None] = []
 
     def align(
         self,
@@ -71,10 +72,12 @@ class FakeAligner(AbstractAligner):
         sample_rate: int = 44100,
         *,
         language: str | None = None,
+        ja_granularity: str | None = None,
     ) -> list[AlignedWord]:
         assert sample_rate == 10
         self.received_audio.append(audio)
         self.received_languages.append(language)
+        self.received_granularities.append(ja_granularity)
         return self._align_impl(audio, text)
 
 
