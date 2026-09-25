@@ -103,6 +103,7 @@ workers/separator-audio-separator/
 workers/aligner-hfa/        两个对齐服务（同一套 /align 契约，各自一份实现）
 workers/aligner-qwen3/
 scripts/                    开发与评估脚本 + check_all.py（一次跑完所有环境的闸门）
+justfile                    常用命令（`just` 列出全部）
 tests/                      仓库级检查：文档链接、入口一致性、worker project 的结构闸门
 ```
 

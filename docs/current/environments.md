@@ -26,6 +26,9 @@
 
 ## 怎么跑起来
 
+这一节的命令也记在仓库根的 `justfile` 里（`just` 列出全部；`just aligner`、`just sep-info`
+之类）。下面写的是它们的原始形态，不装 `just` 时照抄即可。
+
 主程序与图形工具：
 
 ```bash

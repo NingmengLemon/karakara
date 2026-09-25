@@ -169,3 +169,29 @@ def test_repo_root_is_the_only_place_that_knows_the_layout() -> None:
             offenders.append(child.relative_to(REPO_ROOT).as_posix())
 
     assert not offenders, f"这些模块在自己算仓库根: {offenders}"
+
+
+def test_justfile_only_points_at_projects_that_exist() -> None:
+    """justfile 里的 project 与模块名会随重构腐烂，而且只有真跑起来才会发现。
+
+    这是「顺手记下常用命令」的代价：多了一处要知道布局的地方，所以也钉一下。
+    """
+    text = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
+
+    referenced = set(re.findall(r"workers/[\w-]+", text))
+    assert referenced, "justfile 里至少该引用一个 worker project"
+    missing = [
+        path
+        for path in sorted(referenced)
+        if not (REPO_ROOT / path / "pyproject.toml").is_file()
+    ]
+    assert not missing, f"justfile 指向了不存在的 project: {missing}"
+
+    modules = re.findall(r"workers/([\w-]+) run python -m (\w+)", text)
+    assert modules, "justfile 里至少该有一条 `uv --project workers/… run python -m …`"
+    wrong = [
+        f"workers/{project} -> {module}"
+        for project, module in modules
+        if not (REPO_ROOT / "workers" / project / "src" / module).is_dir()
+    ]
+    assert not wrong, f"justfile 里的模块名对不上: {wrong}"

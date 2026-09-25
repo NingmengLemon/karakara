@@ -17,7 +17,8 @@
 ## 跑起来
 
 需要 `uv`、一块能跑 Demucs 的机器（CPU 也行，慢），以及对齐服务要用的模型。
-仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好两个包。
+仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好三个包
+（四个 worker 各有自己的环境，由 uv 按需准备）。
 
 ```bash
 # ① 起对齐服务（默认后端 hfa → 127.0.0.1:8788）
@@ -98,14 +99,19 @@ uv run --group gui karakara-gui song.lrc --audio song.flac
 
 ## 开发
 
+常用命令记在仓库根的 [justfile](justfile) 里（`just` 列出全部）：
+
 ```bash
-uv sync                        # 把两个工作区成员装进根 .venv（editable）
-uv run ruff check . && uv run ruff format --check .
-uv run ty check
-uv run pytest                  # 需要模型/GPU 的用例默认跳过，见 pytest.ini 的 integration 标记
+just sync                      # 把三个工作区成员装进根 .venv（editable）
+just check                     # 全部环境：ruff 全仓库 + 每个环境各自的 ty 与 pytest
+just lint                      # 或者分开跑
+just typecheck
+just test -q tests/test_docs.py
 ```
 
-仓库没有 CI，这几件事都是手动跑。代码分两个包，测试跟着包走：
+不想装 `just` 就直接照抄它里面的命令，两边是一回事。
+
+仓库没有 CI，这几件事都是手动跑。代码分三个包，测试跟着包走：
 
 | 位置 | 内容 |
 |---|---|
@@ -115,12 +121,6 @@ uv run pytest                  # 需要模型/GPU 的用例默认跳过，见 py
 | `workers/*/` | 四个重依赖的 worker / 服务，**各自一个 uv project**（自己的 lock 与 `.venv`） |
 | `tests/` | 仓库级检查：文档链接、入口一致性、worker project 的结构闸门 |
 | `scripts/`、`third_party/`、`models/`、`samples/`、`docs/` | 开发脚本、上游代码、模型、样本、文档 |
-
-一次跑完所有环境的检查（ruff 全仓库 + 每个环境各自的 ty 与 pytest）：
-
-```bash
-uv run python scripts/check_all.py
-```
 
 为什么这么分、每个环境从哪来，见 [docs/current/environments.md](docs/current/environments.md)。
 
