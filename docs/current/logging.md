@@ -53,6 +53,40 @@
 | `demucs` / `audio-sep` | 两个分离 worker |
 | `hfa` / `qwen3` | 两个对齐服务 |
 
+## 读写丢了什么
+
+`karakara.loss_report` 每个文件报两行：读入一行、写出一行。来源是 `lemony_lrc_parser`
+从 0.5.0 起给出的结构化报告（读入侧 `ParseReport`、写出侧 `DumpReport`），它把「哪些行被
+丢弃 / 哪些逐字标记被忽略 / 哪条行尾推断被丢弃 / 哪些东西写不出来」变成了数据。这件事有
+必要自己报，因为 llp 的日志被压到了 `INFO`（见下面「代码在哪」最后一节），它 DEBUG 级别的
+逐行细节本来就看不到，而「这份输入一共丢了什么」此前根本没有出口。
+
+四条可能的行：
+
+| 级别 | 什么时候 |
+|---|---|
+| `debug` | 报告为空：`read <文件>: nothing to report` / `wrote <文件>: lossless` |
+| `debug` | 有事件，但都不是损失：两者都带 `nothing lost` 与事件代码计数 |
+| `warning` | 读入时真的有声明被丢被忽略：`N declaration(s) dropped or ignored ...`，并附首条事件的可读描述 |
+| `warning` | 写出时有重读回不来的事件：`N event(s) that re-reading cannot recover ...` |
+
+级别由**有没有真的丢信息**决定，不照抄 llp 的 `STRICT_ERROR_CODES`。实测 6639 个真实
+LRC 里 2630 个（40%）产出 `end-marker-ignored`，而两种实际形态都不丢信息：文件开头那种
+没有正文的占位时间戳行（`[00:00.00]` 后面直接跟第一句歌词），以及文件结尾重复的结束标记。
+对 40% 的文件告警等于不告警，所以这一类降到 `debug`。豁免清单是
+`karakara/loss_report.py` 的 `BENIGN_PARSE_CODES`，只有两个代码，改它要带实测依据。
+
+序列化侧直接用 llp 的 `DumpReport.lossy`：`bracket-first-tag-adds-token`（首词元延迟的
+方括号写法，重读会多一个零文本词元但正文与时间都在）本来就被 llp 排除在有损之外，而它
+正是本项目产物的常态（实测 145 个真实文件命中）。
+
+例（一首 53 行的歌，`--log-level debug`）：
+
+```
+DEBUG [main] karakara.loss_report: read samples\spark_for_dream.lrc: 9 declaration(s) ignored, nothing lost (end-marker-ignored 9)
+DEBUG [main] karakara.loss_report: wrote tmp\e2e_report.lrc: 37 structural note(s), nothing lost (bracket-first-tag-adds-token 37)
+```
+
 ## 跨进程怎么传
 
 分离 worker 与对齐服务跑在**独立环境**里（各自一个 uv project，见
@@ -94,7 +128,8 @@
 
 第三方库的日志被压回 `INFO`（名单是 `THIRD_PARTY_NOISE`，核心侧与 worker 侧的并集：
 名单里出现一个没装的包只是多设置一个占位 logger 的级别，代价为零，换来这条纪律只需要
-在一处维护）。调低级别是为了看本项目的细节，不是看它们的。
+在一处维护）。调低级别是为了看本项目的细节，不是看它们的。`lemony_lrc_parser` 的
+`DEBUG` 因此看不到，所以它那些值得知道的东西由上面「读写丢了什么」一节自己报出来。
 
 ## 已知限制
 

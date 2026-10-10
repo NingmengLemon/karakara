@@ -116,6 +116,7 @@ CLI 只做参数解析与装配，逻辑都在包里，因此都能被直接测�
 | `karakara/core.py` | 流水线主体：预处理 → 偏移 → 逐行切段 → 对齐 → 产物 |
 | `karakara/backends.py` | 后端登记表（分离/对齐）、默认地址、对齐后端的语言能力 |
 | `karakara/batch.py` | 批处理：配对发现、跑一组输入、逐项回收 |
+| `karakara/loss_report.py` | 把 llp 的读写报告汇总成「这次读/写丢了什么」的日志（见 [logging.md](logging.md)） |
 | `karakara/offset.py` | 全局偏移估计与两道校验 |
 | `karakara/preprocess.py` | 归一化 / 颤音抑制 / 可选压缩 |
 | `karakara/paths.py` | 仓库内文件定位（worker 路径、配置文件，一律绝对路径） |

@@ -10,12 +10,13 @@ import gc
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import loss_report
 from .aligner import HttpAligner
 from .core import ExistingBywordPolicy, gen_kara
 from .preprocess import AudioPreprocessConfig
 from .separator import AbstractStemSeparator
 from .trim import TailTrimConfig
-from .utils.lrc import load_lyrics, save_lyrics
+from .utils.lrc import load_lyrics_with_report, save_lyrics_with_report
 from .utils.metadata import MetadataFilter
 
 #: 视为「音频」的后缀。刻意与 README/`--audio` 的说法一致（wav/mp3/flac/m4a）。
@@ -130,7 +131,11 @@ def process_job(
     trim_line_tail: TailTrimConfig | None = None,
 ) -> None:
     """处理一组输入，并在函数返回时释放该任务的大型音频对象。"""
-    lyrics = load_lyrics(job.lyrics_path)
+    # 读入与写出各自汇总一行「丢了什么」。llp 会把逐行细节记进自己的 logger，但它的
+    # DEBUG 被 karakara 压掉了（见 karakara_runtime.logging.THIRD_PARTY_NOISE），
+    # 汇总只能由我们这边报。
+    lyrics, parse_report = load_lyrics_with_report(job.lyrics_path)
+    loss_report.report_parse(job.lyrics_path, parse_report)
     aligned = gen_kara(
         lyrics,
         job.audio_path,
@@ -150,7 +155,8 @@ def process_job(
         ja_granularity=ja_granularity,
         trim_line_tail=trim_line_tail,
     )
-    save_lyrics(aligned, job.output_path)
+    dump_report = save_lyrics_with_report(aligned, job.output_path)
+    loss_report.report_dump(job.output_path, dump_report)
 
 
 def release_item_resources() -> None:
