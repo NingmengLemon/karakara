@@ -613,7 +613,7 @@ requires-dist = [
     { name = "av", specifier = ">=15.1.0" },
     { name = "eval-type-backport", specifier = ">=0.3.0" },
     { name = "karakara-runtime", editable = "packages/karakara-runtime" },
-    { name = "lemony-lrc-parser", specifier = ">=0.5.0b2,<0.6.0", index = "https://pypi.org/simple" },
+    { name = "lemony-lrc-parser", specifier = ">=0.5.0b3,<0.6.0", index = "https://pypi.org/simple" },
     { name = "numpy", specifier = "<2" },
     { name = "pydantic", specifier = ">=2.12.4" },
     { name = "pypinyin", specifier = ">=0.55.0" },
@@ -644,7 +644,7 @@ playback = [
 requires-dist = [
     { name = "karakara", editable = "packages/karakara" },
     { name = "karakara-runtime", editable = "packages/karakara-runtime" },
-    { name = "lemony-lrc-parser", specifier = ">=0.5.0b2,<0.6.0", index = "https://pypi.org/simple" },
+    { name = "lemony-lrc-parser", specifier = ">=0.5.0b3,<0.6.0", index = "https://pypi.org/simple" },
     { name = "numpy", specifier = "<2" },
     { name = "sounddevice", marker = "extra == 'playback'", specifier = ">=0.5.1" },
 ]
@@ -726,14 +726,14 @@ wheels = [
 
 [[package]]
 name = "lemony-lrc-parser"
-version = "0.5.0b2"
+version = "0.5.0b3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/f1/b0/64e1bf9cb58b7ce337f22d73338beb9ce9a50d2f47e0de62111cc997d0cd/lemony_lrc_parser-0.5.0b2.tar.gz", hash = "sha256:77d15edc0d173a68ea5a74a8913b564f1920c3cb94eea63bdc688f3665e18dd5", size = 204681, upload-time = "2026-10-10T04:19:01.437Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/b3/2b/a8e93c030a06ef84febed9eb3384aafca22aae04d8787509928254e96bb5/lemony_lrc_parser-0.5.0b3.tar.gz", hash = "sha256:52ad33614a5c42a220909352d3f6496a95ae796540f68678c25d8bdd93002dce", size = 235317, upload-time = "2026-10-10T16:30:32.492Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/68/4a/dd3d66847ded743546ed65c6fdf533541d4e73b42c500bd96a11968c8567/lemony_lrc_parser-0.5.0b2-py3-none-any.whl", hash = "sha256:3bfd64cf2a85a5ca82db487b7039f738883caa2795f294bd33bd66983681fdfc", size = 69323, upload-time = "2026-10-10T04:19:00.413Z" },
+    { url = "https://files.pythonhosted.org/packages/5d/62/dbbb398c1da5aed2f2cbd28dfc89c01d6c19b6d3a0ea1415d02a7408c2fe/lemony_lrc_parser-0.5.0b3-py3-none-any.whl", hash = "sha256:a8e293d8fdd98b18c94c01d780ea594d103b4331e3b4a2b6f470272f22852fb7", size = 76678, upload-time = "2026-10-10T16:30:31.232Z" },
 ]
 
 [[package]]
