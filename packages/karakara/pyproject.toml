@@ -9,7 +9,7 @@ dependencies = [
     "karakara-runtime",
     # "faster-whisper>=1.2.1",
     # "funasr>=1.2.7",
-    "lemony-lrc-parser>=0.4.1,<0.5.0",
+    "lemony-lrc-parser>=0.5.0b2,<0.6.0",
     "numpy<2",
     # "openai-whisper>=20250625",
     # "phonemizer>=3.3.0",
