@@ -50,6 +50,21 @@
 `SerializationOptions(line_ending=...)`。行尾那条对本仓库没有实际影响（产物本来就是
 CRLF，与曲库一致），显式指定只是去掉对平台的依赖。
 
+## 一处表述更正（2026-10-11）
+
+§6.3 里写的「karakara 现在把 `lemony_lrc_parser` 的日志整个静音」不准确。实际是
+`karakara_runtime/logging.py` 里的 `setLevel(max(level, logging.INFO))`，也就是**压到
+INFO**：llp 的 WARNING 与 INFO 照旧会进 karakara 的日志，只有 DEBUG 被丢掉。证据是那次
+反馈发出时留下的日志：同一条命令在 0.5.0b2 下有 35 行来自 `lemony_lrc_parser`。
+
+因此 §6.3 的结论要收一下。「完全不可见」只对**只在报告里计数的东西**成立（
+`reference_lines_attached` / `end_markers_applied` 根本没有日志），以及只在 DEBUG 记的
+那些（例如没有正文的参考行被跳过）。WARNING 级别的事件（孤儿行、乱序逐字标签）当时是
+进日志的，只是淹没在噪声里，而且没有可编程的形式。
+
+上游 0.5.0b3 的 changelog 沿用了「把库的日志静音的消费方（例如 karakara）」这个说法，
+同属这条不准确的表述。
+
 ## 一、karakara 用到 llp 的哪些面
 
 karakara 是「音频 + 行级 LRC 到逐字 LRC」的对齐工具。llp 在它这里只承担两件事：
