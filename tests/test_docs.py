@@ -39,9 +39,27 @@ _MOVED_ENTRIES = {
 #: 「点名的文件必须存在」查哪些前缀。只收**在 git 里**的顶层目录：`models/` 与
 #: `third_party/` 不进仓库（前者是下载物、后者是 submodule），在干净检出上本来就不存在。
 _TRACKED_PREFIXES = ("scripts", "packages", "workers", "tests", "docs")
+
+
+def _package_roots() -> dict[str, Path]:
+    """``导入名 -> 包目录`` 的映射（``packages/*/src/<导入名>``）。
+
+    文档里提到包内模块时写的是导入名（``karakara/cli.py``），相对仓库根并不存在，所以
+    不能只用顶层前缀去查。这里把它解析到真正的包目录上，于是「模块搬去别的发行版之后
+    文档没跟着改」这类腐烂也能被抓住。
+    """
+    roots: dict[str, Path] = {}
+    for source in sorted(ROOT.glob("packages/*/src")):
+        for package in sorted(source.iterdir()):
+            if package.is_dir():
+                roots[package.name] = package
+    return roots
+
+
+_PACKAGE_ROOTS = _package_roots()
 _PATH_REFERENCE = re.compile(
     r"(?<![\w/.-])(?:"
-    + "|".join(_TRACKED_PREFIXES)
+    + "|".join((*_TRACKED_PREFIXES, *_PACKAGE_ROOTS))
     + r")/[\w./-]+\.(?:py|md|toml|lock|txt|json)"
 )
 #: 生产代码与「照着做就能跑」的那一层。测试文件故意不扫：回归用例的 docstring 经常
@@ -131,19 +149,32 @@ def _referencing_files() -> list[Path]:
     return sorted({path for path in files if path.is_file()})
 
 
+def _referenced_path_exists(target: str) -> bool:
+    """``顶层目录/文件`` 相对仓库根解析，``导入名/模块.py`` 解析到包目录。"""
+    if (ROOT / target).exists():
+        return True
+    head, _, tail = target.partition("/")
+    package = _PACKAGE_ROOTS.get(head)
+    return package is not None and (package / tail).exists()
+
+
 def test_referenced_repo_paths_exist() -> None:
     """说明文字里点名的仓库文件必须真的存在。
 
     起因：`tests/` 跟着包走（根 `tests/` 只剩仓库级检查）之后，源码 docstring 与现状
     文档里仍写着 `tests/test_xxx.py` 的地方一次就有五处，`tests/test_languages.py`
     更是一个从来没存在过的文件。这类腐烂不会让任何测试变红，只会让人按图索骥找不到东西。
+
+    包内模块路径（``karakara/cli.py`` 这种写法）也查，解析到 `packages/*/src/<导入名>`：
+    `karakara/paths.py` 与 `karakara/logging.py` 搬去 `karakara-runtime` 之后，现状文档的
+    模块表就一直指着不存在的文件。
     """
     missing: list[str] = []
     for path in _referencing_files():
         text = path.read_text(encoding="utf-8")
         for number, line in enumerate(text.splitlines(), 1):
             for target in _PATH_REFERENCE.findall(line):
-                if not (ROOT / target).exists():
+                if not _referenced_path_exists(target):
                     missing.append(f"{path.relative_to(ROOT)}:{number} -> {target}")
 
     assert not missing, "说明文字点名了不存在的文件：\n" + "\n".join(missing)

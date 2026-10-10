@@ -119,11 +119,10 @@ CLI 只做参数解析与装配，逻辑都在包里，因此都能被直接测�
 | `karakara/loss_report.py` | 把 llp 的读写报告汇总成「这次读/写丢了什么」的日志（见 [logging.md](logging.md)） |
 | `karakara/offset.py` | 全局偏移估计与两道校验 |
 | `karakara/preprocess.py` | 归一化 / 颤音抑制 / 可选压缩 |
-| `karakara/paths.py` | 仓库内文件定位（worker 路径、配置文件，一律绝对路径） |
 | `karakara/aligner/` | 对齐器契约与 HTTP `/align` 客户端（两个后端共用） |
 | `karakara/separator/` | 分离器契约与子进程 worker 适配 |
-| `karakara/logging.py` | 诊断日志的配置入口，以及传给 worker 的日志环境变量（见 [logging.md](logging.md)） |
 | `karakara/utils/` | 音频 IO、LRC 读写、语言判定、元数据过滤 |
+| `karakara_runtime/` | 核心与 worker 共用的底座（独立发行版，只有标准库）：仓库定位、日志配置、worker 行协议，见 [logging.md](logging.md) 与 [environments.md](environments.md) |
 | `karakara/interactive.py` | 交互模式的文件对话框（tkinter，只在交互模式 import） |
 | `karakara_gui/cli.py` | 图形工具的入口（命令名 `karakara-gui`，见 [offset-gui.md](offset-gui.md)） |
 | `workers/*/` | 重依赖的 worker 与服务：**独立 uv project**（各自 lock 与 `.venv`），通过路径依赖共用 `karakara-runtime`；启动命令由 `karakara/backends.py` 的登记表给出 |
