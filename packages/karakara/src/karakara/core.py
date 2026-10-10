@@ -373,31 +373,42 @@ def _build_aligned_content(
 
 
 def _canonicalise(
-    words: BasicLyricLine, *, line_start: int | None = None
+    words: BasicLyricLine,
+    *,
+    line_start: int | None = None,
+    line_end: int | None = None,
 ) -> BasicLyricLine:
     """合并 ``words`` 里不贡献时长的 token，返回（必要时新的）``BasicLyricLine``。
 
-    既用于我们生成的行，也用于**原样保留的行**：输入 LRC 本身可能就是逐字文件、
-    自己就带着重复时间标签（实测 `samples/ashen.lrc` 里有 47 处），原样吐出去只会把
-    同一份毛病传下去。
+    既用于我们生成的行，也用于**原样保留的行**：输入 LRC 本身可能就是逐字文件、自己就
+    带着零时长的逐字标记，原样吐出去只会把同一份毛病传下去（两条真实形态见
+    `packages/karakara/tests/test_zero_length.py` 里「原样保留」与「对齐留下尾部 token」
+    那两个用例）。
     """
-    tokens = _merge_zero_length_tokens(list(words), line_start=line_start)
+    tokens = _merge_zero_length_tokens(
+        list(words), line_start=line_start, line_end=line_end
+    )
     return words if len(tokens) == len(words) else BasicLyricLine(tokens)
 
 
 def _preserved_line(line: LyricLine) -> LyricLine:
     """原样保留一行——但仍然把不贡献时长的 token 合并掉，保证产物规范。"""
     copied = line.copy()
-    copied.content = _canonicalise(copied.content, line_start=copied.start)
+    copied.content = _canonicalise(
+        copied.content, line_start=copied.start, line_end=copied.end
+    )
     copied.reference_lines = [
-        _canonicalise(reference, line_start=copied.start)
+        _canonicalise(reference, line_start=copied.start, line_end=copied.end)
         for reference in copied.reference_lines
     ]
     return copied
 
 
 def _merge_zero_length_tokens(
-    tokens: list[LyricToken], *, line_start: int | None = None
+    tokens: list[LyricToken],
+    *,
+    line_start: int | None = None,
+    line_end: int | None = None,
 ) -> list[LyricToken]:
     """把「不贡献任何时长」的 token 并进相邻 token，保证产物里不出现重复时间标签。
 
@@ -410,12 +421,18 @@ def _merge_zero_length_tokens(
     这里只是把它显式化：**文本一个字符不变**（这些 token 本来就不贡献时长），
     但文件变规范、告警消失、round-trip 无损。
 
-    两类 token 会写出重复标签，都要合并：
+    三类 token 会写出重复标签，都要合并：
 
     1. ``start == end``——时长不足一帧的单元（本模块存在的主因）；
     2. ``start is None`` 且 ``end <= 上一个时间戳``——解析器对「已有逐字标签的行」
        会产出这种 token（例如 ``(None, 0)``），它的 ``end`` 标签同样会与行首/前一个
        标签重复。
+    3. **末词元的 ``end is None`` 且 ``start == line_end``**——它的结束时间由行尾
+       标签给出，于是时长恰好为零。这一类不是词元自带的，只有把 ``line_end`` 一起
+       传进来才看得见，因此**必须在对齐/保留两条路径上都传**（见 ``_align_line``
+       的第二次调用）。实测两个来源：``--existing-byword-policy preserve`` 保留下来
+       的行（输入 LRC 的逐字标记自己就写成了零时长），以及对齐器没有覆盖到行尾文本
+       时留下的那个空白 token。
 
     合并规则：并进前一个 token；它是行首 token 时并进后一个。孤立零长度 token
     （与前后都不相接，约 20%）并进前一个后会丢掉它那个**瞬时**标记——它本来就没有
@@ -426,6 +443,13 @@ def _merge_zero_length_tokens(
         token = tokens[index]
         if token.start is not None and token.end is not None:
             return token.start == token.end
+        if token.start is not None and token.end is None:
+            # 末词元的 end 缺省，由行尾标签收尾；与行尾重合即零时长
+            return (
+                line_end is not None
+                and index == len(tokens) - 1
+                and token.start == line_end
+            )
         if token.start is None and token.end is not None:
             reference = tokens[index - 1].end if index > 0 else line_start
             return reference is not None and token.end <= reference
@@ -523,13 +547,17 @@ def _align_line(
     end = content[-1].end if content and content[-1].end is not None else line.end
     if content and content[-1].end is not None:
         content[-1].end = None
+    # 第二次合并：此时行尾时间已经定了，才能看出「末词元的 end 缺省、起点又正好落在
+    # 行尾」那种**由行尾标签造出来**的零时长（对齐器没覆盖到行尾文本时会留一个这样的
+    # 尾巴）。第一次合并在 `_build_aligned_content` 里做，那时只看得到词元自带的零时长。
+    content = _canonicalise(content, line_start=line.start, line_end=end)
     return (
         LyricLine(
             start=line.start,
             end=end,
             content=content,
             reference_lines=[
-                _canonicalise(reference.copy(), line_start=line.start)
+                _canonicalise(reference.copy(), line_start=line.start, line_end=end)
                 for reference in line.reference_lines
             ],
         ),

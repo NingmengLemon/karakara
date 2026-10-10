@@ -287,6 +287,21 @@ class NoCollapseAligner(AbstractAligner):
         return words((text[:1], 0, 200), (text[1:], 200, 600))
 
 
+class PartialAligner(AbstractAligner):
+    """只认开头一个字符，剩下的文本留给 `_build_aligned_content` 当尾部 token。"""
+
+    def align(
+        self,
+        audio: NpAudioData | NpAudioSamples,
+        text: str,
+        sample_rate: int = DEFAULT_SAMPLE_RATE,
+        *,
+        language: LangCode | None = None,
+        ja_granularity: str | None = None,
+    ) -> list[AlignedWord]:
+        return words((text[:1], 0, 500))
+
+
 class FixedSeparator(AbstractStemSeparator):
     """把一段静音写成 32 位浮点 WAV 当作人声轨。"""
 
@@ -343,10 +358,12 @@ def test_product_has_no_duplicate_consecutive_tags() -> None:
 
 
 def test_preserved_lines_are_canonicalised_too() -> None:
-    """输入自带零长度标签时，**原样保留**的行也不能把重复标签吐出去。
+    """输入自带的零时长逐字标记，**原样保留**的行也不能把重复标签吐出去。
 
-    真实例子：`samples/ashen.lrc` 本身就是逐字文件、自带 47 处连续重复标签。
-    用 ``preserve`` 策略时这些行不走对齐，但产物仍然必须规范。
+    输入形如 ``[00:00.00]あ[00:00.00][00:01.00]い[00:01.00]``：`あ` 与 `い` 的时长都写成
+    了零。旧版解析器会把末尾那个 ``[00:01.00]`` 当乱序标签丢掉（``Unordered time tag
+    dropped``），于是行尾是隐式的、碰不到这条；新版把它当行尾保住，末词元 ``い`` 就在
+    自己的起点处被收尾，成了零时长。
     """
     source = "[00:00.00]あ[00:00.00][00:01.00]い[00:01.00]\n"
 
@@ -355,6 +372,22 @@ def test_preserved_lines_are_canonicalised_too() -> None:
     )
 
     assert duplicated_tags(text) == []
+    assert plain_text(text) == "あい"
+
+
+def test_aligned_line_whose_leftover_starts_at_the_line_end_is_canonicalised() -> None:
+    """对齐器没覆盖到行尾文本时留下的那个 token，起点正好落在行尾也是零时长。
+
+    行 ``[00:00.00]あい [00:00.50]`` 里对齐器只认了 ``あ``，剩下的 ``い `` 成为尾部
+    token（起点 500、``end`` 缺省）；行尾标签把它的结束时间定在 500，于是它时长为零。
+    这一类零时长是**行尾标签造出来的**，词元自己看不出来，所以合并要在行尾时间定下来
+    之后再做一次。
+    """
+    text = _run(PartialAligner(), "[00:00.00]あい [00:00.50]\n", refine=False)
+
+    assert duplicated_tags(text) == []
+    # 尾部的空格并进了前一个词元，文本一个字符都没丢（plain_text 会 strip，所以直接看原文）
+    assert text == "[00:00.000]あい [00:00.500]\n"
     assert plain_text(text) == "あい"
 
 
