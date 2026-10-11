@@ -48,8 +48,9 @@
 
 ## 工程
 
-- **没有 CI。** `ruff` / `ty` / `pytest` 都配好了，但仓库里没有 workflow，
-  四个检查都得手动跑。
+- **没有 CI。** `ruff` / `ty` / `pytest` 都配好了，一次跑完用 `just check`（它调
+  `scripts/check_all.py`，覆盖 5 个环境共 12 步），但仓库里没有 workflow，
+  所以每次都得手动触发。
 - **`samples/` 下有音频二进制入库**（约 19MB），版权归各自的原始创作者所有。
 - **`audio-separator` 后端的模型清单查询要联网**：`--list-models` 需要访问
   `raw.githubusercontent.com`，被墙时只能直接给 `--separator-model`。
