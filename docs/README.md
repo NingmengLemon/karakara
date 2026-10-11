@@ -49,6 +49,7 @@
 | [2026-09-24-run-to-run-variance.md](records/2026-09-24-run-to-run-variance.md) | 同一首歌跑两次结果不同的隔离实验：对齐确定、分离不确定，差异从哪来 |
 | [2026-09-24-aligner-long-run-degradation.md](records/2026-09-24-aligner-long-run-degradation.md) | 对齐服务「越跑越慢」的根因（上游 predictions 累加 + 导出循环）与修复前后数据 |
 | [2026-10-10-llp-upgrade-and-feedback.md](records/2026-10-10-llp-upgrade-and-feedback.md) | 升级 lemony-lrc-parser 的实测（6639 个真实文件的三方对比）与写给上游的四条意见 |
+| [2026-10-11-ja-granularity-default.md](records/2026-10-11-ja-granularity-default.md) | 日文逐字粒度的默认值评估：25 首等距取样、两种粒度在同一次对齐里比，以及早先那个 23% 为何是极端值 |
 
 新记录的文件名用 `YYYY-MM-DD-主题.md`，开头写清「这是记录，不是规范」，并链接对应的现状文档。
 
