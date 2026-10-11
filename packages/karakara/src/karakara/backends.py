@@ -47,6 +47,10 @@ class AlignerBackend:
     languages: frozenset[str]
     #: 该后端能提供的日文片段粒度（``word`` / ``char``）。理由同 ``languages``。
     granularities: frozenset[str]
+    #: 不指定粒度时该后端用哪个。逐字是产品目标，但只有带 G2P 层的后端给得起，所以默认值
+    #: 按后端定，而不是一个全局常量：``qwen3`` 拿不到 ``char``，一个全局默认会把不传参数的
+    #: qwen3 用户直接拦在开跑之前。
+    default_granularity: str
     description: str
 
 
@@ -76,7 +80,8 @@ SEPARATOR_BACKENDS: dict[str, SeparatorBackend] = {
 #:   Qwen 把歌词压扁的行上是对的，见 docs/records/2026-09-18-aligner-choice-and-stability.md。
 #:   语言来自它自带的三份词典（`ds-zh-pinyin-lite` / `japanese_dict_full` / `ds_cmudict-07b`）。
 #:   粒度可调：模型给的是モーラ级区间，日文可以按 pykakasi 词聚合（``word``）或按字符
-#:   聚合（``char``）。
+#:   聚合（``char``）。默认给 ``char``，依据是
+#:   docs/records/2026-10-11-ja-granularity-default.md 的 25 首评估。
 #: * ``qwen3``—— Qwen3-ForcedAligner（多语言通用，边界量化在 80ms，零长度词多）。
 #:   它直接吃文本、自己决定切什么单元，没有 G2P 层，所以只有 ``word``。
 ALIGNER_BACKENDS: dict[str, AlignerBackend] = {
@@ -87,6 +92,7 @@ ALIGNER_BACKENDS: dict[str, AlignerBackend] = {
         default_url="http://127.0.0.1:8788",
         languages=frozenset({"zh", "ja", "en"}),
         granularities=frozenset({"word", "char"}),
+        default_granularity="char",
         description="HubertFA（歌声专用，10ms 帧，实测在 Qwen 压扁歌词的行上更准）",
     ),
     "qwen3": AlignerBackend(
@@ -96,6 +102,7 @@ ALIGNER_BACKENDS: dict[str, AlignerBackend] = {
         default_url="http://127.0.0.1:8787",
         languages=frozenset({"zh", "ja", "en", "yue", "ko"}),
         granularities=frozenset({"word"}),
+        default_granularity="word",
         description="Qwen3-ForcedAligner（多语言通用，80ms 量化、零长度词多）",
     ),
 }
@@ -162,16 +169,31 @@ def aligner_backends_for_granularity(granularity: str) -> list[str]:
     )
 
 
+def resolve_granularity(backend: str, explicit: str | None) -> str:
+    """实际要用的粒度：显式指定的优先，否则用该后端自己的默认值。
+
+    默认值按后端定（``hfa`` 给逐字、``qwen3`` 只能按词），不是一个全局常量：逐字是产品
+    目标，但只有带 G2P 层的后端给得起，而一个全局默认会让不传参数的 qwen3 用户被开跑前的
+    预检直接拦下。
+
+    ``None`` 表示用户没有指定，不是一个取值。调用方拿到的永远是具体值，因此这一层之后
+    不必再判空。
+    """
+    if explicit is not None:
+        return explicit
+    return ALIGNER_BACKENDS[backend].default_granularity
+
+
 def ensure_aligner_granularity(backend: str, granularity: str) -> None:
     """粒度不受支持时**在开跑之前**报错。
 
     与 :func:`ensure_aligner_language` 同样的理由：留到服务端才报 400 的话，人声分离
-    已经白跑完了。默认值 ``word`` 是所有后端都支持的，所以只有显式要求 ``char`` 时
-    才可能拦下东西。
+    已经白跑完了。调用方应当传 :func:`resolve_granularity` 的结果，也就是实际会用的那个
+    值，而不是命令行上的原始值（原始值可能是 ``None``）。
 
     Args:
         backend: ``--aligner-backend`` 的名字。
-        granularity: ``--aligner-ja-granularity`` 的值。
+        granularity: 实际会让该后端执行的粒度。
 
     Raises:
         UnsupportedAlignerGranularity: 该后端不支持这个粒度。

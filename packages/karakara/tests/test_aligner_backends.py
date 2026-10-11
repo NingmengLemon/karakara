@@ -245,11 +245,42 @@ def test_every_cli_granularity_choice_has_at_least_one_backend() -> None:
         )
 
 
-def test_default_granularity_is_supported_by_every_backend() -> None:
-    """默认值必须所有后端都支持，否则不带这个开关的正常跑法会直接报错。"""
-    default = main_module.build_parser().get_default("aligner_ja_granularity")
+def test_granularity_default_is_per_backend() -> None:
+    """命令行上「不指定」是 ``None``，实际用哪个由该后端自己的默认值决定。
+
+    不能是一个全局常量：逐字只有带 G2P 层的 hfa 给得起，而 qwen3 拿不到 ``char``，
+    全局默认会让不传参数的 qwen3 用户被开跑前的预检直接拦下。
+    """
+    assert main_module.build_parser().get_default("aligner_ja_granularity") is None
     for name, backend in ALIGNER_BACKENDS.items():
-        assert default in backend.granularities, name
+        assert backend.default_granularity in backend.granularities, name
+
+
+def test_hfa_defaults_to_char() -> None:
+    """hfa 的默认是逐字，依据是 25 首评估（records/2026-10-11-ja-granularity-default.md）。"""
+    assert ALIGNER_BACKENDS["hfa"].default_granularity == "char"
+
+
+def test_registry_default_granularity_matches_the_server() -> None:
+    """登记表的默认粒度必须等于服务端自己的默认值（理由同端口那条）。"""
+    default = _module_constant(
+        ALIGNER_BACKENDS["hfa"], "DEFAULT_JA_GRANULARITY", module="languages.py"
+    )
+    assert ALIGNER_BACKENDS["hfa"].default_granularity == default
+
+
+def test_resolve_granularity_prefers_the_explicit_value() -> None:
+    assert backends.resolve_granularity("hfa", "word") == "word"
+    assert backends.resolve_granularity("hfa", "char") == "char"
+
+
+def test_resolve_granularity_falls_back_per_backend() -> None:
+    """不指定时两边各自的默认都不会被自己的预检拦下。"""
+    for name in ALIGNER_BACKENDS:
+        resolved = backends.resolve_granularity(name, None)
+        backends.ensure_aligner_granularity(name, resolved)  # 不抛就是通过
+    assert backends.resolve_granularity("hfa", None) == "char"
+    assert backends.resolve_granularity("qwen3", None) == "word"
 
 
 @pytest.mark.parametrize("granularity", ["word", "char"])

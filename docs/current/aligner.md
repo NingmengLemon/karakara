@@ -77,8 +77,8 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 
 | 值 | 日文片段 | 中文 | 英文 |
 |---|---|---|---|
-| `word`（默认） | pykakasi 的分词 | 逐字 | 逐词 |
-| `char` | 逐字 | 逐字 | 逐词 |
+| `word` | pykakasi 的分词 | 逐字 | 逐词 |
+| `char`（`hfa` 的默认） | 逐字 | 逐字 | 逐词 |
 
 `char` 只对日文有意义：中文本来就是逐字，英文的词典键是单词。而 LRC 的文本流最小单位是
 字符，所以逐字就是这套格式的**上限**（`phones` 层更细，但表达不出来）。
@@ -102,7 +102,11 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 之间（见 [records/2026-10-11-ja-granularity-default.md](../records/2026-10-11-ja-granularity-default.md)，
 那里也记了为什么早先那个 23% 是单首极端值）。
 
-**默认仍是 `word`**，要更细时显式打开。
+**默认值是按后端定的**：`hfa` 用 `char`，`qwen3` 用 `word`（它拿不到逐字）。命令行上不传
+就是「用该后端自己的默认」，所以两边都不用额外参数。默认值记在 `karakara/backends.py` 的
+登记表里，而不是命令行上的一个全局常量：`char` 只有带 G2P 层的后端给得起，全局默认会让
+不传参数的 `qwen3` 用户被开跑前的预检直接拦下。想要更平滑的观感时用
+`--aligner-ja-granularity word` 退回。
 
 三条边界：
 

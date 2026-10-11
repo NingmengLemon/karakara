@@ -47,7 +47,10 @@ LANGUAGE_ALIASES = {
 #: :func:`_expand_to_chars`）。中文本来就是逐字，英文的词典键是单词，所以这个开关
 #: 只对日文有意义。
 JA_GRANULARITIES = ("word", "char")
-DEFAULT_JA_GRANULARITY = "word"
+#: 不指定粒度时用哪个。逐字是这个工具的产品目标，25 首实测下单元数中位 202 -> 423、
+#: 零长度单元仍是 0、短于 30ms 的占比中位 1.0% -> 5.9%（见 karakara 仓库的
+#: docs/records/2026-10-11-ja-granularity-default.md），所以默认给逐字。
+DEFAULT_JA_GRANULARITY = "char"
 
 
 @dataclass

@@ -157,16 +157,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--aligner-ja-granularity",
         # 选项集合同样是两个后端粒度的**并集**（char 只有 hfa 支持），所以选了
-        # qwen3 又给 char 时由 main() 在开跑前拦下。
+        # qwen3 又给 char 时由 main() 在开跑前拦下。不传表示"用该后端自己的默认值"，
+        # 默认值按后端定（见 backends.AlignerBackend.default_granularity）。
         choices=("word", "char"),
-        default="word",
+        default=None,
         help=(
-            "日文片段的粒度：word=按 pykakasi 的分词，char=细到字符（默认: word）。"
-            "对齐器给的是モーラ级区间，char 只是把モーラ归回每个字符，送进模型的内容"
-            "完全相同，所以对齐质量与耗时不变，只是产物里的单元更多（25 首实测里每首"
-            "中位 202 -> 423 个）。代价是有短单元：逐字下每首约 6%% 的单元短于 30ms"
-            "（按词约 1%%），高亮时会一闪而过；两种粒度都不会产生零长度单元。"
-            "只对日文有效，且只有 hfa 后端支持"
+            "日文片段的粒度：word=按 pykakasi 的分词，char=细到字符。不指定时用后端自己的"
+            "默认值（hfa 是 char，qwen3 只能 word）。对齐器给的是モーラ级区间，char 只是"
+            "把モーラ归回每个字符，送进模型的内容完全相同，所以对齐质量与耗时不变，只是"
+            "产物里的单元更多（25 首实测里每首中位 202 -> 423 个）。代价是有短单元：逐字下"
+            "每首约 6%% 的单元短于 30ms（按词约 1%%），高亮时会一闪而过；两种粒度都不会"
+            "产生零长度单元。只对日文有效"
         ),
     )
     parser.add_argument(
@@ -333,6 +334,18 @@ def resolve_offset(args: argparse.Namespace) -> float | None:
     return offset if isinstance(offset, float) else None
 
 
+def resolve_ja_granularity(args: argparse.Namespace) -> str:
+    """实际要送给对齐器的日文粒度。
+
+    命令行上是 ``None``（表示"不指定"），这里换成该后端自己的默认值。解析成具体值之后再
+    往上传：与 ``--aligner-language auto`` 一样，产物不该取决于服务端的默认值，否则换个
+    服务版本就会改变同一条命令的结果。
+    """
+    return backends.resolve_granularity(
+        args.aligner_backend, args.aligner_ja_granularity
+    )
+
+
 def run_batch(args: argparse.Namespace) -> int:
     """批量执行任务，共享模型和 HTTP 客户端，逐项回收临时对象。"""
     assert args.batch_dir is not None
@@ -382,7 +395,7 @@ def run_batch(args: argparse.Namespace) -> int:
                     aligner_language=args.aligner_language,
                     target_lang=args.target_lang,
                     refine_collapsed_words=args.refine_collapsed_words,
-                    ja_granularity=args.aligner_ja_granularity,
+                    ja_granularity=resolve_ja_granularity(args),
                     trim_line_tail=build_trim_config(args),
                 )
             except Exception as exc:
@@ -441,7 +454,7 @@ def run_single(args: argparse.Namespace) -> int:
             aligner_language=args.aligner_language,
             target_lang=args.target_lang,
             refine_collapsed_words=args.refine_collapsed_words,
-            ja_granularity=args.aligner_ja_granularity,
+            ja_granularity=resolve_ja_granularity(args),
             trim_line_tail=build_trim_config(args),
         )
     finally:
@@ -465,7 +478,7 @@ def main(argv: list[str] | None = None) -> None:
             None if args.aligner_language == "auto" else args.aligner_language,
         )
         backends.ensure_aligner_granularity(
-            args.aligner_backend, args.aligner_ja_granularity
+            args.aligner_backend, resolve_ja_granularity(args)
         )
     except (UnsupportedAlignerLanguage, UnsupportedAlignerGranularity) as exc:
         parser.error(str(exc))

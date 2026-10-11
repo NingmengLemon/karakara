@@ -58,7 +58,7 @@ uv run --group gui karakara-gui song.lrc --audio song.flac
 | `--separator-device`、`--separator-model-dir`、`--separator-timeout` | 分离设备、模型仓库目录、单次请求超时（默认 900s） |
 | `--aligner-backend {hfa,qwen3}`、`--aligner-url`、`--aligner-timeout` | 对齐后端（默认 `hfa`）、地址、超时（默认 120s） |
 | `--aligner-language {auto,zh,ja,en,yue,ko}`、`--target-lang` | 送给对齐器的语言 / 只对齐该语言的行 |
-| `--aligner-ja-granularity {word,char}` | 日文片段粒度：`word`=按分词（默认），`char`=逐字（只有 `hfa` 支持） |
+| `--aligner-ja-granularity {word,char}` | 日文片段粒度：`char`=逐字（`hfa` 的默认）、`word`=按分词；`qwen3` 只能 `word` |
 | `--offset`、`--estimate-offset` | 手动全局偏移（ms）/ 显式要求自动估计；**默认两者都不做**（即不偏移） |
 | `--min-vocal-activity` | 低于该归一化人声活动度的行不对齐（默认 0.01） |
 | `--refine-collapsed-words` | 把零长度的词摊进其后的空隙（**推断值**，默认关闭） |

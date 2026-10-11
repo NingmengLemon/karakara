@@ -259,13 +259,14 @@ def test_char_granularity_keeps_the_lab_identical(
     _install_dictionary(tmp_path, monkeypatch, ["so", "ra", "no", "o", "to"])
     install_conversion("空の音", [("空", "そら"), ("の", "の"), ("音", "おと")])
 
-    word = languages.g2p("空の音", "ja")
+    word = languages.g2p("空の音", "ja", ja_granularity="word")
     char = languages.g2p("空の音", "ja", ja_granularity="char")
 
     assert [s for chunk in word for s in chunk.syllables] == [
         s for chunk in char for s in chunk.syllables
     ]
     # 空 一个汉字两个モーラ，切不开；の / 音 各一个モーラ，各自一块
+    assert [chunk.text for chunk in word] == ["空", "の", "音"]
     assert [chunk.text for chunk in char] == ["空", "の", "音"]
 
 
@@ -275,11 +276,30 @@ def test_char_granularity_splits_pure_kana(
     _install_dictionary(tmp_path, monkeypatch, ["na", "n", "mo", "ne", "e"])
     install_conversion("なんもねえ", [("なんもねえ", "なんもねえ")])
 
-    word = languages.g2p("なんもねえ", "ja")
+    word = languages.g2p("なんもねえ", "ja", ja_granularity="word")
     char = languages.g2p("なんもねえ", "ja", ja_granularity="char")
 
     assert [chunk.text for chunk in word] == ["なんもねえ"]
     assert [chunk.text for chunk in char] == ["な", "ん", "も", "ね", "え"]
+
+
+def test_default_granularity_is_what_the_constant_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """不传粒度时用 ``DEFAULT_JA_GRANULARITY`` 那一档。
+
+    karakara 侧的登记表也读这个常量做防漂移检查（它读的是模块里的字面量），所以这里把
+    「``g2p`` 的默认参数确实用了它」也钉住：只改默认参数、不改常量的话，那条检查看不出来。
+    """
+    _install_dictionary(tmp_path, monkeypatch, ["na", "n", "mo", "ne", "e"])
+    install_conversion("なんもねえ", [("なんもねえ", "なんもねえ")])
+
+    default = languages.g2p("なんもねえ", "ja")
+    explicit = languages.g2p(
+        "なんもねえ", "ja", ja_granularity=languages.DEFAULT_JA_GRANULARITY
+    )
+
+    assert [chunk.text for chunk in default] == [chunk.text for chunk in explicit]
 
 
 def test_granularity_only_affects_japanese(
@@ -296,7 +316,7 @@ def test_granularity_only_affects_japanese(
     for language, text in [("zh", "风一下子"), ("en", "hello")]:
         assert [
             c.text for c in languages.g2p(text, language, ja_granularity="char")
-        ] == [c.text for c in languages.g2p(text, language)]
+        ] == [c.text for c in languages.g2p(text, language, ja_granularity="word")]
 
 
 def test_g2p_rejects_an_unknown_granularity() -> None:

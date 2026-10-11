@@ -35,7 +35,7 @@ def _batch_args(batch_dir: Path, **overrides: object) -> argparse.Namespace:
         "aligner_backend": "hfa",
         "aligner_timeout": 120.0,
         "aligner_language": "auto",
-        "aligner_ja_granularity": "word",
+        "aligner_ja_granularity": None,
         "target_lang": None,
         "metadata_filter": Path("metadata_filter.toml"),
         "strict_pairs": False,
@@ -445,6 +445,36 @@ def test_main_accepts_char_granularity_on_hfa(
     assert seen[0].aligner_ja_granularity == "char"
 
 
+@pytest.mark.parametrize(
+    ("backend", "expected"),
+    [("hfa", "char"), ("qwen3", "word")],
+)
+def test_default_granularity_is_per_backend(
+    monkeypatch: pytest.MonkeyPatch, backend: str, expected: str
+) -> None:
+    """不传粒度时各用各的默认值，而且都不会被开跑前的预检拦下。
+
+    这正是「默认值不能是全局常量」的原因：``char`` 只有 hfa 给得起，若命令行默认就是
+    ``char``，不带参数的 qwen3 会在 ``parser.error`` 上退出。
+    """
+    seen: list[argparse.Namespace] = []
+
+    def fake_run_single(args: argparse.Namespace) -> int:
+        seen.append(args)
+        return 0
+
+    monkeypatch.setattr(main_module, "run_single", fake_run_single)
+
+    with pytest.raises(SystemExit):
+        main_module.main(
+            ["--lyrics", "a.lrc", "--audio", "a.flac", "--aligner-backend", backend]
+        )
+
+    assert len(seen) == 1
+    assert seen[0].aligner_ja_granularity is None, "命令行上应当是「未指定」"
+    assert main_module.resolve_ja_granularity(seen[0]) == expected
+
+
 def test_run_single_forwards_the_granularity_to_the_pipeline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -468,6 +498,35 @@ def test_run_single_forwards_the_granularity_to_the_pipeline(
     main_module.run_single(args)
 
     assert seen[0]["ja_granularity"] == "char"
+
+
+def test_run_single_resolves_the_default_before_forwarding(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """不指定时往下传的是**解析后的**值，不是 ``None``。
+
+    与 ``--aligner-language auto`` 同一个取向：产物不该取决于服务端的默认值，否则换个
+    服务版本就会改变同一条命令的结果。
+    """
+    seen: list[dict[str, object]] = []
+
+    def fake_process_job(_job: object, **kwargs: object) -> None:
+        seen.append(kwargs)
+
+    monkeypatch.setattr(main_module, "process_job", fake_process_job)
+    monkeypatch.setattr(main_module, "build_aligner", lambda _args: _Closable())
+    monkeypatch.setattr(main_module, "build_separator", lambda _args: _Closable())
+
+    args = _batch_args(
+        Path("."),
+        lyrics="a.lrc",
+        audio="a.flac",
+        output="a.kara.lrc",
+        aligner_ja_granularity=None,
+    )
+    main_module.run_single(args)
+
+    assert seen[0]["ja_granularity"] == "char", "hfa 的默认是逐字"
 
 
 class _Closable:
