@@ -72,23 +72,25 @@
 
 级别由**有没有真的丢信息**决定，不照抄 llp 的 `STRICT_ERROR_CODES`。`end-marker-ignored`
 （只有时间戳的行补不上行尾）丢的是一个时间点，不丢正文也不丢逐字时间，所以降到 `debug`。
-实测 6659 个真实 LRC 里 672 个（10.1%）会产出它，共 2600 条，两种实际形态都不带信息：
-文件开头那种没有正文的占位时间戳行（`[00:00.00]` 后面直接跟第一句歌词），以及文件结尾
-重复的结束标记。豁免清单是 `karakara/loss_report.py` 的 `BENIGN_PARSE_CODES`，只有两个
-代码，改它要带实测依据。
+两种实际形态都不带信息：文件开头那种没有正文的占位时间戳行（`[00:00.00]` 后面直接跟第一句
+歌词），以及文件结尾重复的结束标记。豁免清单是 `karakara/loss_report.py` 的
+`BENIGN_PARSE_CODES`，只有两个代码，改它要带实测依据。
 
-llp 在 0.5.0rc1 里独立得出同一结论：把它移出了 `STRICT_ERROR_CODES`，并把最常见的
-「重复」那一类改成只计数（`end_markers_redundant`），于是那些文件的报告直接变空。
+实测 6659 个真实 LRC，`end-marker-ignored` 命中 547 个文件（8.2%）、共 1334 条；而重复
+那一类（1276 条，分布在 189 个文件里）在 0.5.0rc1 起只进
+`ParseReport.end_markers_redundant` 这个计数器，不再是事件，于是那些文件的报告直接变空。
+同一份语料里 `strict=True` 拒绝 0 份（0.5.0b3 下是 670 份，全部因为这一个代码）。
 
 序列化侧直接用 llp 的 `DumpReport.lossy`：`bracket-first-tag-adds-token`（首词元延迟的
 方括号写法，重读会多一个零文本词元但正文与时间都在）本来就被 llp 排除在有损之外，而它
 正是本项目产物的常态（实测 5 个文件、145 条）。
 
-例（一首 53 行的歌，`--log-level debug`）：
+例（一首 53 行的歌，`--log-level debug`）：读入侧那份报告是空的（它的 9 条结束标记都属于
+上面说的「重复」），写出侧的 37 条属于不算损失的那一类：
 
 ```
-DEBUG [main] karakara.loss_report: read samples\spark_for_dream.lrc: 9 declaration(s) ignored, nothing lost (end-marker-ignored 9)
-DEBUG [main] karakara.loss_report: wrote tmp\e2e_report.lrc: 37 structural note(s), nothing lost (bracket-first-tag-adds-token 37)
+DEBUG [main] karakara.loss_report: read samples\spark_for_dream.lrc: nothing to report
+DEBUG [main] karakara.loss_report: wrote tmp\e2e_rc1.lrc: 37 structural note(s), nothing lost (bracket-first-tag-adds-token 37)
 ```
 
 ## 跨进程怎么传

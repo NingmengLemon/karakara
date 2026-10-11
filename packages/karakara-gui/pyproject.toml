@@ -6,7 +6,7 @@ requires-python = "==3.12.*"
 dependencies = [
     "karakara",
     "karakara-runtime",
-    "lemony-lrc-parser>=0.5.0b3,<0.6.0",
+    "lemony-lrc-parser>=0.5.0rc1,<0.6.0",
     "numpy<2",
 ]
 
