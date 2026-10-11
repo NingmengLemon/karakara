@@ -70,15 +70,19 @@
 | `warning` | 读入时真的有声明被丢被忽略：`N declaration(s) dropped or ignored ...`，并附首条事件的可读描述 |
 | `warning` | 写出时有重读回不来的事件：`N event(s) that re-reading cannot recover ...` |
 
-级别由**有没有真的丢信息**决定，不照抄 llp 的 `STRICT_ERROR_CODES`。实测 6639 个真实
-LRC 里 2630 个（40%）产出 `end-marker-ignored`，而两种实际形态都不丢信息：文件开头那种
-没有正文的占位时间戳行（`[00:00.00]` 后面直接跟第一句歌词），以及文件结尾重复的结束标记。
-对 40% 的文件告警等于不告警，所以这一类降到 `debug`。豁免清单是
-`karakara/loss_report.py` 的 `BENIGN_PARSE_CODES`，只有两个代码，改它要带实测依据。
+级别由**有没有真的丢信息**决定，不照抄 llp 的 `STRICT_ERROR_CODES`。`end-marker-ignored`
+（只有时间戳的行补不上行尾）丢的是一个时间点，不丢正文也不丢逐字时间，所以降到 `debug`。
+实测 6659 个真实 LRC 里 672 个（10.1%）会产出它，共 2600 条，两种实际形态都不带信息：
+文件开头那种没有正文的占位时间戳行（`[00:00.00]` 后面直接跟第一句歌词），以及文件结尾
+重复的结束标记。豁免清单是 `karakara/loss_report.py` 的 `BENIGN_PARSE_CODES`，只有两个
+代码，改它要带实测依据。
+
+llp 在 0.5.0rc1 里独立得出同一结论：把它移出了 `STRICT_ERROR_CODES`，并把最常见的
+「重复」那一类改成只计数（`end_markers_redundant`），于是那些文件的报告直接变空。
 
 序列化侧直接用 llp 的 `DumpReport.lossy`：`bracket-first-tag-adds-token`（首词元延迟的
 方括号写法，重读会多一个零文本词元但正文与时间都在）本来就被 llp 排除在有损之外，而它
-正是本项目产物的常态（实测 145 个真实文件命中）。
+正是本项目产物的常态（实测 5 个文件、145 条）。
 
 例（一首 53 行的歌，`--log-level debug`）：
 

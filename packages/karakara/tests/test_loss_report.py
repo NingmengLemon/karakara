@@ -4,8 +4,8 @@
 我凭文档抄的），一半钉住分级策略本身。
 
 起因：llp 从 0.5.0 起给出结构化报告，而 karakara 把它的日志压到 INFO，逐行细节只剩一半
-可见。接上报告之后必须把「什么算丢信息」定下来，否则 40% 的真实文件会因为
-``end-marker-ignored`` 这种良性事件而刷告警（实测数字见 karakara/loss_report.py）。
+可见。接上报告之后必须把「什么算丢信息」定下来，否则真实语料里 10.1% 的文件会因为
+``end-marker-ignored`` 这种良性事件而刷告警（数字与依据见 karakara/loss_report.py）。
 """
 
 from __future__ import annotations
@@ -67,10 +67,11 @@ def test_clean_file_only_logs_debug(caplog: pytest.LogCaptureFixture) -> None:
 
 
 def test_lone_end_marker_is_benign(caplog: pytest.LogCaptureFixture) -> None:
-    """文件开头那条没有正文的占位时间戳行：实测占真实语料的 40%，不该告警。
+    """文件开头那条没有正文的占位时间戳行：实测占真实语料的 10.1%，不该告警。
 
-    llp 把它算进 ``STRICT_ERROR_CODES``（strict 模式会因此拒绝文件），但它丢掉的不是信息：
-    没有正文的时间戳行本来就不承载歌词。
+    llp 在 0.5.0b3 把它算进 ``STRICT_ERROR_CODES``（strict 模式会因此拒绝文件），但它丢掉
+    的不是信息：没有正文的时间戳行本来就不承载歌词，丢的只是一个时间点。llp 在 0.5.0rc1 里
+    也改成了同样的判断（移出 strict）。
     """
     report = _parse("[00:00.00]\n[00:05.00]hello\n")
     assert [event.code for event in report] == ["end-marker-ignored"]
@@ -114,8 +115,8 @@ def test_benign_codes_are_a_deliberate_short_list() -> None:
 
     默认方向是安全的：llp 将来新增的事件代码不在这个集合里，就会走 warning 那一档，
     不会静默。所以要豁免只能显式加一行，并带上实测依据（``end-marker-ignored`` 的依据
-    见 karakara/loss_report.py 的模块 docstring：真实语料里 40% 的文件命中它，而两种形态
-    都不丢信息）。
+    见 karakara/loss_report.py 的模块 docstring：它只丢一个时间点，真实语料里 10.1% 的
+    文件命中它，共 2600 条）。
     """
     assert loss_report.BENIGN_PARSE_CODES == {"end-marker-ignored", "line-filtered"}
 
@@ -150,7 +151,7 @@ def test_lossless_dump_only_logs_debug(caplog: pytest.LogCaptureFixture) -> None
 def test_structural_note_is_benign(caplog: pytest.LogCaptureFixture) -> None:
     """首词元延迟的方括号写法：读回来多一个零文本词元，正文与时间都不丢。
 
-    这正是本项目产物的常态（实测 6639 个真实文件里 145 个命中），不能告警。
+    这正是本项目产物的常态（实测 6659 个真实文件里 5 个命中，共 145 条），不能告警。
     """
     lyrics = Lyrics(
         [LyricLine(start=1000, content=BasicLyricLine([LyricToken("abc", 2000, 3000)]))]

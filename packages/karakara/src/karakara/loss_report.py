@@ -6,15 +6,20 @@ llp 从 0.5.0 起把「哪些行被丢弃 / 哪些逐字标记被忽略 / 哪条
 里 ``setLevel(max(level, INFO))`` 那一行），所以它 DEBUG 级别的细节本来就看不到，而
 「这份输入一共丢了什么」此前根本没有出口。这里是那个出口。
 
-**级别由有没有真的丢信息决定，而不是照抄 llp 的 ``STRICT_ERROR_CODES``。** 实测 6639 个
-真实 LRC 里有 2630 个（40%）产出 ``end-marker-ignored``，两种实际形态都是良性的：
+**级别由有没有真的丢信息决定，而不是照抄 llp 的 ``STRICT_ERROR_CODES``。**
+``end-marker-ignored``（只有时间戳的行补不上行尾）丢的是一个时间点，不丢正文也不丢逐字
+时间，所以降到 debug。实测 6659 个真实 LRC 里 672 个（10.1%）会产出它，共 2600 条；两种
+实际形态都不带信息：
 
 * 文件开头那种没有正文的占位时间戳行（``[00:00.00]`` 后面直接跟第一句歌词）；
 * 文件结尾重复的结束标记（前一行已经是结束标记，它没有可收尾的对象）。
 
-丢掉它们不丢任何信息。对 40% 的文件告警等于不告警，所以这一类降到 debug。实测序列化侧只
-有 ``bracket-first-tag-adds-token`` 命中（145 个文件），llp 自己也把它排除在有损之外，
-因此那边直接用 ``DumpReport.lossy``。
+llp 在 0.5.0rc1 里独立得出同一结论：把 ``end-marker-ignored`` 移出了
+``STRICT_ERROR_CODES``，并把最常见的「重复」那一类改成只计数
+（``ParseReport.end_markers_redundant``），于是这些文件的报告直接变空。
+
+实测序列化侧只有 ``bracket-first-tag-adds-token`` 命中（5 个文件、145 条），llp 自己也把
+它排除在有损之外，因此那边直接用 ``DumpReport.lossy``。
 """
 
 from __future__ import annotations
