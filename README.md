@@ -82,11 +82,12 @@ uv run --group gui karakara-gui song.lrc --audio song.flac
 
 ## 文档怎么读
 
-文档分三层：**现状**（现在是什么样）、**记录**（凭什么这么说，带日期的实测）、**归档**
-（以前是什么样）。入口是 [docs/README.md](docs/README.md)。
+文档分四层：**现状**（现在是什么样）、**设计**（准备怎么改）、**记录**（凭什么这么说，
+带日期的实测）、**归档**（以前是什么样）。入口是 [docs/README.md](docs/README.md)。
 
 | 我想知道 | 去哪 |
 |---|---|
+| 准备怎么拆 engine/app、CLI 去哪、API 草案 | [docs/design/2026-12-08-engine-app-refactor.md](docs/design/2026-12-08-engine-app-refactor.md) |
 | 数据怎么流动、worker 协议、代码布局 | [docs/current/pipeline.md](docs/current/pipeline.md) |
 | 输出分成哪几条通道、日志怎么调详略 | [docs/current/logging.md](docs/current/logging.md) |
 | 对齐契约、两个后端、零长度单元怎么处理 | [docs/current/aligner.md](docs/current/aligner.md) |

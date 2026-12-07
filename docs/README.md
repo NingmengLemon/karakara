@@ -1,19 +1,23 @@
 # 文档地图
 
-这里的文档分三层，**按「你现在想知道什么」来选**，而不是按主题平铺：
+这里的文档分四层，**按「你现在想知道什么」来选**，而不是按主题平铺：
 
 | 层 | 回答的问题 | 会不会过期 |
 |---|---|---|
 | [current/](current/) | **现在是什么样**：契约、默认值、限制 | 跟着代码走，改行为就改它 |
+| [design/](design/) | **准备怎么改**：重构目标、接口草案、迁移步骤 | 实现前有效；实现后归档 |
 | [records/](records/) | **凭什么这么说**：某次实测的原始数字与判据 | 永不修改（写下来就是历史） |
 | [archive/](archive/) | **以前是什么样、试过什么**：被取代的调研与变更记录 | 永远不更新 |
 
-一条纪律：**现状文档里不写实验过程，记录文档里不写「当前应当如何」**。想引用某个数字时，
-现状文档给出结论并链接到记录；记录给出数字与复现命令，不规定行为。
+一条纪律：**现状文档里不写实验过程，设计文档里不冒充现状，记录文档里不写「当前应当如何」**。
+想引用某个数字时，现状文档给出结论并链接到记录；记录给出数字与复现命令，不规定行为；设计稿
+只写准备怎么改，实现后行为进 `current/`，迁移历史进 `archive/changelog.md`。
 
 ## 我该看哪一篇
 
 - 想跑起来、想知道开关有哪些 → [../README.md](../README.md)
+- 想知道 engine/app 怎么拆、CLI 怎么从 core 出去、API 草案
+  → [design/2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md)
 - 想知道一次运行里数据怎么流动、worker 协议、代码在哪 → [current/pipeline.md](current/pipeline.md)
 - 想知道输出分成了哪几条通道、日志怎么调详略、worker 的日志去哪了 → [current/logging.md](current/logging.md)
 - 对齐精度为什么是这样、零长度单元怎么处理 → [current/aligner.md](current/aligner.md)
@@ -22,6 +26,12 @@
 - 环境装不上、GPU 没生效、uv 缓存作怪 → [current/environments.md](current/environments.md)
 - 想知道哪些坑还在 → [current/limits.md](current/limits.md)
 - 想换一个对齐后端，先看别人怎么评估的 → [records/2026-09-18-aligner-choice-and-stability.md](records/2026-09-18-aligner-choice-and-stability.md) 与 [archive/aligner-backends-research.md](archive/aligner-backends-research.md)
+
+## design/
+
+| 文档 | 内容 |
+|---|---|
+| [2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md) | engine/app/core/cli 的拆分、无状态 HTTP API、job/SSE、迁移阶段 |
 
 ## current/
 
