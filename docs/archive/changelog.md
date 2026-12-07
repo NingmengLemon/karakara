@@ -5,6 +5,20 @@
 >
 > 早期条目按主题归并（当时的文档是「已修 + 已知问题」混排的），日期是它们进入仓库的时间。
 
+## 2026-12-07（preserve 不再把行尾当逐字标签）
+
+- **`--existing-byword-policy preserve` 不再把显式行尾当成逐字标签。** 症状：一份每行都带
+  `[开始]文本[结束]` 的普通行级 LRC，在 `preserve` 下 28 行全部原样吐回，一次对齐都没做。
+  根因在 `_is_byword_line`：它把 `token.end is not None` 也算作逐字行，而行尾标签会给
+  末词元的 `end` 赋值，于是每一行都命中。判据改成只看 `token.start`：行级行的末词元只有
+  `end`，真正的逐字行至少有一个词元带 `start`。
+- 实测 `samples/whisper_a_secret_to_me.lrc`（28 行，其中 26 行是带行尾的行级行，2 行带
+  粗粒度逐字标签）：修复前 `preserve` 保留 28 行、对齐 0 行，产物 32 个单元；修复后保留
+  2 行、对齐 26 行，产物 184 个单元。默认 `realign` 那次是 197 个单元；两次跑动各自重新
+  分离，分离有 run-to-run 差异，所以 184 与 197 只作量级参考，不当作严格对照。
+- 回归用例在 `packages/karakara/tests/test_core.py`。`just check` 12 步全绿（根环境
+  559 passed、2 skipped）。
+
 ## 2026-12-07（llp 0.6.0）
 
 - **`lemony-lrc-parser` 升到 0.6.0**。0.6.0 是破坏性版本，但破坏面只有 0.5.x 的弃用项：

@@ -356,6 +356,38 @@ def test_realigns_existing_byword_line_by_default(
     assert _line_text(result) == "hello"
 
 
+def test_preserve_aligns_a_line_end_only_line(
+    monkeypatch: pytest.MonkeyPatch, metadata_filter: MetadataFilter
+) -> None:
+    """显式行尾只是行边界，不是逐字标签；``preserve`` 不该因此跳过整行。
+
+    这个形状来自带 ``[开始]文本[结束]`` 标签的普通行级 LRC：末词元只有 ``end``，
+    没有 ``start``。旧判据把 ``end is not None`` 也算作逐字行，于是整份文件在
+    ``--existing-byword-policy preserve`` 下原样吐回、一次对齐都不做。
+    """
+    source = Lyrics.loads("[00:00.00]hello[00:00.20]")
+    separator = FakeSeparator(np.ones((2, 20), np.float32))
+    aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 200))])
+
+    result = gen_kara(
+        source,
+        "ignored.wav",
+        aligner=aligner,
+        separator=separator,
+        metadata_filter=metadata_filter,
+        preprocess_config=AudioPreprocessConfig(
+            normalize=False, suppress_vibrato=False, compress=False
+        ),
+        offset_ms=0,
+        min_vocal_activity=0,
+        existing_byword_policy="preserve",
+    )
+
+    assert len(aligner.received_audio) == 1
+    assert len(result[0].content) == 1
+    assert _line_text(result) == "hello"
+
+
 def _run_single_line(
     monkeypatch: pytest.MonkeyPatch,
     metadata_filter: MetadataFilter,

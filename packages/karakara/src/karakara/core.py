@@ -273,10 +273,13 @@ def _apply_offset(
 
 
 def _is_byword_line(line: LyricLine) -> bool:
-    """判断行中是否已有词级时间标签。"""
-    return any(
-        token.start is not None or token.end is not None for token in line.content
-    )
+    """判断行中是否已有词级时间标签。
+
+    只看 ``token.start``。行尾标签会给末词元的 ``end`` 赋值，但那是**行边界**，
+    不是词级边界；把 ``end is not None`` 也算进来，会让每条带显式行尾的普通行级
+    LRC 都被 ``--existing-byword-policy preserve`` 当成逐字行、整首跳过对齐。
+    """
+    return any(token.start is not None for token in line.content)
 
 
 def _should_preserve_line(
