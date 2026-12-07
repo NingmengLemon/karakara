@@ -312,7 +312,7 @@ def _line_sample_range(
     index: int,
     sample_rate: int,
 ) -> tuple[int, int | None]:
-    """计算一行歌词对应的样本区间。"""
+    """计算一行歌词对应的样本区间：有显式行尾时用它，否则用下一行起点。"""
     line = lyrics[index]
     start = ms2sample(max(line.start, 0), sample_rate)
     if line.end is not None:
@@ -599,12 +599,13 @@ def gen_kara(
 
     ``target_lang`` 用于**跳过**语言不符的行（例如夹在日文歌词里的中文翻译行）；
     ``aligner_language`` 决定**送给对齐器**的语言，``"auto"`` 时按整首歌的
-    行级多数票判定。
+    规则判定：出现假名判日语，否则出现汉字判中文，否则出现拉丁字母判英语。
 
     ``ja_granularity`` 对应 ``--aligner-ja-granularity``：日文片段按 pykakasi 的词
     聚合（``"word"``）还是按字符聚合（``"char"``）。默认 ``None`` 表示不指定、由服务端
-    取自己的默认值（``word``）。它只改变**把モーラ归回哪一段**，送进模型的 ``.lab``
-    完全相同，因此对齐质量与耗时都不受影响（见 :mod:`karakara_align_hfa.languages`）。
+    取自己的默认值（``hfa`` 是 ``char``，``qwen3`` 是 ``word``）。它只改变**把モーラ
+    归回哪一段**，送进模型的 ``.lab`` 完全相同，因此对齐质量与耗时都不受影响
+    （见 :mod:`karakara_align_hfa.languages`）。
 
     ``separate_work_dir`` 是分离中间产物的落盘位置；``None`` 用系统临时目录。
 
@@ -614,8 +615,8 @@ def gen_kara(
     离散槽位，HubertFA 是 10ms 帧）。无论开关与否，零长度单元的**文本**都不会丢，
     只会并进相邻 token。
 
-    ``trim_line_tail`` 对应 ``--trim-line-tail``：把窗口右端从「下一行起点」提前到
-    「人声结束 + 余量」，免得尾部间奏被对齐器摊给最后一个单元、把行尾拖到间奏里
+    ``trim_line_tail`` 对应 ``--trim-line-tail``：把窗口右端（下一行起点，或显式行尾）
+    提前到「人声结束 + 余量」，免得尾部间奏被对齐器摊给最后一个单元、把行尾拖到间奏里
     （参数、守卫与实测依据见 :mod:`karakara.trim`）。``None`` 表示关闭。
     """
     if min_vocal_activity < 0:

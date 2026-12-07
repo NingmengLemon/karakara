@@ -19,7 +19,7 @@
 | 分离 | 从混音里取出人声轨，写 32 位浮点 WAV 到临时目录 | `separator/`，worker 见 `workers/separator-*/` |
 | 预处理 | 响度归一化（默认开）、颤音抑制（默认开）、动态范围压缩（默认关） | `preprocess.py` |
 | 全局偏移 | 估计一个常量偏移，过不了校验就不动 | `offset.py`，现状见 [offset.md](offset.md) |
-| 逐行切段 | 每行取 `[本行起点, 下一行起点)` 交给对齐器 | `core._line_sample_range` |
+| 逐行切段 | 每行取 `[本行起点, 行尾)`；无显式行尾时取下一行起点 | `core._line_sample_range` |
 | 对齐 | 音频片段 + 行文本 → 逐单元 `(文本, 起, 止)` | `aligner/`，现状见 [aligner.md](aligner.md) |
 | 产物 | 合并零长度单元后序列化，foobar2000 兼容的逐字标签、3 位小数 | `utils/lrc.py`、`core._merge_zero_length_tokens` |
 

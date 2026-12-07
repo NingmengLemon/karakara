@@ -152,7 +152,10 @@ def build_parser() -> argparse.ArgumentParser:
         # 所以选了 hfa 又给 yue/ko 时由 main() 在开跑前拦下。
         choices=("auto", "zh", "ja", "en", "yue", "ko"),
         default="auto",
-        help="送给对齐器的语言；auto=按整首歌的行级多数票判定（默认: auto）",
+        help=(
+            "送给对齐器的语言；auto=按整首歌判定（有假名判日语，否则有汉字判中文，"
+            "否则有拉丁字母判英语）（默认: auto）"
+        ),
     )
     parser.add_argument(
         "--aligner-ja-granularity",
@@ -212,8 +215,8 @@ def build_parser() -> argparse.ArgumentParser:
         "--trim-line-tail",
         action="store_true",
         help=(
-            "把每行的音频窗口右端从「下一行起点」提前到「人声结束 + 300ms」（默认关闭）。"
-            "一行的窗口常常包含唱完之后的整段间奏，而对齐器的输出是对整段的连续划分，"
+            "把每行的音频窗口右端（下一行起点，或显式行尾）提前到「人声结束 + 300ms」"
+            "（默认关闭）。一行的窗口常常包含唱完之后的整段间奏，而对齐器的输出是对整段的连续划分，"
             "最后一个单元会把这段间奏吃掉、把行尾拖进间奏里（实测 1.5%% 的行晚于 1s，"
             "最严重 88s，最后一行尤其容易）。判据有一个已知失败模式：安静间隙之后的短促"
             "人声可能被漏掉，因此带了一道守卫（裁剪点之后仍有活跃人声就不裁）"
