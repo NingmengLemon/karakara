@@ -329,7 +329,12 @@ def _build_aligned_content(
     line_start: int,
     line_index: int,
 ) -> BasicLyricLine | None:
-    """将对齐器输出映射回原始歌词文本，失败时返回 ``None``。"""
+    """将对齐器输出映射回原始歌词文本，失败时返回 ``None``。
+
+    返回 ``None`` 的判据是**没有任何带 ``start`` 的词**。对齐器返回空词表、所有词都
+    没有 ``position``、或返回的词在文本里一个都找不到时，不能再把全文包成一个无时间
+    的 tail token 当成成功：那会让调用方拿到一个只有行级标签、退出码却为 0 的产物。
+    """
     tokens: list[LyricToken] = []
     text_index = 0
     for word in words:
@@ -372,7 +377,9 @@ def _build_aligned_content(
             )
         )
     tokens = _merge_zero_length_tokens(tokens, line_start=line_start)
-    return BasicLyricLine(tokens) if tokens else None
+    if not any(token.start is not None for token in tokens):
+        return None
+    return BasicLyricLine(tokens)
 
 
 def _canonicalise(
@@ -506,7 +513,9 @@ def _align_line(
     """对单行执行对齐，不能可靠映射时返回 ``(None, stats)``。
 
     这里刻意捕获所有异常：单行失败只应降级为该行保留原样，不该中断整首歌。
-    "整首歌都失败" 由 :func:`_check_alignment_health` 兜住并升级为硬错误。
+    "整首歌都失败" 由 :func:`_check_alignment_health` 兜住并升级为硬错误；对齐器
+    返回空词表或所有词都没有 ``position`` 时，``_build_aligned_content`` 会返回
+    ``None``，同样按单行失败计。
 
     ``refine_collapsed`` 打开时，对齐器返回的零长度单元会被摊进其后的空隙
     （见 :func:`karakara.aligner.postprocess.refine_collapsed_words`）；无论开关与否，
@@ -677,6 +686,7 @@ def gen_kara(
     result = Lyrics(metadata=working_lyrics.metadata)
     attempted = 0
     failed = 0
+    alignable = 0
     trimmed_lines = 0
     stats = ZeroLengthStats()
     for index, line in enumerate(working_lyrics):
@@ -692,6 +702,7 @@ def gen_kara(
             result.append(_preserved_line(line))
             continue
 
+        alignable += 1
         start, end = _line_sample_range(working_lyrics, index, sample_rate)
         logger.info(f"aligning line {index}: sample_point[{start}, {end}] {text!r}")
         if end is not None and start > end:
@@ -765,7 +776,15 @@ def gen_kara(
             aligned_line if aligned_line is not None else _preserved_line(line)
         )
 
-    _check_alignment_health(attempted=attempted, failed=failed)
+    word_timed = any(
+        token.start is not None for line in result for token in line.content
+    )
+    _check_alignment_health(
+        attempted=attempted,
+        failed=failed,
+        alignable=alignable,
+        word_timed=word_timed,
+    )
     if trim_config is not None:
         logger.info(
             f"trimmed the tail of {trimmed_lines}/{attempted} aligned line(s) "
@@ -802,22 +821,58 @@ def _report_zero_length(stats: ZeroLengthStats) -> None:
         logger.info(message)
 
 
-def _check_alignment_health(*, attempted: int, failed: int) -> None:
-    """把「整体对齐失效」从静默成功变成显式失败。
+def _check_alignment_health(
+    *,
+    attempted: int,
+    failed: int,
+    alignable: int,
+    word_timed: bool,
+) -> None:
+    """把「整首歌没有任何词级时间」从静默成功变成显式失败。
 
-    逐行失败是设计好的降级（该行原样保留），但**每一行都失败**只可能是环境问题：
-    对齐服务没起、``--aligner-url`` 指错、服务端与客户端的响应契约不一致……此时
-    若照常返回，调用方会拿到一个内容与输入完全相同、却「生成成功」的文件。实测这个
-    静默失效真实发生过（服务端返回数组而客户端读 ``["words"]``），因此这里直接报错。
+    逐行失败仍是设计好的降级：部分行失败时该行原样保留，产物里其他行仍有词级时间。
+    但下面三种情况都不能写盘：
+
+    * 所有可对齐行都失败（异常、空词表、所有词都没有 ``position``）；
+    * 有可对齐行，但没有任何一行真正送进对齐器（全部被低活动度或越界条件跳过）；
+    * 所有已尝试的行都没有产出带 ``start`` 的词。
+
+    判据不是「异常数」，而是**产物里到底有没有任何带词级起点的 token**：对齐器返回
+    空词表时不会抛异常，逐行异常计数会漏掉它。
     """
+    if alignable == 0:
+        if not word_timed:
+            logger.warning(
+                "输出没有任何词级时间标签：输入里没有可对齐的行"
+                "（全部是元数据/空行/按策略保留的行）。"
+            )
+        return
     if attempted == 0:
+        if not word_timed:
+            raise RuntimeError(
+                f"有 {alignable} 行需要对齐，但没有任何一行真正送进对齐器，"
+                f"产物里也没有任何词级时间标签。请检查 --min-vocal-activity、"
+                f"行时间戳/--offset 或音频长度（例如整首歌被低活动度跳过）。"
+                f"已放弃写盘，避免产出一个「没有词级时间」的假成功文件。"
+            )
+        logger.warning(
+            f"有 {alignable} 行需要对齐，但没有任何一行送进对齐器；"
+            f"产物里的词级时间只来自保留的既有序行，请检查 --min-vocal-activity、"
+            f"行时间戳/--offset 或音频长度。"
+        )
         return
     if failed == attempted:
         raise RuntimeError(
-            f"全部 {attempted} 行的对齐都失败了，没有任何一行拿到词级时间戳。"
-            f"这通常不是歌词问题，而是对齐环境问题：请检查对齐服务是否在 "
-            f"--aligner-url 上运行、服务端版本是否与客户端契约一致（见上方日志里的"
-            f"每行错误）。已放弃写盘，避免产出一个「没有词级时间」的假成功文件。"
+            f"全部 {attempted} 行的对齐都失败了（异常、空词表或无 position 都算失败），"
+            f"没有任何一行拿到词级时间戳。这通常不是歌词问题，而是对齐环境问题："
+            f"请检查对齐服务是否在 --aligner-url 上运行、服务端版本是否与客户端契约"
+            f"一致（见上方日志里的每行错误）。已放弃写盘，避免产出一个「没有词级时间」"
+            f"的假成功文件。"
+        )
+    if not word_timed:
+        raise RuntimeError(
+            f"尝试对齐 {attempted} 行，没有任何一行产出带 start 的词级时间；"
+            f"已放弃写盘，避免产出一个「没有词级时间」的假成功文件。"
         )
     if attempted >= 4 and failed * 2 >= attempted:
         logger.warning(

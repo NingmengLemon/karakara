@@ -101,49 +101,61 @@ def _line_text(lyrics: Lyrics, index: int = 0) -> str:
 def test_preserves_original_line_when_alignment_raises(
     monkeypatch: pytest.MonkeyPatch, metadata_filter: MetadataFilter
 ) -> None:
-    separator = FakeSeparator(np.zeros((2, 20), np.float32))
+    separator = FakeSeparator(np.ones((2, 20), np.float32))
 
-    def raise_alignment(_audio: np.ndarray, _text: str) -> list[AlignedWord]:
-        raise RuntimeError("aligner unavailable")
+    def align_impl(_audio: np.ndarray, text: str) -> list[AlignedWord]:
+        if text == "bad":
+            raise RuntimeError("aligner unavailable")
+        return [AlignedWord(text, (0, 100))]
 
     result = gen_kara(
-        Lyrics.loads("[00:00.00]hello"),
+        Lyrics.loads("[00:00.00]bad\n[00:01.00]good"),
         "ignored.wav",
-        aligner=FakeAligner(raise_alignment),
+        aligner=FakeAligner(align_impl),
         separator=separator,
         metadata_filter=metadata_filter,
         offset_ms=0,
+        min_vocal_activity=0,
     )
 
-    assert _line_text(result) == "hello"
+    assert _line_text(result, 0) == "bad"
+    assert _line_text(result, 1) == "good"
+    assert any(token.start is not None for token in result[1].content)
 
 
 def test_preserves_original_line_when_alignment_has_no_positions(
     monkeypatch: pytest.MonkeyPatch, metadata_filter: MetadataFilter
 ) -> None:
-    separator = FakeSeparator(np.zeros((2, 20), np.float32))
-    aligner = FakeAligner(lambda _audio, text: [AlignedWord(word=text)])
+    separator = FakeSeparator(np.ones((2, 20), np.float32))
+
+    def align_impl(_audio: np.ndarray, text: str) -> list[AlignedWord]:
+        if text == "bad":
+            return [AlignedWord(word=text)]
+        return [AlignedWord(text, (0, 100))]
 
     result = gen_kara(
-        Lyrics.loads("[00:00.00]hello"),
+        Lyrics.loads("[00:00.00]bad\n[00:01.00]good"),
         "ignored.wav",
-        aligner=aligner,
+        aligner=FakeAligner(align_impl),
         separator=separator,
         metadata_filter=metadata_filter,
         offset_ms=0,
+        min_vocal_activity=0,
     )
 
-    assert _line_text(result) == "hello"
+    assert _line_text(result, 0) == "bad"
+    assert _line_text(result, 1) == "good"
+    assert any(token.start is not None for token in result[1].content)
 
 
 def test_preserves_out_of_bounds_line_without_calling_aligner(
     monkeypatch: pytest.MonkeyPatch, metadata_filter: MetadataFilter
 ) -> None:
-    separator = FakeSeparator(np.zeros((2, 10), np.float32))
+    separator = FakeSeparator(np.ones((2, 10), np.float32))
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
 
     result = gen_kara(
-        Lyrics.loads("[00:02.00]hello"),
+        Lyrics.loads("[00:00.00]good[00:00.50]\n[00:02.00]out"),
         "ignored.wav",
         aligner=aligner,
         separator=separator,
@@ -152,10 +164,73 @@ def test_preserves_out_of_bounds_line_without_calling_aligner(
             normalize=False, suppress_vibrato=False, compress=False
         ),
         offset_ms=0,
+        min_vocal_activity=0,
+    )
+
+    assert _line_text(result, 0) == "good"
+    assert _line_text(result, 1) == "out"
+    assert len(aligner.received_audio) == 1
+
+
+def test_all_empty_alignment_results_raise(
+    monkeypatch: pytest.MonkeyPatch, metadata_filter: MetadataFilter
+) -> None:
+    separator = FakeSeparator(np.ones((2, 20), np.float32))
+    aligner = FakeAligner(lambda _audio, _text: [])
+
+    with pytest.raises(RuntimeError, match="全部 1 行"):
+        gen_kara(
+            Lyrics.loads("[00:00.00]hello"),
+            "ignored.wav",
+            aligner=aligner,
+            separator=separator,
+            metadata_filter=metadata_filter,
+            offset_ms=0,
+            min_vocal_activity=0,
+        )
+
+
+def test_all_out_of_bounds_lines_raise(
+    monkeypatch: pytest.MonkeyPatch, metadata_filter: MetadataFilter
+) -> None:
+    separator = FakeSeparator(np.ones((2, 10), np.float32))
+    aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
+
+    with pytest.raises(RuntimeError, match="没有任何一行真正送进对齐器"):
+        gen_kara(
+            Lyrics.loads("[00:02.00]hello"),
+            "ignored.wav",
+            aligner=aligner,
+            separator=separator,
+            metadata_filter=metadata_filter,
+            offset_ms=0,
+            min_vocal_activity=0,
+        )
+
+
+def test_no_alignable_lines_warns_instead_of_raising(
+    monkeypatch: pytest.MonkeyPatch,
+    metadata_filter: MetadataFilter,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level("WARNING")
+    separator = FakeSeparator(np.ones((2, 20), np.float32))
+    aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
+
+    result = gen_kara(
+        Lyrics.loads("[00:00.00]hello"),
+        "ignored.wav",
+        aligner=aligner,
+        separator=separator,
+        metadata_filter=metadata_filter,
+        offset_ms=0,
+        min_vocal_activity=0,
+        target_lang="ja",
     )
 
     assert _line_text(result) == "hello"
     assert aligner.received_audio == []
+    assert any("没有可对齐的行" in record.message for record in caplog.records)
 
 
 def test_passes_all_vocal_channels_to_aligner(
@@ -261,27 +336,27 @@ def test_trim_line_tail_leaves_a_short_tail_alone(
     assert aligner.received_audio[0].shape == (2, 100)
 
 
-def test_skips_alignment_for_silent_lyric_line(
+def test_all_lines_below_min_vocal_activity_raise(
     monkeypatch: pytest.MonkeyPatch, metadata_filter: MetadataFilter
 ) -> None:
     separator = FakeSeparator(np.zeros((2, 20), np.float32))
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
 
-    result = gen_kara(
-        Lyrics.loads("[00:00.00]silent line"),
-        "ignored.wav",
-        aligner=aligner,
-        separator=separator,
-        metadata_filter=metadata_filter,
-        preprocess_config=AudioPreprocessConfig(
-            normalize=False, suppress_vibrato=False, compress=False
-        ),
-        offset_ms=0,
-        min_vocal_activity=0.01,
-    )
+    with pytest.raises(RuntimeError, match="没有任何一行真正送进对齐器"):
+        gen_kara(
+            Lyrics.loads("[00:00.00]silent line"),
+            "ignored.wav",
+            aligner=aligner,
+            separator=separator,
+            metadata_filter=metadata_filter,
+            preprocess_config=AudioPreprocessConfig(
+                normalize=False, suppress_vibrato=False, compress=False
+            ),
+            offset_ms=0,
+            min_vocal_activity=0.01,
+        )
 
     assert aligner.received_audio == []
-    assert _line_text(result) == "silent line"
 
 
 def test_vocal_activity_check_can_be_disabled(

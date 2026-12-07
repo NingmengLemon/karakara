@@ -155,24 +155,30 @@ def test_offset_is_applied_to_word_tokens_too() -> None:
 def test_all_lines_failing_alignment_is_a_hard_error() -> None:
     """整体对齐失效必须报错，而不是产出一个「没有词级时间」的假成功文件。"""
     with pytest.raises(RuntimeError, match="全部 3 行的对齐都失败了"):
-        _check_alignment_health(attempted=3, failed=3)
+        _check_alignment_health(attempted=3, failed=3, alignable=3, word_timed=False)
 
 
 def test_partial_failure_is_still_a_soft_degradation() -> None:
-    _check_alignment_health(attempted=10, failed=1)
-    _check_alignment_health(attempted=1, failed=0)
+    _check_alignment_health(attempted=10, failed=1, alignable=10, word_timed=True)
+    _check_alignment_health(attempted=1, failed=0, alignable=1, word_timed=True)
 
 
-def test_no_attempts_is_not_an_error() -> None:
-    """整首歌都被跳过（全都保留原样）时不该报错。"""
-    _check_alignment_health(attempted=0, failed=0)
+def test_no_alignable_lines_is_not_an_error() -> None:
+    """输入里没有可对齐行（全是元数据/空行/按策略保留）时不该报错。"""
+    _check_alignment_health(attempted=0, failed=0, alignable=0, word_timed=False)
+
+
+def test_alignable_lines_but_no_attempts_is_a_hard_error() -> None:
+    """有可对齐行却一行都没送进对齐器，仍然是静默假成功。"""
+    with pytest.raises(RuntimeError, match="没有任何一行真正送进对齐器"):
+        _check_alignment_health(attempted=0, failed=0, alignable=3, word_timed=False)
 
 
 def test_majority_failure_logs_a_warning(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     with caplog.at_level(WARNING):
-        _check_alignment_health(attempted=10, failed=6)
+        _check_alignment_health(attempted=10, failed=6, alignable=10, word_timed=True)
 
     assert any("6/10 行对齐失败" in record.message for record in caplog.records)
 

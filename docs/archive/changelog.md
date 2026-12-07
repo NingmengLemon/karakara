@@ -5,6 +5,25 @@
 >
 > 早期条目按主题归并（当时的文档是「已修 + 已知问题」混排的），日期是它们进入仓库的时间。
 
+## 2026-12-08（没有词级时间的输出不再算成功）
+
+- **对齐器返回空词表、所有词都没有 `position`、或所有可对齐行被 `--min-vocal-activity`/越界
+  条件跳过时，不再写出一个只有行级标签的 `.kara.lrc` 并退出 0。** 症状：一份每行都带
+  `[开始]文本[结束]` 的 LRC 在服务端返回 `{"words": []}` 后，产物只有行级标签，CLI 仍打印
+  `saved:`。根因有两处：`_build_aligned_content` 在没有带 `position` 的词时把全文包成一个
+  无时间的 tail token 当成成功；`_check_alignment_health` 只数异常，且 `attempted == 0` 直接返回。
+- 改法：`_build_aligned_content` 在没有任何带 `start` 的词时返回 `None`；`gen_kara` 统计
+  `alignable`（通过保留策略、真正需要对齐的行）和 `word_timed`（产物里是否有带 `start` 的
+  token）；`_check_alignment_health` 在「有可对齐行但一行都没送进对齐器」或「所有已尝试行都
+  没有产出词级时间」时报错并拒绝写盘。只有输入里确实没有可对齐行（全是元数据/空行/按策略
+  保留）时才降级为 warning。
+- 旧测试里有四条「保留原行」的用例其实是被零音频的 `min-vocal-activity` 提前跳过，没有走到
+  对齐器；改成非零音频、两行输入、显式 `min_vocal_activity=0`，并补空词表、无 position、
+  全越界、全低活动、无对齐行 warning 的回归。
+- 验证：`just check` 12 步全绿（根环境 563 passed、2 skipped）；
+  `tmp/review/repro_empty_words.py` 与 `repro_all_skipped.py` 现在分别抛「全部 1 行的对齐都
+  失败了」与「没有任何一行真正送进对齐器」。
+
 ## 2026-12-07（preserve 不再把行尾当逐字标签）
 
 - **`--existing-byword-policy preserve` 不再把显式行尾当成逐字标签。** 症状：一份每行都带

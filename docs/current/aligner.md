@@ -46,8 +46,11 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 `list[UploadFile] | UploadFile` 这种联合类型，对单个上传也会走 list 分支。踩错这个坑的后果
 不是报错，而是**逐行降级把异常吞掉、最后写出一个没有词级时间戳却退出码为 0 的文件**。
 
-现在有三道防线：`is_batch` 按实际文件数判定；客户端同时容忍「长度为 1 的数组」，其他形状抛
-`Q3FAProtocolError`；`gen_kara` 在**整首歌全部对齐失败**时直接报错并拒绝写盘。响应形状两侧
+现在这几种失败都有防线：`is_batch` 按实际文件数判定；客户端同时容忍「长度为 1 的数组」，
+其他形状抛 `Q3FAProtocolError`；`_check_alignment_health` 在**产物里没有任何一行拿到带
+`start` 的词级时间**时直接报错并拒绝写盘。它覆盖逐行异常、对齐器返回空词表/所有词都没有
+`position`、以及所有可对齐行被 `--min-vocal-activity` 或越界条件跳过；只有输入里确实没有
+可对齐行（全是元数据/空行/按策略保留的行）时才降级为 warning，不报错。响应形状两侧
 各有回归测试（服务端在 `workers/aligner-*/tests/test_server.py`，客户端在
 `packages/karakara/tests/test_qwen3_client.py`），两个服务**表单字段的一致性**由
 `packages/karakara/tests/test_aligner_backends.py` 机械检查：客户端只认地址不认后端，
