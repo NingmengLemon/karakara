@@ -12,15 +12,16 @@
 1. 2560x1440 下，10 分钟音频、4 条音频轨、3 条歌词轨、约 4000 个词片段，自绘时间轴
    能不能稳住 60fps；
 2. 2 万行、8 万词的工程 JSON 能否在可接受时间内保存/恢复，400 步撤销是否一致；
-3. PySide6 + sounddevice 在这台机器上能否走 WASAPI，报告延迟是多少。
+3. PySide6 + sounddevice 在这台机器上能否走 WASAPI 与 ASIO，报告延迟是多少。
 
 ## 环境
 
 - Windows 10 IoT Enterprise LTSC 2021（19044）。
 - Python 3.12，PySide6 6.12.1，numpy 1.26.4，sounddevice 0.5.6。
-- 时间轴渲染走 `QT_QPA_PLATFORM=offscreen`，软件光栅，不是屏幕上的真实合成。
-- 音频输出选中 `Windows WASAPI` 的 `扬声器 (High Definition Audio Device)`，48kHz。
-- 默认 host API 是 MME，不是 WASAPI；下面所有数字都是显式选 WASAPI 后的结果。
+- 时间轴先走 `QT_QPA_PLATFORM=offscreen` 软件光栅，再在 1600x900 真实窗口里复测；
+  真实窗口 DPR 1.25，虚拟画布 2560x1440 缩放到窗口。
+- WASAPI 输出选中 `扬声器 (High Definition Audio Device)`，48kHz；默认 host API 是 MME。
+- ASIO 需要 `SD_ENABLE_ASIO=1`，否则 sounddevice 只加载不带 ASIO 的 PortAudio DLL。
 
 ## 时间轴渲染
 
@@ -45,8 +46,19 @@
 全览时 4000 个词块是亚像素宽度，逐个画既慢又没有信息量；应该退化成行块。波形在
 4ms/px 以上时每 2px 采一根线，视觉上仍然够用。
 
-没有测 QGraphicsView 路线。隔壁工作区用 QGraphicsView，这套自绘路线只证明 QPainter
-可行，不代表 QGraphicsView 不行。
+### 真实窗口
+
+1600x900 窗口、DPR 1.25、虚拟画布 2560x1440 缩放，脚本化混合全览与 12 秒缩放：
+
+| 路径 | p50 | p95 | max | 超过 16.7ms | 说明 |
+|---|---:|---:|---:|---:|---|
+| 自绘 QPainter | 7.7ms | 8.6ms | 15.5ms | 0 / 71 | 含波形、轨道头、文字、LOD |
+| QGraphicsView | 5.9ms | 9.5ms | 9.9ms | 0 / 70 | 4668 个 item，无波形/轨道头/文字 |
+
+QGraphicsView 这一行**不是公平对照**：它只画了歌词行块和词块，没有波形、轨道头、文字，
+而且用的是等比缩放，和「只缩放时间轴」的真实交互不同。它能说明场景图在这个规模下
+不会天然爆炸，不能说明它比自绘快。截图在 `tmp/spike/pyside6_timeline/out/` 的
+`window_timeline.png` 与 `window_graphics_full.png`。
 
 ## 工程与撤销
 
@@ -90,14 +102,33 @@ shared 128 的 callback 间隔 p50 出现 0.043ms 的异常值，和 308 次 cal
 报告 22ms，exclusive 报告 8ms。这里都是 PortAudio 报告值，不是端到端延迟，也没有做
 敲击对齐或循环接缝测试。
 
+### ASIO
+
+不设 `SD_ENABLE_ASIO=1` 时，host API 只有 MME、DirectSound、WASAPI、WDM-KS。设置后
+ASIO host API 出现，设备有 `ASIO4ALL v2`、`FiiO ASIO Driver`、`FL Studio ASIO`。
+三个设备都试了 44.1k 与 48k、blocksize 128/256/512：
+
+| 设备 | 48k 报告 latency | 44.1k 报告 latency | callback 间隔 p95 | 改变 blocksize 是否改变节奏 |
+|---|---:|---:|---:|---|
+| ASIO4ALL v2 | 47.3ms | 51.2ms | 42 到 47ms | 否 |
+| FiiO ASIO Driver | 50.5ms | 50.5ms | 43 到 47ms | 否 |
+| FL Studio ASIO | 80.0ms | 100.0ms | 40 到 51ms | 否 |
+
+没有 underrun/status。callback 的 p50 接近 0、p95 在 42 到 50ms，说明回调是成批到达的；
+blocksize 参数没有改变节奏，驱动实际缓冲看起来在 2048 帧量级，由 ASIO 驱动的控制面板
+决定，而不是 Python 侧的 `blocksize`。当前配置下 **ASIO 不如 WASAPI exclusive 的 8ms**，
+不能把 ASIO 当成自动更低的延迟。没有去改 ASIO4ALL/FiiO 的控制面板缓冲，也没有做端到端
+敲击测试。
+
 ## 限制
 
-- 时间轴是 offscreen 软件光栅，没有真实窗口、合成器、GPU、DPI 缩放；1440p/150% 也没测。
+- 时间轴同时测了 offscreen 与 1600x900 真实窗口；真实窗口 DPR 1.25，不是 1440p/150%。
 - 数据是合成的，没有真实波形、真实文本长度、真实歌词行数。
-- 没有交互滚动/拖拽；基准只测重绘，不测事件处理、选择、吸附、撤销。
-- 没有测 QGraphicsView。
+- 没有交互滚动/拖拽/选择；真实窗口基准也是脚本改视图后 `repaint`，不测事件处理、吸附、撤销。
+- QGraphicsView 只做 item-only 对照，不含波形/轨道头/文字，且等比缩放，不是公平对照。
 - 工程保存没有测磁盘满、权限、断电；崩溃测试只覆盖「写完临时文件后被杀」。
 - 音频没有端到端敲击测试、循环接缝测试、USB DAC/蓝牙复测；shared 128 的 p50 异常未解释。
+- ASIO 没有改驱动控制面板缓冲，当前数字只代表现状；没有端到端测试。
 - 没有打包、IME、主题、菜单/对话框测试。
 
 ## 复现
@@ -106,16 +137,20 @@ shared 128 的 callback 间隔 p50 出现 0.043ms 的异常值，和 308 次 cal
 
 ```bash
 uv run --with pyside6 --with numpy python tmp/spike/pyside6_timeline/timeline_spike.py
+uv run --with pyside6 --with numpy python tmp/spike/pyside6_timeline/window_spike.py
 uv run python tmp/spike/pyside6_timeline/project_spike.py
 uv run --with sounddevice --with numpy python tmp/spike/pyside6_timeline/audio_spike.py
+uv run --with sounddevice --with numpy python tmp/spike/pyside6_timeline/audio_asio_spike.py
 ```
+
+`window_spike.py` 需要桌面会话；ASIO 脚本内部已经设置 `SD_ENABLE_ASIO=1`。
 
 ## 下一步
 
 锁 PySide6 之前还应补：
 
 1. 真实窗口下 1440p/150% DPI 的交互滚动、缩放、拖拽、选择，而不只是重绘；
-2. QGraphicsView 对照，确认自绘还是场景图更适合命中/选择；
-3. 真实音频的 WASAPI shared/exclusive、循环接缝、seek、变速、USB DAC/蓝牙；
+2. QGraphicsView 公平对照：带波形、轨道头、文字，只缩放时间轴，确认自绘还是场景图更适合命中/选择；
+3. 音频：以 WASAPI exclusive 8ms 为基线，调 ASIO 驱动控制面板缓冲后再比；补循环接缝、seek、变速、USB DAC/蓝牙与端到端敲击；
 4. 2 万行工程的真实保存策略（orjson/后台线程/增量）与自动保存恢复演练；
 5. 打包、IME、深色主题、Windows 安装器与签名。
