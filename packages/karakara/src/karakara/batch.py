@@ -11,13 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import loss_report
-from .aligner import HttpAligner
-from .core import ExistingBywordPolicy, gen_kara
-from .preprocess import AudioPreprocessConfig
-from .separator import AbstractStemSeparator
-from .trim import TailTrimConfig
+from .service import AlignOptions, AlignResult, AlignService
 from .utils.lrc import load_lyrics_with_report, save_lyrics_with_report
-from .utils.metadata import MetadataFilter
 
 #: 视为「音频」的后缀。刻意与 README/`--audio` 的说法一致（wav/mp3/flac/m4a）。
 AUDIO_SUFFIXES = frozenset({".wav", ".mp3", ".flac", ".m4a"})
@@ -114,49 +109,19 @@ def discover_batch_jobs(
 def process_job(
     job: BatchJob,
     *,
-    aligner: HttpAligner,
-    separator: AbstractStemSeparator,
-    metadata_filter: MetadataFilter,
-    preprocess_config: AudioPreprocessConfig,
-    dump_dir: Path | None,
-    separate_work_dir: Path | None,
-    offset_ms: float | None,
-    estimate_offset: bool,
-    min_vocal_activity: float,
-    existing_byword_policy: ExistingBywordPolicy,
-    aligner_language: str = "auto",
-    target_lang: str | None = None,
-    refine_collapsed_words: bool = False,
-    ja_granularity: str | None = None,
-    trim_line_tail: TailTrimConfig | None = None,
-) -> None:
-    """处理一组输入，并在函数返回时释放该任务的大型音频对象。"""
+    service: AlignService,
+    options: AlignOptions,
+) -> AlignResult:
+    """处理一组输入，返回对齐结果，并在函数返回时释放该任务的大型音频对象。"""
     # 读入与写出各自汇总一行「丢了什么」。llp 会把逐行细节记进自己的 logger，但它的
     # DEBUG 被 karakara 压掉了（见 karakara_runtime.logging.THIRD_PARTY_NOISE），
     # 汇总只能由我们这边报。
     lyrics, parse_report = load_lyrics_with_report(job.lyrics_path)
     loss_report.report_parse(job.lyrics_path, parse_report)
-    aligned = gen_kara(
-        lyrics,
-        job.audio_path,
-        aligner=aligner,
-        separator=separator,
-        metadata_filter=metadata_filter,
-        preprocess_config=preprocess_config,
-        dump_dir=dump_dir,
-        separate_work_dir=separate_work_dir,
-        offset_ms=offset_ms,
-        estimate_offset=estimate_offset,
-        min_vocal_activity=min_vocal_activity,
-        existing_byword_policy=existing_byword_policy,
-        aligner_language=aligner_language,
-        target_lang=target_lang,
-        refine_collapsed_words=refine_collapsed_words,
-        ja_granularity=ja_granularity,
-        trim_line_tail=trim_line_tail,
-    )
-    dump_report = save_lyrics_with_report(aligned, job.output_path)
+    result = service.align(job.audio_path, lyrics, options=options)
+    dump_report = save_lyrics_with_report(result.lyrics, job.output_path)
     loss_report.report_dump(job.output_path, dump_report)
+    return result
 
 
 def release_item_resources() -> None:

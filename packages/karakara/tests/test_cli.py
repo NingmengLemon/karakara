@@ -132,6 +132,56 @@ def test_run_batch_reuses_workers_and_releases_after_each_job(
     assert len(created_separators) == 1
 
 
+def test_run_batch_passes_one_service_and_per_job_options(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """批处理只构造一个服务实例；每首只换 ``dump_dir``，不重新拼全部参数。"""
+    _write_pair(tmp_path, "one")
+    _write_pair(tmp_path, "two")
+    seen: list[dict[str, object]] = []
+
+    class FakeAligner:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    class FakeSeparator:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    def fake_process(_job: object, **kwargs: object) -> None:
+        seen.append(kwargs)
+
+    monkeypatch.setattr(main_module, "HttpAligner", FakeAligner)
+    monkeypatch.setattr(backends, "SubprocessStemSeparator", FakeSeparator)
+    monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
+    monkeypatch.setattr(main_module, "process_job", fake_process)
+
+    dump_dir = tmp_path / "dumps"
+    assert main_module.run_batch(_batch_args(tmp_path, dump_dir=dump_dir)) == 0
+
+    first, second = seen
+    service = first["service"]
+    assert isinstance(service, main_module.KaraokeService)
+    assert second["service"] is service, "共享 worker 时服务实例也应当复用"
+
+    options = first["options"]
+    assert isinstance(options, main_module.AlignOptions)
+    assert options.aligner_backend == "hfa"
+    assert options.separator_backend == "demucs"
+    assert options.dump_dir == dump_dir / "one"
+    second_options = second["options"]
+    assert isinstance(second_options, main_module.AlignOptions)
+    assert second_options.dump_dir == dump_dir / "two"
+    assert second_options.offset_ms == options.offset_ms
+    assert second_options.metadata_filter is options.metadata_filter
+
+
 def test_run_batch_reports_failures_without_stopping(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -478,7 +528,7 @@ def test_default_granularity_is_per_backend(
 def test_run_single_forwards_the_granularity_to_the_pipeline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """开关必须一路走到 ``process_job``，不能只在参数表里存在。"""
+    """开关必须一路走到服务层，不能只在参数表里存在。"""
     seen: list[dict[str, object]] = []
 
     def fake_process_job(_job: object, **kwargs: object) -> None:
@@ -497,7 +547,8 @@ def test_run_single_forwards_the_granularity_to_the_pipeline(
     )
     main_module.run_single(args)
 
-    assert seen[0]["ja_granularity"] == "char"
+    options = _options_from(seen[0])
+    assert options.ja_granularity == "char"
 
 
 def test_run_single_resolves_the_default_before_forwarding(
@@ -526,7 +577,77 @@ def test_run_single_resolves_the_default_before_forwarding(
     )
     main_module.run_single(args)
 
-    assert seen[0]["ja_granularity"] == "char", "hfa 的默认是逐字"
+    options = _options_from(seen[0])
+    assert options.ja_granularity == "char", "hfa 的默认是逐字"
+
+
+def _options_from(kwargs: dict[str, object]) -> main_module.AlignOptions:
+    """从 ``process_job`` 的实参里取出服务层选项（类型窄化方便断言）。"""
+    options = kwargs["options"]
+    assert isinstance(options, main_module.AlignOptions)
+    return options
+
+
+def test_build_align_options_maps_the_cli_defaults(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """CLI 默认值必须与改造前逐项一致，否则服务化会顺带改变产物。"""
+    monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
+
+    options = main_module.build_align_options(_batch_args(Path(".")))
+
+    assert options.aligner_language == "auto"
+    assert options.target_lang is None
+    assert options.ja_granularity == "char"  # hfa 的默认
+    assert options.offset_ms is None
+    assert options.estimate_offset is False
+    assert options.min_vocal_activity == 0.01
+    assert options.existing_byword_policy == "realign"
+    assert options.refine_collapsed_words is False
+    assert options.trim_line_tail is None
+    assert options.preprocess.normalize is True
+    assert options.preprocess.suppress_vibrato is True
+    assert options.preprocess.compress is False
+    assert options.aligner_backend == "hfa"
+    assert options.separator_backend == "demucs"
+    assert options.separator_model is None
+    assert options.dump_dir is None
+    assert options.separate_work_dir is None
+
+
+def test_build_align_options_keeps_the_explicit_switch_values(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
+
+    args = _batch_args(
+        Path("."),
+        no_normalize=True,
+        compress=True,
+        offset=250.0,
+        min_vocal_activity=0.0,
+        existing_byword_policy="preserve",
+        refine_collapsed_words=True,
+        trim_line_tail=True,
+        target_lang="ja",
+        aligner_language="ja",
+        dump_dir=Path("dumps"),
+        sep_work_dir=Path("work"),
+    )
+
+    options = main_module.build_align_options(args)
+
+    assert options.preprocess.normalize is False
+    assert options.preprocess.compress is True
+    assert options.offset_ms == 250.0
+    assert options.min_vocal_activity == 0.0
+    assert options.existing_byword_policy == "preserve"
+    assert options.refine_collapsed_words is True
+    assert options.trim_line_tail is not None
+    assert options.target_lang == "ja"
+    assert options.aligner_language == "ja"
+    assert options.dump_dir == Path("dumps")
+    assert options.separate_work_dir == Path("work")
 
 
 class _Closable:
