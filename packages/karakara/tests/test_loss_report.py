@@ -16,7 +16,6 @@ from typing import get_args
 
 import pytest
 from karakara import loss_report
-from karakara.aligner import HttpAligner
 from karakara.utils.lrc import SERIALIZE, save_lyrics_with_report
 from lemony_lrc_parser import (
     BasicLyricLine,
@@ -234,12 +233,13 @@ def test_process_job_reports_both_sides(
 ) -> None:
     """接线：流水线里读入与写出各要报一行。
 
-    把 ``gen_kara`` 换成直通，于是这个用例只考「有没有把报告接出去」，不碰音频链路。
+    把服务层换成直通，于是这个用例只考「有没有把报告接出去」，不碰音频链路。
     摘掉 ``process_job`` 里任何一半报告调用都会红。
     """
     from karakara import batch
-    from karakara.preprocess import AudioPreprocessConfig
-    from karakara.separator import SubprocessStemSeparator
+    from karakara.cancel import CancelToken
+    from karakara.reports import ProgressCallback, RunReport
+    from karakara.service import AlignOptions, AlignResult
     from karakara.utils.metadata import MetadataFilter
 
     lyrics_path = tmp_path / "song.lrc"
@@ -255,28 +255,35 @@ def test_process_job_reports_both_sides(
     monkeypatch.setattr(
         loss_report, "report_dump", lambda path, _r: seen.append(f"dump {path.name}")
     )
-    monkeypatch.setattr(batch, "gen_kara", lambda *args, **kwargs: args[0])
+
+    class FakeService:
+        def align(
+            self,
+            audio: object,
+            lyrics: Lyrics,
+            *,
+            options: AlignOptions | None = None,
+            progress: ProgressCallback | None = None,
+            cancel: CancelToken | None = None,
+            vocals: object = None,
+        ) -> AlignResult:
+            return AlignResult(lyrics=lyrics, report=RunReport(), duration_ms=0.0)
 
     batch.process_job(
         batch.BatchJob(lyrics_path, audio_path, output_path),
-        aligner=HttpAligner(base_url="http://unused"),
-        separator=SubprocessStemSeparator(command=["python", "-c", "pass"]),
-        metadata_filter=MetadataFilter(
-            keywords=[],
-            id3_tags=frozenset(),
-            parenthetical_markers=[],
-            detect_id3_tags=False,
-            detect_parenthetical=False,
-            detect_pure_numbers=False,
-            custom_patterns=[],
+        service=FakeService(),
+        options=AlignOptions(
+            metadata_filter=MetadataFilter(
+                keywords=[],
+                id3_tags=frozenset(),
+                parenthetical_markers=[],
+                detect_id3_tags=False,
+                detect_parenthetical=False,
+                detect_pure_numbers=False,
+                custom_patterns=[],
+            ),
+            min_vocal_activity=0,
         ),
-        preprocess_config=AudioPreprocessConfig(),
-        dump_dir=None,
-        separate_work_dir=None,
-        offset_ms=None,
-        estimate_offset=False,
-        min_vocal_activity=0,
-        existing_byword_policy="realign",
     )
 
     assert seen == ["parse song.lrc", "dump out.lrc"]

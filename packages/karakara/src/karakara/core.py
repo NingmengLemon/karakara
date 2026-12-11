@@ -19,9 +19,7 @@ from karakara.aligner.postprocess import (
 from karakara.debug import AudioDumper
 from karakara.offset import (
     DEFAULT_ANCHOR_TOLERANCE_MS,
-    build_energy_curve,
     estimate_offset,
-    score_vocal_activity,
     suggest_offset_from_onset,
     validate_estimated_offset,
 )
@@ -32,9 +30,9 @@ from karakara.preprocess import (
     suppress_vibrato,
 )
 from karakara.separator.abc import AbstractStemSeparator
-from karakara.trim import TRIM_WINDOW_MS, TailTrimConfig, trim_window_end
+from karakara.trim import TailTrimConfig
 from karakara.utils.io import load_audio_native, ms2sample
-from karakara.utils.lang import detect_dominant_lang, detect_lang
+from karakara.utils.lang import detect_lang
 from karakara.utils.metadata import MetadataFilter
 
 logger = getLogger(__name__)
@@ -42,29 +40,35 @@ logger = getLogger(__name__)
 ExistingBywordPolicy = Literal["realign", "preserve"]
 
 
-def _preprocess_vocals(
+def _separate_vocals(
     audio: str | Path,
     *,
     separator: AbstractStemSeparator,
-    config: AudioPreprocessConfig,
     dumper: AudioDumper,
     separate_work_dir: str | Path | None = None,
+    vocals: str | Path | None = None,
 ) -> tuple[NDArray, int]:
-    """分离人声并应用配置的预处理步骤。
+    """取得人声轨（必要时先分离），返回 ``(channels, samples)`` 数组与采样率。
 
     人声轨先由分离器写到临时目录，读回内存后立即删除。采样率取音轨文件的原生值，
     不再假设某个固定值——不同分离模型（Demucs / MDX / RoFormer…）各有自己的
     采样率，主进程没有必要、也不应该替它决定。
-    """
-    work_root = Path(separate_work_dir) if separate_work_dir is not None else None
-    if work_root is not None:
-        work_root.mkdir(parents=True, exist_ok=True)
 
-    with tempfile.TemporaryDirectory(
-        prefix="karakara-sep-", dir=str(work_root) if work_root else None
-    ) as tmp:
-        stems = separator.separate(audio, tmp, stems=(separator.VOCAL_STEM_NAME,))
-        vocal_np, sample_rate = load_audio_native(stems[separator.VOCAL_STEM_NAME])
+    调用方已经持有分离好的人声时传 ``vocals``：跳过分离器，直接读该文件。后续预处理
+    照常进行（缓存键包含预处理配置，见设计稿 §6.2）。
+    """
+    if vocals is not None:
+        vocal_np, sample_rate = load_audio_native(vocals)
+    else:
+        work_root = Path(separate_work_dir) if separate_work_dir is not None else None
+        if work_root is not None:
+            work_root.mkdir(parents=True, exist_ok=True)
+
+        with tempfile.TemporaryDirectory(
+            prefix="karakara-sep-", dir=str(work_root) if work_root else None
+        ) as tmp:
+            stems = separator.separate(audio, tmp, stems=(separator.VOCAL_STEM_NAME,))
+            vocal_np, sample_rate = load_audio_native(stems[separator.VOCAL_STEM_NAME])
 
     dumper.dump("01_vocal_stem", vocal_np, sample_rate)
 
@@ -72,6 +76,17 @@ def _preprocess_vocals(
         raise ValueError(
             f"Vocal stem must have shape (channels, samples), got {vocal_np.shape}"
         )
+    return vocal_np, sample_rate
+
+
+def _apply_audio_preprocess(
+    vocal_np: NDArray,
+    sample_rate: int,
+    *,
+    config: AudioPreprocessConfig,
+    dumper: AudioDumper,
+) -> NDArray:
+    """对已读入的人声轨依次应用配置的预处理步骤。"""
     if config.normalize:
         vocal_np = normalize_loudness(vocal_np, config.target_dbfs)
         dumper.dump("02_normalized", vocal_np, sample_rate)
@@ -93,7 +108,33 @@ def _preprocess_vocals(
             release_ms=config.comp_release_ms,
         )
         dumper.dump("04_compressed", vocal_np, sample_rate)
-    return vocal_np, sample_rate
+    return vocal_np
+
+
+def _preprocess_vocals(
+    audio: str | Path,
+    *,
+    separator: AbstractStemSeparator,
+    config: AudioPreprocessConfig,
+    dumper: AudioDumper,
+    separate_work_dir: str | Path | None = None,
+    vocals: str | Path | None = None,
+) -> tuple[NDArray, int]:
+    """分离人声并应用配置的预处理步骤。
+
+    保留这个组合入口给旧调用方；服务层把两个阶段拆开跑，以便分别报进度与耗时。
+    """
+    vocal_np, sample_rate = _separate_vocals(
+        audio,
+        separator=separator,
+        dumper=dumper,
+        separate_work_dir=separate_work_dir,
+        vocals=vocals,
+    )
+    return (
+        _apply_audio_preprocess(vocal_np, sample_rate, config=config, dumper=dumper),
+        sample_rate,
+    )
 
 
 def _validate_auto_offset(
@@ -282,6 +323,35 @@ def _is_byword_line(line: LyricLine) -> bool:
     return any(token.start is not None for token in line.content)
 
 
+def _preserve_reason(
+    line: LyricLine,
+    text: str,
+    *,
+    index: int,
+    target_lang: LangCode | None,
+    metadata_filter: MetadataFilter,
+    existing_byword_policy: ExistingBywordPolicy,
+) -> str | None:
+    """该行不参与对齐的原因代码；需要对齐时返回 ``None``。
+
+    这套判断原来直接内联在逐行循环里，服务层要把它写进逐行报告，所以抽成一个返回
+    原因的函数。原因代码是稳定的机器可读值，日志仍打在同一个地方。
+    """
+    if not text:
+        return "empty"
+    if existing_byword_policy == "preserve" and _is_byword_line(line):
+        logger.info(f"preserve existing byword line {index}: {text!r}")
+        return "existing-byword"
+    language = detect_lang(text)
+    if target_lang is not None and language != target_lang:
+        logger.debug(f"skip line {index}: lang={language!r} != target={target_lang!r}")
+        return "target-language"
+    if metadata_filter(text):
+        logger.info(f"skip metadata line {index}: {text!r}")
+        return "metadata"
+    return None
+
+
 def _should_preserve_line(
     line: LyricLine,
     text: str,
@@ -292,19 +362,17 @@ def _should_preserve_line(
     existing_byword_policy: ExistingBywordPolicy,
 ) -> bool:
     """判断该行是否应跳过对齐并保留原样。"""
-    if not text:
-        return True
-    if existing_byword_policy == "preserve" and _is_byword_line(line):
-        logger.info(f"preserve existing byword line {index}: {text!r}")
-        return True
-    language = detect_lang(text)
-    if target_lang is not None and language != target_lang:
-        logger.debug(f"skip line {index}: lang={language!r} != target={target_lang!r}")
-        return True
-    if metadata_filter(text):
-        logger.info(f"skip metadata line {index}: {text!r}")
-        return True
-    return False
+    return (
+        _preserve_reason(
+            line,
+            text,
+            index=index,
+            target_lang=target_lang,
+            metadata_filter=metadata_filter,
+            existing_byword_policy=existing_byword_policy,
+        )
+        is not None
+    )
 
 
 def _line_sample_range(
@@ -628,170 +696,29 @@ def gen_kara(
     提前到「人声结束 + 余量」，免得尾部间奏被对齐器摊给最后一个单元、把行尾拖到间奏里
     （参数、守卫与实测依据见 :mod:`karakara.trim`）。``None`` 表示关闭。
     """
-    if min_vocal_activity < 0:
-        raise ValueError("min_vocal_activity must be non-negative")
-    if existing_byword_policy not in ("realign", "preserve"):
-        raise ValueError(f"Unknown existing_byword_policy: {existing_byword_policy!r}")
+    from karakara.service import AlignOptions, KaraokeService
 
-    working_lyrics = lyrics.copy()
-    dumper = AudioDumper(dump_dir)
-    config = (
-        preprocess_config if preprocess_config is not None else AudioPreprocessConfig()
-    )
-    trim_config = trim_line_tail
-    vocal_np, sample_rate = _preprocess_vocals(
-        audio,
-        separator=separator,
-        config=config,
-        dumper=dumper,
+    options = AlignOptions(
+        aligner_language=aligner_language,
+        target_lang=target_lang,
+        ja_granularity=ja_granularity,
+        offset_ms=offset_ms,
+        estimate_offset=estimate_offset,
+        min_vocal_activity=min_vocal_activity,
+        existing_byword_policy=existing_byword_policy,
+        refine_collapsed_words=refine_collapsed_words,
+        trim_line_tail=trim_line_tail,
+        preprocess=(
+            preprocess_config
+            if preprocess_config is not None
+            else AudioPreprocessConfig()
+        ),
+        metadata_filter=metadata_filter,
+        dump_dir=dump_dir,
         separate_work_dir=separate_work_dir,
     )
-    total_samples = vocal_np.shape[-1]
-    logger.info(f"Total samples: {total_samples}")
-    language: LangCode | None
-    if aligner_language == "auto":
-        language = detect_dominant_lang(
-            line.text
-            for line in working_lyrics
-            if line.text and not metadata_filter(line.text)
-        )
-        if language is None:
-            logger.info("aligner language unresolved, falling back to aligner default")
-    else:
-        language = aligner_language
-    logger.info(f"aligner language: {language or 'aligner default'}")
-    # 能量曲线只建一次：偏移校验与逐行人声活动度都用它。
-    energy_curve = build_energy_curve(vocal_np, sample_rate)
-    # 裁剪判定另建一条更细的曲线（20ms）。刻意不动上面那条：偏移估计的两道校验是在
-    # 50ms 口径上验过的，换分辨率会动到已经被实测校准过的东西。
-    #
-    # 窗口不能细于一个采样（build_energy_curve 会把窗口取整成整数个采样），否则曲线的
-    # 时间轴与真实时间对不上；采样率很低时要跟着放宽，并把同一个值传给判定函数。
-    trim_window_ms = max(TRIM_WINDOW_MS, 1000.0 / sample_rate)
-    trim_curve = (
-        build_energy_curve(vocal_np, sample_rate, trim_window_ms)
-        if trim_config is not None
-        else None
-    )
-    _apply_offset(
-        working_lyrics,
-        vocal_np,
-        sample_rate,
-        metadata_filter=metadata_filter,
-        offset_ms=offset_ms,
-        estimate=estimate_offset,
-        energy_curve=energy_curve,
-    )
-
-    result = Lyrics(metadata=working_lyrics.metadata)
-    attempted = 0
-    failed = 0
-    alignable = 0
-    trimmed_lines = 0
-    stats = ZeroLengthStats()
-    for index, line in enumerate(working_lyrics):
-        text = line.text
-        if _should_preserve_line(
-            line,
-            text,
-            index=index,
-            target_lang=target_lang,
-            metadata_filter=metadata_filter,
-            existing_byword_policy=existing_byword_policy,
-        ):
-            result.append(_preserved_line(line))
-            continue
-
-        alignable += 1
-        start, end = _line_sample_range(working_lyrics, index, sample_rate)
-        logger.info(f"aligning line {index}: sample_point[{start}, {end}] {text!r}")
-        if end is not None and start > end:
-            logger.warning(
-                f"Line {index}: invalid audio segment: [{start}, {end}], preserving original"
-            )
-            result.append(_preserved_line(line))
-            continue
-        if (end is not None and end >= total_samples) or start >= total_samples:
-            logger.warning(
-                f"Line {index}: audio segment out of bounds: [{start}, {end}] "
-                f"(total samples: {total_samples}), preserving original"
-            )
-            result.append(_preserved_line(line))
-            continue
-
-        segment_end = end if end is not None else total_samples
-        if trim_config is not None and trim_curve is not None:
-            decision = trim_window_end(
-                trim_curve,
-                start / sample_rate * 1000,
-                segment_end / sample_rate * 1000,
-                config=trim_config,
-                window_ms=trim_window_ms,
-            )
-            if decision.trimmed:
-                logger.info(
-                    f"trimmed line {index} tail: {decision.reason} "
-                    f"({segment_end / sample_rate * 1000:.0f}ms -> {decision.end_ms:.0f}ms)"
-                )
-                segment_end = min(segment_end, ms2sample(decision.end_ms, sample_rate))
-                trimmed_lines += 1
-            else:
-                logger.debug(f"line {index} tail not trimmed: {decision.reason}")
-
-        activity = score_vocal_activity(
-            energy_curve,
-            start_ms=start / sample_rate * 1000,
-            end_ms=segment_end / sample_rate * 1000,
-        )
-        if min_vocal_activity > 0 and activity < min_vocal_activity:
-            logger.info(
-                f"skip low vocal activity line {index}: activity={activity:.3f} "
-                f"< threshold={min_vocal_activity:.3f}: {text!r}"
-            )
-            result.append(_preserved_line(line))
-            continue
-
-        audio_piece = (
-            vocal_np[:, start:segment_end]
-            if segment_end < total_samples
-            else vocal_np[:, start:]
-        )
-        aligned_line, line_stats = _align_line(
-            line,
-            text,
-            index=index,
-            audio=audio_piece,
-            sample_rate=sample_rate,
-            aligner=aligner,
-            dumper=dumper,
-            language=language,
-            ja_granularity=ja_granularity,
-            refine_collapsed=refine_collapsed_words,
-        )
-        stats = stats.merged_with(line_stats)
-        attempted += 1
-        if aligned_line is None:
-            failed += 1
-        result.append(
-            aligned_line if aligned_line is not None else _preserved_line(line)
-        )
-
-    word_timed = any(
-        token.start is not None for line in result for token in line.content
-    )
-    _check_alignment_health(
-        attempted=attempted,
-        failed=failed,
-        alignable=alignable,
-        word_timed=word_timed,
-    )
-    if trim_config is not None:
-        logger.info(
-            f"trimmed the tail of {trimmed_lines}/{attempted} aligned line(s) "
-            f"(窗口右端提前到人声结束 + {trim_config.margin_ms}ms)"
-        )
-    _report_zero_length(stats)
-    return result
+    service = KaraokeService(aligner=aligner, separator=separator)
+    return service.align(audio, lyrics, options=options).lyrics
 
 
 def _report_zero_length(stats: ZeroLengthStats) -> None:

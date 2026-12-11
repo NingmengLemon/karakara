@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Iterable
+from dataclasses import replace
 from logging import DEBUG, getLogger
 from pathlib import Path
 
@@ -36,6 +37,7 @@ from karakara.batch import (
 from karakara.interactive import ask_for_input_file, ask_for_output_path
 from karakara.preprocess import AudioPreprocessConfig
 from karakara.separator import SubprocessStemSeparator
+from karakara.service import AlignOptions, KaraokeService
 from karakara.trim import TailTrimConfig
 from karakara.utils.metadata import MetadataFilter
 
@@ -349,6 +351,32 @@ def resolve_ja_granularity(args: argparse.Namespace) -> str:
     )
 
 
+def build_align_options(args: argparse.Namespace) -> AlignOptions:
+    """把命令行上的对齐相关选项收成一个 :class:`AlignOptions`。
+
+    CLI 只负责解析与装配：所有默认值、预处理配置、元数据过滤器与偏移都在这里落成
+    服务层入参，``process_job`` 不再逐项拼参数。
+    """
+    return AlignOptions(
+        aligner_language=args.aligner_language,
+        target_lang=args.target_lang,
+        ja_granularity=resolve_ja_granularity(args),
+        offset_ms=resolve_offset(args),
+        estimate_offset=args.estimate_offset,
+        min_vocal_activity=args.min_vocal_activity,
+        existing_byword_policy=args.existing_byword_policy,
+        refine_collapsed_words=args.refine_collapsed_words,
+        trim_line_tail=build_trim_config(args),
+        preprocess=build_preprocess_config(args),
+        metadata_filter=MetadataFilter.from_file(args.metadata_filter),
+        dump_dir=args.dump_dir,
+        separate_work_dir=args.sep_work_dir,
+        aligner_backend=args.aligner_backend,
+        separator_backend=args.separator_backend,
+        separator_model=args.separator_model,
+    )
+
+
 def run_batch(args: argparse.Namespace) -> int:
     """批量执行任务，共享模型和 HTTP 客户端，逐项回收临时对象。"""
     assert args.batch_dir is not None
@@ -370,10 +398,10 @@ def run_batch(args: argparse.Namespace) -> int:
         print(f"No matching LRC/audio pairs found under: {input_dir}")
         return 0
 
-    preprocess_config = build_preprocess_config(args)
-    metadata_filter = MetadataFilter.from_file(args.metadata_filter)
+    options = build_align_options(args)
     aligner = build_aligner(args)
     separator = build_separator(args)
+    service = KaraokeService(aligner=aligner, separator=separator)
     failures = 0
     try:
         for index, job in enumerate(jobs, start=1):
@@ -385,21 +413,8 @@ def run_batch(args: argparse.Namespace) -> int:
             try:
                 process_job(
                     job,
-                    aligner=aligner,
-                    separator=separator,
-                    metadata_filter=metadata_filter,
-                    preprocess_config=preprocess_config,
-                    dump_dir=item_dump_dir,
-                    separate_work_dir=args.sep_work_dir,
-                    offset_ms=resolve_offset(args),
-                    estimate_offset=args.estimate_offset,
-                    min_vocal_activity=args.min_vocal_activity,
-                    existing_byword_policy=args.existing_byword_policy,
-                    aligner_language=args.aligner_language,
-                    target_lang=args.target_lang,
-                    refine_collapsed_words=args.refine_collapsed_words,
-                    ja_granularity=resolve_ja_granularity(args),
-                    trim_line_tail=build_trim_config(args),
+                    service=service,
+                    options=replace(options, dump_dir=item_dump_dir),
                 )
             except Exception as exc:
                 failures += 1
@@ -439,27 +454,12 @@ def run_single(args: argparse.Namespace) -> int:
         return 0
 
     job = BatchJob(Path(lyrics_src), Path(audio_src), Path(output_src))
+    options = build_align_options(args)
     aligner = build_aligner(args)
     separator = build_separator(args)
+    service = KaraokeService(aligner=aligner, separator=separator)
     try:
-        process_job(
-            job,
-            aligner=aligner,
-            separator=separator,
-            metadata_filter=MetadataFilter.from_file(args.metadata_filter),
-            preprocess_config=build_preprocess_config(args),
-            dump_dir=args.dump_dir,
-            separate_work_dir=args.sep_work_dir,
-            offset_ms=resolve_offset(args),
-            estimate_offset=args.estimate_offset,
-            min_vocal_activity=args.min_vocal_activity,
-            existing_byword_policy=args.existing_byword_policy,
-            aligner_language=args.aligner_language,
-            target_lang=args.target_lang,
-            refine_collapsed_words=args.refine_collapsed_words,
-            ja_granularity=resolve_ja_granularity(args),
-            trim_line_tail=build_trim_config(args),
-        )
+        process_job(job, service=service, options=options)
     finally:
         aligner.close()
         separator.close()
