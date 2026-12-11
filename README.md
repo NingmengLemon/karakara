@@ -1,9 +1,18 @@
 # karakara
 
-把「音频 + 行级 LRC」变成「词级逐字 LRC」。
+以多轨时间轴为核心的歌词打轴工作站。
 
-> **Kara**oke & [**KARA**KARA](https://moegirl.icu/KARAKARA)。一个 Playground：
-> 已知一首歌的音频和行级精度的歌词，能不能用程序做出词级精度的歌词？
+目标是把音频与歌词做成可编辑、可导出的逐字 LRC（之后扩展更多格式）：可以让 aligner
+先出逐字初稿再人工微调，也可以自己先粗打行级时间再让 aligner 逐字化，或者完全手动打轴。
+CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
+
+> **Kara**oke & [**KARA**KARA](https://moegirl.icu/KARAKARA)。
+
+当前仓库还没有这个 app：现在可用的是 CLI 与一个只调全局偏移的临时 GUI。产品目标、三种
+打轴路径与界面方向见 [产品目标](docs/design/2026-12-12-product-goal.md)，结构拆分见
+[engine/app 拆分](docs/design/2026-12-08-engine-app-refactor.md)。
+
+当前 CLI 的流水线：
 
 ```
 源音频 ──> 人声分离 ──> 预处理（归一化 / 颤音抑制 / 可选压缩）
@@ -15,6 +24,8 @@
 参考 [SPL 歌词格式](https://moriafly.com/standards/spl.html)。
 
 ## 跑起来
+
+下面是当前已经能用的东西；目标中的 app 还没实现。
 
 需要 `uv`、一块能跑 Demucs 的机器（CPU 也行，慢），以及对齐服务要用的模型。
 仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好三个包
@@ -40,15 +51,16 @@ uv --project workers/separator-demucs run python -m karakara_sep_demucs --info
 uv --project workers/separator-audio-separator run python -m karakara_sep_audio_separator --list-models
 ```
 
-时间轴整体偏了（自动估计不可靠、需要人工判断），用图形工具对照波形调偏移并写回歌词：
+时间轴整体偏了（自动估计不可靠、需要人工判断），用临时 GUI 对照波形调偏移并写回歌词。
+它只做全局偏移，不是目标中的打轴 app：
 
 ```bash
 uv run --group gui karakara-gui song.lrc --audio song.flac
 ```
 
-`uv run karakara --help` 是完整的开关清单。
+`uv run karakara --help` 是 CLI 完整的开关清单。
 
-## 常用开关
+## CLI 常用开关
 
 | 开关 | 说明 |
 |---|---|
@@ -70,6 +82,7 @@ uv run --group gui karakara-gui song.lrc --audio song.flac
 
 ## 现在到哪了
 
+- **当前只有 CLI 与临时偏移 GUI。** 目标中的多轨打轴 app 尚未实现；CLI 仍是唯一完整的逐字化入口。
 - **默认对齐后端是 HubertFA**（为歌声训练，10ms 帧）。日文实测零长度单元 1.9%、行区间覆盖率
   88.8%；代价是日文路径会丢促音、汉字读音靠猜。可选的 `qwen3` 后端量化在 80ms、零长度单元
   22.5%（最高一首 41.8%）。
@@ -87,6 +100,7 @@ uv run --group gui karakara-gui song.lrc --audio song.flac
 
 | 我想知道 | 去哪 |
 |---|---|
+| 这个项目要做成什么、三条人工打轴路径与 CLI 范围 | [docs/design/2026-12-12-product-goal.md](docs/design/2026-12-12-product-goal.md) |
 | 准备怎么拆 engine/app、CLI 去哪、API 草案 | [docs/design/2026-12-08-engine-app-refactor.md](docs/design/2026-12-08-engine-app-refactor.md) |
 | 数据怎么流动、worker 协议、代码布局 | [docs/current/pipeline.md](docs/current/pipeline.md) |
 | 输出分成哪几条通道、日志怎么调详略 | [docs/current/logging.md](docs/current/logging.md) |
@@ -118,11 +132,13 @@ just test -q tests/test_docs.py
 | 位置 | 内容 |
 |---|---|
 | `packages/karakara/` | 核心：流水线、后端客户端、CLI（`uv run karakara`） |
-| `packages/karakara-gui/` | 图形工具（`uv run --group gui karakara-gui`） |
+| `packages/karakara-gui/` | 临时图形工具：只调全局偏移（`uv run --group gui karakara-gui`） |
 | `packages/karakara-runtime/` | 核心与 worker 共用的底座：仓库定位、日志配置、行协议 |
 | `workers/*/` | 四个重依赖的 worker / 服务，**各自一个 uv project**（自己的 lock 与 `.venv`） |
 | `tests/` | 仓库级检查：文档链接、入口一致性、worker project 的结构闸门 |
 | `scripts/`、`third_party/`、`models/`、`samples/`、`docs/` | 开发脚本、上游代码、模型、样本、文档 |
+
+上表是现状。目标结构（core / engine / cli / app）见设计稿；迁移完成前不要按目标结构找文件。
 
 为什么这么分、每个环境从哪来，见 [docs/current/environments.md](docs/current/environments.md)。
 

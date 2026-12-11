@@ -16,6 +16,8 @@
 ## 我该看哪一篇
 
 - 想跑起来、想知道开关有哪些 → [../README.md](../README.md)
+- 想知道这个项目要做成什么、三条人工打轴路径与 CLI 范围、界面方向
+  → [design/2026-12-12-product-goal.md](design/2026-12-12-product-goal.md)
 - 想知道 engine/app 怎么拆、CLI 怎么从 core 出去、API 草案
   → [design/2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md)
 - 想知道一次运行里数据怎么流动、worker 协议、代码在哪 → [current/pipeline.md](current/pipeline.md)
@@ -31,6 +33,7 @@
 
 | 文档 | 内容 |
 |---|---|
+| [2026-12-12-product-goal.md](design/2026-12-12-product-goal.md) | 产品目标、三条人工打轴路径与 CLI、多轨时间轴界面、工程模型、里程碑 |
 | [2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md) | engine/app/core/cli 的拆分、无状态 HTTP API、job/SSE、迁移阶段 |
 
 ## current/
