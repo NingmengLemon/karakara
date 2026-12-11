@@ -412,8 +412,8 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Open Audio", str(exc))
 
-    def load_audio_path(self, path: str | Path) -> None:
-        self._load_audio_path(Path(path), mark_dirty=True)
+    def load_audio_path(self, path: str | Path, *, mark_dirty: bool = True) -> None:
+        self._load_audio_path(Path(path), mark_dirty=mark_dirty)
 
     def _load_audio_path(self, path: Path, *, mark_dirty: bool = True) -> None:
         audio = load_audio(path)

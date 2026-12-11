@@ -28,7 +28,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.audio is not None:
         window.load_audio_path(args.audio)
     elif project.audio_tracks and project.audio_tracks[0].path:
-        window.load_audio_path(project.audio_tracks[0].path)
+        window.load_audio_path(project.audio_tracks[0].path, mark_dirty=False)
     if args.lyrics is not None:
         window.load_lyrics_path(args.lyrics)
     return app.exec()
