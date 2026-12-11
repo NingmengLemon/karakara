@@ -84,6 +84,8 @@ exclude = [
     # worker 与对齐服务是**独立 project**，重依赖（torch / onnxruntime / qwen-asr）
     # 不在根环境里。它们的检查在自己的环境里跑：uv --project workers/<名字> run ty check。
     "workers",
+    # app 是独立的 PySide6 uv project，PySide6 不在根环境里；类型检查在 app 自己的环境里跑。
+    "app",
 ]
 
 

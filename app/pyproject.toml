@@ -1,0 +1,25 @@
+[project]
+name = "karakara-app"
+version = "0.1.0"
+description = "karakara 的多轨歌词打轴 app（PySide6 骨架）"
+requires-python = "==3.12.*"
+dependencies = [
+    "lemony-lrc-parser>=0.6.0,<0.7.0",
+    "numpy<2",
+    "pyside6-essentials>=6.12",
+    "sounddevice>=0.5.1",
+    "soundfile>=0.13.1",
+]
+
+[project.scripts]
+karakara-app = "karakara_app.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ty>=0.0.80"]
+
+[tool.uv]
+package = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

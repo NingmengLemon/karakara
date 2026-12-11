@@ -16,6 +16,7 @@
 ## 我该看哪一篇
 
 - 想跑起来、想知道开关有哪些 → [../README.md](../README.md)
+- 想知道 app 骨架怎么跑、现在能做什么、还差什么 → [../app/README.md](../app/README.md)
 - 想知道这个项目要做成什么、三条人工打轴路径与 CLI 范围、界面方向
   → [design/2026-12-12-product-goal.md](design/2026-12-12-product-goal.md)
 - 想知道 engine/app 怎么拆、CLI 怎么从 core 出去、API 草案

@@ -1,0 +1,697 @@
+"""自绘多轨时间轴。
+
+只负责画和收事件：工程数据在 `model`，音频/播放在 `audio`。时间轴按毫秒映射到 x，
+缩放只动时间轴，不改轨道高度。
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+import numpy as np
+from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QKeyEvent,
+    QMouseEvent,
+    QPainter,
+    QPen,
+    QPolygonF,
+    QWheelEvent,
+)
+from PySide6.QtWidgets import QWidget
+
+from karakara_app.audio import AudioData
+from karakara_app.model import (
+    History,
+    LyricLine,
+    LyricTrack,
+    Project,
+    SetLineBoundaryCommand,
+    SetWordBoundaryCommand,
+    Word,
+)
+
+HEADER_W = 168.0
+RULER_H = 30.0
+AUDIO_TRACK_H = 110.0
+LYRIC_TRACK_H = 180.0
+TRACK_GAP = 4.0
+EDGE_PX = 6.0
+MIN_SPAN_MS = 1_000.0
+
+BG = "#111318"
+PANEL = "#181c22"
+PANEL_ALT = "#141920"
+RULER = "#2a3038"
+GRID = "#252b34"
+TEXT = "#e8e8e8"
+MUTED = "#8b93a1"
+PLAYHEAD = "#ffd166"
+SELECTED = "#ffffff"
+LINE_COLOR = "#3b4656"
+WORD_COLORS = ("#4aa3ff", "#7bd88f", "#f78fb3", "#c792ea")
+AUDIO_COLOR = "#4aa3ff"
+
+SelectionKind = Literal["line", "word"]
+Edge = Literal["start", "end", "body"]
+
+
+@dataclass(frozen=True)
+class TrackView:
+    kind: Literal["audio", "lyric"]
+    index: int
+    y: float
+    height: float
+    name: str
+    color: str
+    data: object
+
+
+@dataclass(frozen=True)
+class Selection:
+    kind: SelectionKind
+    track_index: int
+    line_id: str
+    word_id: str | None = None
+    edge: Edge = "body"
+
+
+@dataclass
+class _Drag:
+    selection: Selection
+    edge: Literal["start", "end"]
+    press_x: float
+    old_ms: float
+    line_id: str
+    word_id: str | None
+
+
+@dataclass
+class _Pan:
+    press_x: float
+    view_start: float
+    view_end: float
+
+
+class TimelineWidget(QWidget):
+    selection_changed = Signal(object)
+    seek_requested = Signal(float)
+    play_toggle_requested = Signal()
+    project_edited = Signal()
+    status_message = Signal(str)
+
+    def __init__(
+        self,
+        project: Project,
+        history: History,
+        audio: AudioData | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.project = project
+        self.history = history
+        self.audio = audio
+        self.view_start_ms = 0.0
+        self.view_end_ms = max(project.duration_ms(), MIN_SPAN_MS)
+        self.playhead_ms = 0.0
+        self.selected_line_id: str | None = None
+        self.selected_word_id: str | None = None
+        self._tracks: list[TrackView] = []
+        self._drag: _Drag | None = None
+        self._pan: _Pan | None = None
+        self.setMinimumHeight(360)
+        self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self._rebuild_tracks()
+
+    # ---------------------------------------------------------------- geometry
+    def _rebuild_tracks(self) -> None:
+        tracks: list[TrackView] = []
+        y = RULER_H + 4.0
+        for index, track in enumerate(self.project.audio_tracks):
+            tracks.append(
+                TrackView(
+                    "audio", index, y, AUDIO_TRACK_H, track.name, AUDIO_COLOR, track
+                )
+            )
+            y += AUDIO_TRACK_H + TRACK_GAP
+        for index, track in enumerate(self.project.lyric_tracks):
+            color = WORD_COLORS[index % len(WORD_COLORS)]
+            tracks.append(
+                TrackView("lyric", index, y, LYRIC_TRACK_H, track.name, color, track)
+            )
+            y += LYRIC_TRACK_H + TRACK_GAP
+        self._tracks = tracks
+        self.setMinimumHeight(int(max(360, y + 8.0)))
+
+    @property
+    def tracks(self) -> list[TrackView]:
+        return list(self._tracks)
+
+    def set_project(self, project: Project) -> None:
+        self.project = project
+        self.selected_line_id = None
+        self.selected_word_id = None
+        self.playhead_ms = 0.0
+        self._rebuild_tracks()
+        self.fit_to_project()
+        self._emit_selection()
+
+    def refresh(self) -> None:
+        self._rebuild_tracks()
+        self.view_end_ms = max(self.view_end_ms, self.project.duration_ms())
+        self.update()
+
+    def _span(self) -> float:
+        return max(self.view_end_ms - self.view_start_ms, MIN_SPAN_MS)
+
+    def ms_to_x(self, time_ms: float) -> float:
+        return HEADER_W + (time_ms - self.view_start_ms) / self._span() * (
+            self.width() - HEADER_W
+        )
+
+    def x_to_ms(self, x: float) -> float:
+        return (
+            self.view_start_ms
+            + (x - HEADER_W) / max(self.width() - HEADER_W, 1.0) * self._span()
+        )
+
+    def fit_to_project(self) -> None:
+        self.view_start_ms = 0.0
+        self.view_end_ms = max(self.project.duration_ms(), MIN_SPAN_MS)
+        self.update()
+
+    def zoom_at(self, x: float, factor: float) -> None:
+        span = self._span()
+        duration = max(self.project.duration_ms(), MIN_SPAN_MS)
+        new_span = max(MIN_SPAN_MS, min(duration, span * factor))
+        anchor = self.x_to_ms(x)
+        ratio = (anchor - self.view_start_ms) / span
+        new_start = anchor - ratio * new_span
+        new_start = max(0.0, min(new_start, duration - new_span))
+        self.view_start_ms = new_start
+        self.view_end_ms = new_start + new_span
+        self.update()
+
+    def set_playhead(self, position_ms: float, *, ensure_visible: bool = False) -> None:
+        position = max(0.0, min(position_ms, self.project.duration_ms()))
+        if ensure_visible and self.view_end_ms > self.view_start_ms:
+            if position < self.view_start_ms or position > self.view_end_ms:
+                span = self.view_end_ms - self.view_start_ms
+                self.view_start_ms = max(0.0, position - span * 0.35)
+                self.view_end_ms = self.view_start_ms + span
+        self.playhead_ms = position
+        self.update()
+
+    def select_line(self, line_id: str | None) -> None:
+        self.selected_line_id = line_id
+        self.selected_word_id = None
+        self._emit_selection()
+        self.update()
+
+    def select_word(self, line_id: str, word_id: str | None) -> None:
+        self.selected_line_id = line_id
+        self.selected_word_id = word_id
+        self._emit_selection()
+        self.update()
+
+    def clear_selection(self) -> None:
+        self.selected_line_id = None
+        self.selected_word_id = None
+        self._emit_selection()
+        self.update()
+
+    def selected_line(self) -> LyricLine | None:
+        if self.selected_line_id is None:
+            return None
+        found = self.project.find_line(self.selected_line_id)
+        return found[1] if found is not None else None
+
+    def selected_word(self) -> Word | None:
+        if self.selected_line_id is None or self.selected_word_id is None:
+            return None
+        found = self.project.find_word(self.selected_line_id, self.selected_word_id)
+        return found[1] if found is not None else None
+
+    def _emit_selection(self) -> None:
+        selection = self._selection_from_ids()
+        self.selection_changed.emit(selection)
+
+    def _selection_from_ids(self) -> Selection | None:
+        if self.selected_line_id is None:
+            return None
+        found = self.project.find_line(self.selected_line_id)
+        if found is None:
+            return None
+        track, _ = found
+        track_index = self.project.lyric_tracks.index(track)
+        return Selection(
+            kind="word" if self.selected_word_id else "line",
+            track_index=track_index,
+            line_id=self.selected_line_id,
+            word_id=self.selected_word_id,
+        )
+
+    # ------------------------------------------------------------------ events
+    def mousePressEvent(self, event: QMouseEvent) -> None:
+        x = event.position().x()
+        y = event.position().y()
+        if (
+            event.button() == Qt.MouseButton.MiddleButton
+            or event.button() == Qt.MouseButton.RightButton
+        ):
+            self._pan = _Pan(x, self.view_start_ms, self.view_end_ms)
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return super().mousePressEvent(event)
+        hit = self._hit_test(x, y)
+        if isinstance(hit, Selection):
+            self.selected_line_id = hit.line_id
+            self.selected_word_id = hit.word_id
+            self._emit_selection()
+            self.setFocus()
+            self.update()
+            if hit.edge in ("start", "end"):
+                line = self.selected_line()
+                word = self.selected_word()
+                if (line is not None and not line.locked) or (
+                    word is not None and not word.locked
+                ):
+                    target = word if word is not None else line
+                    if target is not None:
+                        old_ms = (
+                            target.start_ms if hit.edge == "start" else target.end_ms
+                        )
+                        self._drag = _Drag(
+                            selection=hit,
+                            edge=hit.edge,
+                            press_x=x,
+                            old_ms=old_ms,
+                            line_id=hit.line_id,
+                            word_id=hit.word_id,
+                        )
+        else:
+            self.seek_requested.emit(max(0.0, self.x_to_ms(x)))
+        return None
+
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._drag is not None:
+            delta_ms = (
+                (event.position().x() - self._drag.press_x)
+                / max(self.width() - HEADER_W, 1.0)
+                * self._span()
+            )
+            new_ms = max(
+                0.0, min(self._drag.old_ms + delta_ms, self.project.duration_ms())
+            )
+            line = self.project.find_line(self._drag.line_id)
+            if line is not None:
+                if self._drag.word_id is not None:
+                    found = self.project.find_word(
+                        self._drag.line_id, self._drag.word_id
+                    )
+                    if found is not None:
+                        word = found[1]
+                        if self._drag.edge == "start":
+                            word.start_ms = min(new_ms, max(0.0, word.end_ms - 1.0))
+                        else:
+                            word.end_ms = max(new_ms, word.start_ms + 1.0)
+                else:
+                    target = line[1]
+                    if self._drag.edge == "start":
+                        target.start_ms = min(new_ms, max(0.0, target.end_ms - 1.0))
+                    else:
+                        target.end_ms = max(new_ms, target.start_ms + 1.0)
+                self.update()
+            return
+        if self._pan is not None:
+            delta_ms = (
+                (event.position().x() - self._pan.press_x)
+                / max(self.width() - HEADER_W, 1.0)
+                * (self._pan.view_end - self._pan.view_start)
+            )
+            span = self._pan.view_end - self._pan.view_start
+            duration = max(self.project.duration_ms(), MIN_SPAN_MS)
+            start = max(0.0, min(self._pan.view_start - delta_ms, duration - span))
+            self.view_start_ms = start
+            self.view_end_ms = start + span
+            self.update()
+            return
+        hit = self._hit_test(event.position().x(), event.position().y())
+        if isinstance(hit, Selection) and hit.edge in ("start", "end"):
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+        else:
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._drag is not None:
+            drag = self._drag
+            self._drag = None
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            line = self.project.find_line(drag.line_id)
+            if line is not None:
+                target: LyricLine | Word = line[1]
+                if drag.word_id is not None:
+                    found = self.project.find_word(drag.line_id, drag.word_id)
+                    if found is not None:
+                        target = found[1]
+                new_ms = target.start_ms if drag.edge == "start" else target.end_ms
+                command = (
+                    SetWordBoundaryCommand(
+                        line_id=drag.line_id,
+                        word_id=drag.word_id,
+                        field="start_ms" if drag.edge == "start" else "end_ms",
+                        old_ms=drag.old_ms,
+                        new_ms=new_ms,
+                    )
+                    if drag.word_id is not None
+                    else SetLineBoundaryCommand(
+                        line_id=drag.line_id,
+                        field="start_ms" if drag.edge == "start" else "end_ms",
+                        old_ms=drag.old_ms,
+                        new_ms=new_ms,
+                    )
+                )
+                if self.history.record(command):
+                    self.project_edited.emit()
+                    self.status_message.emit(command.label)
+            return
+        if self._pan is not None:
+            self._pan = None
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
+        super().mouseReleaseEvent(event)
+
+    def wheelEvent(self, event: QWheelEvent) -> None:
+        delta = event.angleDelta().y()
+        if delta == 0:
+            return
+        factor = 0.8 if delta > 0 else 1.25
+        self.zoom_at(event.position().x(), factor)
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        key = event.key()
+        if key == Qt.Key.Key_Space:
+            self.play_toggle_requested.emit()
+        elif key == Qt.Key.Key_Left:
+            step = (
+                10.0 if event.modifiers() & Qt.KeyboardModifier.AltModifier else 1_000.0
+            )
+            self.seek_requested.emit(max(0.0, self.playhead_ms - step))
+        elif key == Qt.Key.Key_Right:
+            step = (
+                10.0 if event.modifiers() & Qt.KeyboardModifier.AltModifier else 1_000.0
+            )
+            self.seek_requested.emit(self.playhead_ms + step)
+        elif key == Qt.Key.Key_BracketLeft:
+            self._select_relative_line(-1)
+        elif key == Qt.Key.Key_BracketRight:
+            self._select_relative_line(1)
+        elif key == Qt.Key.Key_T:
+            self._set_selected_boundary(
+                shift=bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+            )
+        elif key == Qt.Key.Key_Escape:
+            self.clear_selection()
+        elif key == Qt.Key.Key_F:
+            self.fit_to_project()
+        elif key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
+            self.zoom_at(self.width() / 2, 0.8)
+        elif key == Qt.Key.Key_Minus:
+            self.zoom_at(self.width() / 2, 1.25)
+        else:
+            super().keyPressEvent(event)
+
+    # --------------------------------------------------------------- selection
+    def _set_selected_boundary(self, *, shift: bool) -> None:
+        line = self.selected_line()
+        word = self.selected_word()
+        target = word if word is not None else line
+        if target is None or target.locked:
+            return
+        field = "end_ms" if shift else "start_ms"
+        old_ms = target.end_ms if shift else target.start_ms
+        new_ms = self.playhead_ms
+        if field == "start_ms":
+            new_ms = min(new_ms, max(0.0, target.end_ms - 1.0))
+        else:
+            new_ms = max(new_ms, target.start_ms + 1.0)
+        command = (
+            SetWordBoundaryCommand(
+                line_id=self.selected_line_id or "",
+                word_id=self.selected_word_id or "",
+                field=field,
+                old_ms=old_ms,
+                new_ms=new_ms,
+            )
+            if word is not None
+            else SetLineBoundaryCommand(
+                line_id=self.selected_line_id or "",
+                field=field,
+                old_ms=old_ms,
+                new_ms=new_ms,
+            )
+        )
+        if self.history.execute(command, self.project):
+            self.update()
+            self.project_edited.emit()
+            self.status_message.emit(command.label)
+
+    def _select_relative_line(self, delta: int) -> None:
+        lines = self.project.iter_lines()
+        if not lines:
+            return
+        ids = [line.id for line in lines]
+        current = self.selected_line_id
+        index = ids.index(current) if current in ids else -1
+        index = max(0, min(len(ids) - 1, index + delta))
+        self.select_line(ids[index])
+
+    # ----------------------------------------------------------------- hit test
+    def _track_at(self, y: float) -> TrackView | None:
+        for track in self._tracks:
+            if track.y <= y < track.y + track.height:
+                return track
+        return None
+
+    def _hit_test(self, x: float, y: float) -> Selection | float | None:
+        if x < HEADER_W:
+            return None
+        track = self._track_at(y)
+        if track is None:
+            return self.x_to_ms(x)
+        if track.kind == "audio":
+            return self.x_to_ms(x)
+        lyric_track = self.project.lyric_tracks[track.index]
+        time_ms = self.x_to_ms(x)
+        for line in lyric_track.lines:
+            if time_ms < line.start_ms - 2 or time_ms > line.end_ms + 2:
+                continue
+            edge = self._edge_at(x, line.start_ms, line.end_ms)
+            if line.words and self._span() / max(self.width() - HEADER_W, 1.0) <= 40:
+                for word in line.words:
+                    if word.start_ms - 2 <= time_ms <= word.end_ms + 2:
+                        word_edge = self._edge_at(x, word.start_ms, word.end_ms)
+                        return Selection(
+                            "word",
+                            track.index,
+                            line.id,
+                            word.id,
+                            word_edge,
+                        )
+            return Selection("line", track.index, line.id, None, edge)
+        return self.x_to_ms(x)
+
+    def _edge_at(self, x: float, start_ms: float, end_ms: float) -> Edge:
+        start_x = self.ms_to_x(start_ms)
+        end_x = self.ms_to_x(end_ms)
+        if abs(x - start_x) <= EDGE_PX:
+            return "start"
+        if abs(x - end_x) <= EDGE_PX:
+            return "end"
+        return "body"
+
+    # ------------------------------------------------------------------ painter
+    def paintEvent(self, event) -> None:  # noqa: ANN001
+        del event
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        painter.fillRect(self.rect(), QColor(BG))
+        self._paint_ruler(painter)
+        for track in self._tracks:
+            if track.kind == "audio":
+                self._paint_audio_track(painter, track)
+            else:
+                self._paint_lyric_track(painter, track)
+        self._paint_playhead(painter)
+        painter.end()
+
+    def _paint_ruler(self, painter: QPainter) -> None:
+        painter.fillRect(
+            QRectF(HEADER_W, 0, self.width() - HEADER_W, RULER_H), QColor(RULER)
+        )
+        painter.fillRect(QRectF(0, 0, HEADER_W, RULER_H), QColor(PANEL))
+        painter.setPen(QPen(QColor(MUTED), 1))
+        painter.setFont(QFont("Segoe UI", 8))
+        painter.drawText(QRectF(12, 0, HEADER_W - 20, RULER_H), "Time")
+        span = self._span()
+        ms_per_px = span / max(self.width() - HEADER_W, 1.0)
+        steps = (1_000, 2_000, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000)
+        step = next((value for value in steps if value / ms_per_px >= 90), steps[-1])
+        first = int(self.view_start_ms // step) * step
+        value = first
+        while value <= self.view_end_ms:
+            x = self.ms_to_x(value)
+            if x >= HEADER_W:
+                painter.setPen(QPen(QColor(GRID), 1))
+                painter.drawLine(QLineF(x, RULER_H, x, self.height()))
+                painter.setPen(QPen(QColor(MUTED), 1))
+                painter.drawText(QRectF(x + 4, 2, 90, RULER_H - 4), _format_ms(value))
+            value += step
+
+    def _paint_track_header(self, painter: QPainter, track: TrackView) -> None:
+        painter.fillRect(QRectF(0, track.y, HEADER_W, track.height), QColor(PANEL))
+        painter.fillRect(QRectF(0, track.y, 4, track.height), QColor(track.color))
+        painter.setPen(QPen(QColor(TEXT), 1))
+        painter.setFont(QFont("Segoe UI", 10))
+        painter.drawText(
+            QRectF(14, track.y + 8, HEADER_W - 24, 22),
+            Qt.AlignmentFlag.AlignVCenter,
+            track.name,
+        )
+        painter.setPen(QPen(QColor(MUTED), 1))
+        painter.setFont(QFont("Segoe UI", 8))
+        subtitle = (
+            "audio"
+            if track.kind == "audio"
+            else f"{len(self.project.lyric_tracks[track.index].lines)} lines"
+        )
+        painter.drawText(QRectF(14, track.y + 32, HEADER_W - 24, 18), subtitle)
+
+    def _paint_audio_track(self, painter: QPainter, track: TrackView) -> None:
+        self._paint_track_header(painter, track)
+        rect = QRectF(HEADER_W, track.y, self.width() - HEADER_W, track.height)
+        painter.fillRect(rect, QColor(PANEL_ALT))
+        painter.setPen(QPen(QColor(GRID), 1))
+        painter.drawLine(
+            QLineF(
+                HEADER_W, track.y + track.height, self.width(), track.y + track.height
+            )
+        )
+        audio = self.audio
+        if audio is None or track.index != 0:
+            painter.setPen(QPen(QColor(MUTED), 1))
+            painter.setFont(QFont("Segoe UI", 9))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "No audio loaded")
+            return
+        center = track.y + track.height / 2
+        amplitude = track.height / 2 - 12
+        width = int(self.width() - HEADER_W)
+        span = self._span()
+        step = 2 if span / max(width, 1) > 4 else 1
+        offsets = np.arange(0, width, step, dtype=np.float64)
+        times = self.view_start_ms + offsets / max(width, 1) * span
+        indices = np.clip(
+            (times / max(audio.duration_ms, 1.0) * len(audio.peaks)).astype(np.int64),
+            0,
+            len(audio.peaks) - 1,
+        )
+        values = audio.peaks[indices].astype(np.float64)
+        xs = HEADER_W + offsets
+        lines = [
+            QLineF(
+                float(x),
+                center - value * amplitude,
+                float(x),
+                center + value * amplitude,
+            )
+            for x, value in zip(xs, values, strict=True)
+        ]
+        painter.setPen(QPen(QColor(AUDIO_COLOR), 1))
+        painter.drawLines(lines)
+        painter.setPen(QPen(QColor(GRID), 1))
+        painter.drawLine(QLineF(HEADER_W, center, self.width(), center))
+
+    def _paint_lyric_track(self, painter: QPainter, track: TrackView) -> None:
+        lyric_track: LyricTrack = self.project.lyric_tracks[track.index]
+        self._paint_track_header(painter, track)
+        rect = QRectF(HEADER_W, track.y, self.width() - HEADER_W, track.height)
+        painter.fillRect(rect, QColor(PANEL_ALT))
+        painter.save()
+        painter.setClipRect(rect)
+        span = self._span()
+        ms_per_px = span / max(self.width() - HEADER_W, 1.0)
+        for line in lyric_track.lines:
+            if line.end_ms < self.view_start_ms or line.start_ms > self.view_end_ms:
+                continue
+            x1 = self.ms_to_x(line.start_ms)
+            x2 = max(self.ms_to_x(line.end_ms), x1 + 1)
+            block = QRectF(x1, track.y + 12, x2 - x1, track.height - 24)
+            color = QColor(track.color)
+            color.setAlpha(38)
+            painter.setPen(QPen(QColor(LINE_COLOR), 1))
+            painter.setBrush(color)
+            painter.drawRoundedRect(block, 3, 3)
+            if line.id == self.selected_line_id:
+                painter.setPen(QPen(QColor(SELECTED), 2))
+                painter.setBrush(Qt.BrushStyle.NoBrush)
+                painter.drawRoundedRect(block, 3, 3)
+            if x2 - x1 > 50:
+                painter.setPen(QPen(QColor(TEXT), 1))
+                painter.setFont(QFont("Segoe UI", 9))
+                painter.drawText(
+                    block.adjusted(5, 0, -5, 0),
+                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                    line.text,
+                )
+            if ms_per_px <= 40:
+                for word in line.words:
+                    wx1 = self.ms_to_x(word.start_ms)
+                    wx2 = max(self.ms_to_x(word.end_ms), wx1 + 1)
+                    word_rect = QRectF(wx1 + 1, track.y + 44, max(wx2 - wx1 - 2, 1), 58)
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(QColor(track.color))
+                    painter.drawRoundedRect(word_rect, 2, 2)
+                    if word.id == self.selected_word_id:
+                        painter.setPen(QPen(QColor(SELECTED), 2))
+                        painter.setBrush(Qt.BrushStyle.NoBrush)
+                        painter.drawRoundedRect(word_rect, 2, 2)
+                    if word_rect.width() > 28:
+                        painter.setPen(QPen(QColor("#081018"), 1))
+                        painter.setFont(QFont("Segoe UI", 8))
+                        painter.drawText(
+                            word_rect.adjusted(3, 0, -3, 0),
+                            Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                            word.text,
+                        )
+        painter.restore()
+
+    def _paint_playhead(self, painter: QPainter) -> None:
+        x = self.ms_to_x(self.playhead_ms)
+        if x < HEADER_W:
+            return
+        painter.setPen(QPen(QColor(PLAYHEAD), 2))
+        painter.drawLine(QLineF(x, 0, x, self.height()))
+        painter.setBrush(QColor(PLAYHEAD))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawPolygon(
+            QPolygonF(
+                [
+                    QPointF(x - 5, 0),
+                    QPointF(x + 5, 0),
+                    QPointF(x, 7),
+                ]
+            )
+        )
+
+
+def _format_ms(value: float) -> str:
+    value = max(0, round(value))
+    minutes, remainder = divmod(value, 60_000)
+    seconds, milliseconds = divmod(remainder, 1_000)
+    return f"{minutes:02d}:{seconds:02d}.{milliseconds:03d}"

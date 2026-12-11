@@ -62,7 +62,7 @@ worker project module *args:
 
 # ── 闸门 ────────────────────────────────────────────────────────────────────
 
-# 全部环境：ruff 全仓库 + 每个环境各自的 ty 与 pytest（12 步）
+# 全部环境：ruff 全仓库 + 每个环境各自的 ty 与 pytest（14 步）
 check:
     uv run python scripts/check_all.py
 

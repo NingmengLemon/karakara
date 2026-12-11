@@ -1,0 +1,72 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+from karakara_app.model import (
+    AudioTrack,
+    History,
+    LyricLine,
+    Project,
+    SetLineBoundaryCommand,
+    SetLockedCommand,
+    ShiftLineCommand,
+    new_id,
+)
+
+
+def _project() -> tuple[Project, LyricLine]:
+    project = Project.empty("test")
+    project.audio_tracks.append(
+        AudioTrack(id=new_id("audio"), name="audio", duration_ms=60_000)
+    )
+    line = LyricLine(id=new_id("line"), text="hello", start_ms=1_000, end_ms=5_000)
+    project.ensure_lyric_track().lines.append(line)
+    return project, line
+
+
+def test_project_save_load_roundtrip(tmp_path: Path) -> None:
+    project, line = _project()
+    target = project.save(tmp_path / "project.json")
+    assert target.exists()
+    loaded = Project.load(target)
+    assert loaded.title == "test"
+    assert loaded.audio_tracks[0].duration_ms == 60_000
+    assert loaded.lyric_tracks[0].lines[0].start_ms == line.start_ms
+    assert loaded.lyric_tracks[0].lines[0].text == "hello"
+
+
+def test_history_undo_redo() -> None:
+    project, line = _project()
+    history = History()
+    command = SetLineBoundaryCommand(line.id, "start_ms", 1_000, 2_000)
+    assert history.execute(command, project)
+    assert line.start_ms == 2_000
+    assert history.undo(project) == command.label
+    assert line.start_ms == 1_000
+    assert history.redo(project) == command.label
+    assert line.start_ms == 2_000
+
+
+def test_history_noop_is_ignored() -> None:
+    project, line = _project()
+    history = History()
+    assert not history.execute(
+        SetLineBoundaryCommand(line.id, "start_ms", line.start_ms, line.start_ms),
+        project,
+    )
+    assert not history.dirty
+
+
+def test_shift_and_lock_commands() -> None:
+    project, line = _project()
+    history = History()
+    shift = ShiftLineCommand(line.id, 1_000, 5_000, 2_000, 6_000)
+    assert history.execute(shift, project)
+    assert (line.start_ms, line.end_ms) == (2_000, 6_000)
+    lock = SetLockedCommand(line.id, None, False, True)
+    assert history.execute(lock, project)
+    assert line.locked
+    history.undo(project)
+    assert not line.locked
+    history.undo(project)
+    assert (line.start_ms, line.end_ms) == (1_000, 5_000)

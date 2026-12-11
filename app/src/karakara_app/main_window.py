@@ -1,0 +1,614 @@
+"""PySide6 主窗口、检查器和传输控制。"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from pathlib import Path
+from typing import Literal
+
+from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from PySide6.QtGui import QAction, QCloseEvent, QColor, QKeySequence, QPalette
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QToolBar,
+    QVBoxLayout,
+    QWidget,
+)
+
+from karakara_app.audio import AudioData, AudioPlayer, load_audio
+from karakara_app.lrc import import_into_project, write_lrc
+from karakara_app.model import (
+    AudioTrack,
+    History,
+    LyricLine,
+    Project,
+    SetLineBoundaryCommand,
+    SetLockedCommand,
+    SetWordBoundaryCommand,
+    ShiftLineCommand,
+    ShiftWordCommand,
+    Word,
+    new_id,
+)
+from karakara_app.timeline import Selection, TimelineWidget
+
+APP_NAME = "karakara"
+
+
+def _format_ms(value: float) -> str:
+    value = max(0, round(value))
+    minutes, remainder = divmod(value, 60_000)
+    seconds, milliseconds = divmod(remainder, 1_000)
+    return f"{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
+
+
+def apply_dark_theme(app: QApplication) -> None:
+    app.setStyle("Fusion")
+    palette = QPalette()
+    palette.setColor(QPalette.ColorRole.Window, QColor("#111318"))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor("#e8e8e8"))
+    palette.setColor(QPalette.ColorRole.Base, QColor("#181c22"))
+    palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#141920"))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor("#2a3038"))
+    palette.setColor(QPalette.ColorRole.ToolTipText, QColor("#e8e8e8"))
+    palette.setColor(QPalette.ColorRole.Text, QColor("#e8e8e8"))
+    palette.setColor(QPalette.ColorRole.Button, QColor("#20262f"))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor("#e8e8e8"))
+    palette.setColor(QPalette.ColorRole.BrightText, QColor("#ffd166"))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor("#2f6fae"))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    app.setPalette(palette)
+    app.setStyleSheet(
+        "QToolTip { color: #e8e8e8; background: #2a3038; border: 1px solid #3b4656; }"
+        "QPushButton { padding: 5px 9px; }"
+        "QListWidget { border: 1px solid #2a3038; }"
+    )
+
+
+class MainWindow(QMainWindow):
+    def __init__(
+        self,
+        project: Project | None = None,
+        *,
+        audio: AudioData | None = None,
+        project_path: Path | None = None,
+    ) -> None:
+        super().__init__()
+        self.project = project or Project.empty()
+        self.project_path = project_path
+        self.history = History()
+        self.audio = audio
+        self.player = AudioPlayer()
+        self.timeline = TimelineWidget(self.project, self.history, audio)
+        self._current_line_id: str | None = None
+        self._current_word_id: str | None = None
+        self._build_actions()
+        self._build_ui()
+        self._connect()
+        if audio is not None:
+            self._apply_audio(audio)
+        self._refresh_all()
+        self._timer = QTimer(self)
+        self._timer.setInterval(33)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start()
+
+    # ----------------------------------------------------------------- actions
+    def _action(
+        self,
+        text: str,
+        *,
+        shortcut: str | None = None,
+        slot: Callable[[], object] | None = None,
+        checkable: bool = False,
+    ) -> QAction:
+        action = QAction(text, self)
+        if shortcut:
+            action.setShortcut(QKeySequence(shortcut))
+        if checkable:
+            action.setCheckable(True)
+        if slot is not None:
+            action.triggered.connect(lambda _checked=False, callback=slot: callback())
+        return action
+
+    def _build_actions(self) -> None:
+        self.action_open_project = self._action(
+            "Open Project...", shortcut="Ctrl+O", slot=self.open_project
+        )
+        self.action_open_audio = self._action(
+            "Open Audio...", shortcut="Ctrl+Shift+A", slot=self.open_audio
+        )
+        self.action_open_lyrics = self._action(
+            "Open LRC...", shortcut="Ctrl+Shift+L", slot=self.open_lyrics
+        )
+        self.action_save_project = self._action(
+            "Save Project", shortcut="Ctrl+S", slot=self.save_project
+        )
+        self.action_save_project_as = self._action(
+            "Save Project As...", shortcut="Ctrl+Shift+S", slot=self.save_project_as
+        )
+        self.action_export_lrc = self._action(
+            "Export LRC...", shortcut="Ctrl+E", slot=self.export_lrc
+        )
+        self.action_quit = self._action("Quit", shortcut="Ctrl+Q", slot=self.close)
+        self.action_undo = self._action("Undo", shortcut="Ctrl+Z", slot=self.undo)
+        self.action_redo = self._action("Redo", shortcut="Ctrl+Shift+Z", slot=self.redo)
+        self.action_play = self._action("Play", shortcut="Space", slot=self.toggle_play)
+        self.action_stop = self._action("Stop", slot=self.stop)
+        self.action_fit = self._action(
+            "Fit", shortcut="F", slot=self.timeline.fit_to_project
+        )
+        self.action_set_start = self._action(
+            "Set Start", shortcut="T", slot=self._set_start
+        )
+        self.action_set_end = self._action(
+            "Set End", shortcut="Shift+T", slot=self._set_end
+        )
+        self.action_lock = self._action("Lock", slot=self.toggle_lock)
+
+        file_menu = self.menuBar().addMenu("&File")
+        file_menu.addAction(self.action_open_project)
+        file_menu.addAction(self.action_open_audio)
+        file_menu.addAction(self.action_open_lyrics)
+        file_menu.addSeparator()
+        file_menu.addAction(self.action_save_project)
+        file_menu.addAction(self.action_save_project_as)
+        file_menu.addAction(self.action_export_lrc)
+        file_menu.addSeparator()
+        file_menu.addAction(self.action_quit)
+
+        edit_menu = self.menuBar().addMenu("&Edit")
+        edit_menu.addAction(self.action_undo)
+        edit_menu.addAction(self.action_redo)
+
+        timing_menu = self.menuBar().addMenu("&Timing")
+        timing_menu.addAction(self.action_set_start)
+        timing_menu.addAction(self.action_set_end)
+        timing_menu.addAction(self.action_lock)
+
+        view_menu = self.menuBar().addMenu("&View")
+        view_menu.addAction(self.action_fit)
+
+    def _set_start(self) -> None:
+        self.set_boundary("start_ms")
+
+    def _set_end(self) -> None:
+        self.set_boundary("end_ms")
+
+    def _build_ui(self) -> None:
+        toolbar = QToolBar("Transport", self)
+        toolbar.setMovable(False)
+        toolbar.addAction(self.action_play)
+        toolbar.addAction(self.action_stop)
+        toolbar.addSeparator()
+        self.time_label = QLabel("00:00.000 / 00:00.000")
+        self.time_label.setMinimumWidth(190)
+        toolbar.addWidget(self.time_label)
+        toolbar.addSeparator()
+        toolbar.addAction(self.action_fit)
+        self.addToolBar(toolbar)
+
+        self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
+        self.splitter.addWidget(self.timeline)
+        self.splitter.addWidget(self._build_inspector())
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 0)
+        self.splitter.setSizes([1_000, 300])
+        self.setCentralWidget(self.splitter)
+        self.resize(1_500, 900)
+
+        self.statusBar().showMessage("Open an audio file and an LRC to start.")
+
+    def _build_inspector(self) -> QWidget:
+        panel = QWidget(self)
+        panel.setMinimumWidth(280)
+        panel.setMaximumWidth(360)
+        layout = QVBoxLayout(panel)
+        title = QLabel("Inspector")
+        title.setStyleSheet("font-weight: 600; font-size: 14px;")
+        layout.addWidget(title)
+        self.inspector_line = QLabel("No line selected")
+        self.inspector_line.setWordWrap(True)
+        layout.addWidget(self.inspector_line)
+        self.inspector_time = QLabel("")
+        self.inspector_time.setStyleSheet("color: #8b93a1;")
+        layout.addWidget(self.inspector_time)
+
+        row = QHBoxLayout()
+        self.btn_start = QPushButton("Set Start")
+        self.btn_end = QPushButton("Set End")
+        row.addWidget(self.btn_start)
+        row.addWidget(self.btn_end)
+        layout.addLayout(row)
+
+        row2 = QHBoxLayout()
+        self.btn_minus = QPushButton("-10ms")
+        self.btn_plus = QPushButton("+10ms")
+        self.btn_lock = QPushButton("Lock")
+        row2.addWidget(self.btn_minus)
+        row2.addWidget(self.btn_plus)
+        row2.addWidget(self.btn_lock)
+        layout.addLayout(row2)
+
+        words_title = QLabel("Words")
+        words_title.setStyleSheet("color: #8b93a1; margin-top: 8px;")
+        layout.addWidget(words_title)
+        self.word_list = QListWidget()
+        layout.addWidget(self.word_list, 1)
+        self.btn_start.clicked.connect(lambda: self.set_boundary("start_ms"))
+        self.btn_end.clicked.connect(lambda: self.set_boundary("end_ms"))
+        self.btn_minus.clicked.connect(lambda: self.nudge(-10.0))
+        self.btn_plus.clicked.connect(lambda: self.nudge(10.0))
+        self.btn_lock.clicked.connect(self.toggle_lock)
+        self.word_list.itemClicked.connect(self._word_clicked)
+        return panel
+
+    def _connect(self) -> None:
+        self.timeline.selection_changed.connect(self._selection_changed)
+        self.timeline.seek_requested.connect(self.seek)
+        self.timeline.play_toggle_requested.connect(self.toggle_play)
+        self.timeline.project_edited.connect(self._project_edited)
+        self.timeline.status_message.connect(self.statusBar().showMessage)
+
+    # ------------------------------------------------------------------- state
+    def _refresh_all(self) -> None:
+        self.timeline.refresh()
+        self._update_title()
+        self._update_inspector()
+        self._update_time()
+
+    def _update_title(self) -> None:
+        mask = " *" if self.history.dirty else ""
+        name = self.project_path.name if self.project_path else self.project.title
+        self.setWindowTitle(f"{name}{mask} - {APP_NAME}")
+
+    def _update_time(self) -> None:
+        duration = self.project.duration_ms()
+        current = self.timeline.playhead_ms
+        self.time_label.setText(f"{_format_ms(current)} / {_format_ms(duration)}")
+
+    def _tick(self) -> None:
+        if self.player.is_playing:
+            self.timeline.set_playhead(self.player.position_ms(), ensure_visible=True)
+            self._update_time()
+            self.action_play.setText("Pause")
+        else:
+            self.action_play.setText("Play")
+
+    def _selection_changed(self, selection: Selection | None) -> None:
+        self._current_line_id = selection.line_id if selection is not None else None
+        self._current_word_id = selection.word_id if selection is not None else None
+        self._update_inspector()
+
+    def _update_inspector(self) -> None:
+        line = self.timeline.selected_line()
+        word = self.timeline.selected_word()
+        target: LyricLine | Word | None = word if word is not None else line
+        if target is None:
+            self.inspector_line.setText("No line selected")
+            self.inspector_time.setText("")
+            self.word_list.clear()
+            for button in (
+                self.btn_start,
+                self.btn_end,
+                self.btn_minus,
+                self.btn_plus,
+                self.btn_lock,
+            ):
+                button.setEnabled(False)
+            return
+        for button in (
+            self.btn_start,
+            self.btn_end,
+            self.btn_minus,
+            self.btn_plus,
+            self.btn_lock,
+        ):
+            button.setEnabled(not target.locked)
+        if line is not None:
+            self.inspector_line.setText(line.text)
+        else:
+            self.inspector_line.setText("")
+        self.inspector_time.setText(
+            f"{_format_ms(target.start_ms)} -> {_format_ms(target.end_ms)}"
+            f"  ({target.end_ms - target.start_ms:.0f}ms)"
+            + ("  [locked]" if target.locked else "")
+        )
+        blocker = QSignalBlocker(self.word_list)
+        self.word_list.clear()
+        if line is not None:
+            for word_item in line.words:
+                item = QListWidgetItem(
+                    f"{_format_ms(word_item.start_ms)}  {word_item.text}"
+                )
+                item.setData(Qt.ItemDataRole.UserRole, word_item.id)
+                if word is not None and word_item.id == word.id:
+                    item.setSelected(True)
+                self.word_list.addItem(item)
+        del blocker
+
+    def _word_clicked(self, item: QListWidgetItem) -> None:
+        if self._current_line_id is None:
+            return
+        word_id = item.data(Qt.ItemDataRole.UserRole)
+        self.timeline.select_word(self._current_line_id, str(word_id))
+
+    def _project_edited(self) -> None:
+        self._update_title()
+        self._update_inspector()
+        self.timeline.update()
+
+    # -------------------------------------------------------------------- file
+    def open_project(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open Project", str(Path.cwd()), "karakara project (*.json)"
+        )
+        if not path:
+            return
+        self.load_project_path(Path(path))
+
+    def load_project_path(self, path: Path) -> None:
+        try:
+            project = Project.load(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Open Project", str(exc))
+            return
+        self.project = project
+        self.project_path = path
+        self.history = History()
+        self.timeline.history = self.history
+        self.timeline.set_project(project)
+        self.audio = None
+        self.timeline.audio = None
+        self.player.close()
+        if project.audio_tracks and project.audio_tracks[0].path:
+            try:
+                self._load_audio_path(Path(project.audio_tracks[0].path))
+            except Exception as exc:  # noqa: BLE001
+                self.statusBar().showMessage(f"Audio not loaded: {exc}")
+        self._refresh_all()
+
+    def open_audio(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Open Audio",
+            str(Path.cwd()),
+            "Audio (*.wav *.flac *.mp3 *.m4a *.ogg);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            self._load_audio_path(Path(path))
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Open Audio", str(exc))
+
+    def load_audio_path(self, path: str | Path) -> None:
+        self._load_audio_path(Path(path))
+
+    def _load_audio_path(self, path: Path) -> None:
+        audio = load_audio(path)
+        self._apply_audio(audio, path)
+
+    def _apply_audio(self, audio: AudioData, path: Path | None = None) -> None:
+        source = path or audio.path
+        if self.project.audio_tracks:
+            track = self.project.audio_tracks[0]
+            track.path = str(source)
+            track.name = source.stem
+            track.duration_ms = audio.duration_ms
+            track.sample_rate = audio.sample_rate
+        else:
+            self.project.audio_tracks.append(
+                AudioTrack(
+                    id=new_id("audio"),
+                    name=source.stem,
+                    path=str(source),
+                    duration_ms=audio.duration_ms,
+                    sample_rate=audio.sample_rate,
+                )
+            )
+        self.audio = audio
+        self.timeline.audio = audio
+        self.player.set_audio(audio)
+        if self.player.error:
+            self.statusBar().showMessage(
+                f"Audio loaded, playback disabled: {self.player.error}"
+            )
+        else:
+            self.statusBar().showMessage(f"Loaded {source.name}")
+        self.timeline.refresh()
+        self.timeline.fit_to_project()
+        self._update_title()
+        self._update_time()
+
+    def open_lyrics(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Open LRC", str(Path.cwd()), "LRC (*.lrc);;All files (*)"
+        )
+        if not path:
+            return
+        try:
+            self.load_lyrics_path(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Open LRC", str(exc))
+
+    def load_lyrics_path(self, path: str | Path) -> None:
+        target = Path(path)
+        track, imported = import_into_project(self.project, target)
+        self.project.title = target.stem
+        self.timeline.set_project(self.project)
+        self._refresh_all()
+        message = f"Loaded {len(track.lines)} lines"
+        if imported.warnings:
+            message += f"; {len(imported.warnings)} warnings"
+        self.statusBar().showMessage(message)
+
+    def save_project(self) -> bool:
+        if self.project_path is None:
+            return self.save_project_as()
+        try:
+            self.project.save(self.project_path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Save Project", str(exc))
+            return False
+        self.history.mark_saved()
+        self._update_title()
+        self.statusBar().showMessage(f"Saved {self.project_path.name}")
+        return True
+
+    def save_project_as(self) -> bool:
+        path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Save Project As",
+            str(self.project_path or Path.cwd() / "project.json"),
+            "karakara project (*.json)",
+        )
+        if not path:
+            return False
+        self.project_path = Path(path)
+        return self.save_project()
+
+    def export_lrc(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export LRC", str(Path.cwd() / "lyrics.kara.lrc"), "LRC (*.lrc)"
+        )
+        if not path:
+            return
+        try:
+            write_lrc(self.project, path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Export LRC", str(exc))
+            return
+        self.statusBar().showMessage(f"Exported {Path(path).name}")
+
+    # ---------------------------------------------------------------- transport
+    def toggle_play(self) -> None:
+        if self.audio is None:
+            self.statusBar().showMessage("Open audio first.")
+            return
+        if not self.player.available:
+            self.statusBar().showMessage(f"Playback unavailable: {self.player.error}")
+            return
+        playing = self.player.toggle()
+        self.action_play.setText("Pause" if playing else "Play")
+
+    def stop(self) -> None:
+        self.player.pause()
+        self.player.seek(0.0)
+        self.timeline.set_playhead(0.0)
+        self._update_time()
+
+    def seek(self, position_ms: float) -> None:
+        self.player.seek(position_ms)
+        self.timeline.set_playhead(position_ms)
+        self._update_time()
+
+    # ------------------------------------------------------------------ timing
+    def _selected_target(self) -> tuple[LyricLine, Word | None] | None:
+        line = self.timeline.selected_line()
+        if line is None:
+            return None
+        return line, self.timeline.selected_word()
+
+    def set_boundary(self, field: Literal["start_ms", "end_ms"]) -> None:
+        target = self._selected_target()
+        if target is None:
+            self.statusBar().showMessage("Select a line or word first.")
+            return
+        line, word = target
+        item: LyricLine | Word = word if word is not None else line
+        if item.locked:
+            self.statusBar().showMessage("Target is locked.")
+            return
+        old_ms = item.start_ms if field == "start_ms" else item.end_ms
+        new_ms = self.timeline.playhead_ms
+        if field == "start_ms":
+            new_ms = min(new_ms, max(0.0, item.end_ms - 1.0))
+        else:
+            new_ms = max(new_ms, item.start_ms + 1.0)
+        if word is None:
+            command = SetLineBoundaryCommand(line.id, field, old_ms, new_ms)
+        else:
+            command = SetWordBoundaryCommand(line.id, word.id, field, old_ms, new_ms)
+        if self.history.execute(command, self.project):
+            self._project_edited()
+
+    def nudge(self, delta_ms: float) -> None:
+        target = self._selected_target()
+        if target is None:
+            return
+        line, word = target
+        item: LyricLine | Word = word if word is not None else line
+        if item.locked:
+            return
+        old_start = item.start_ms
+        old_end = item.end_ms
+        new_start = max(0.0, old_start + delta_ms)
+        new_end = max(new_start + 1.0, old_end + delta_ms)
+        if word is None:
+            command = ShiftLineCommand(line.id, old_start, old_end, new_start, new_end)
+        else:
+            command = ShiftWordCommand(
+                line.id, word.id, old_start, old_end, new_start, new_end
+            )
+        if self.history.execute(command, self.project):
+            self._project_edited()
+
+    def toggle_lock(self) -> None:
+        target = self._selected_target()
+        if target is None:
+            return
+        line, word = target
+        item: LyricLine | Word = word if word is not None else line
+        command = SetLockedCommand(
+            line.id, word.id if word is not None else None, item.locked, not item.locked
+        )
+        if self.history.execute(command, self.project):
+            self._project_edited()
+
+    def undo(self) -> None:
+        label = self.history.undo(self.project)
+        if label:
+            self.timeline.update()
+            self._project_edited()
+            self.statusBar().showMessage(f"Undo: {label}")
+
+    def redo(self) -> None:
+        label = self.history.redo(self.project)
+        if label:
+            self.timeline.update()
+            self._project_edited()
+            self.statusBar().showMessage(f"Redo: {label}")
+
+    # -------------------------------------------------------------------- close
+    def closeEvent(self, event: QCloseEvent) -> None:
+        self.player.close()
+        if not self.history.dirty:
+            event.accept()
+            return
+        answer = QMessageBox.question(
+            self,
+            "Unsaved changes",
+            "Save changes before closing?",
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Save:
+            if self.save_project():
+                event.accept()
+            else:
+                event.ignore()
+        elif answer == QMessageBox.StandardButton.Discard:
+            event.accept()
+        else:
+            event.ignore()

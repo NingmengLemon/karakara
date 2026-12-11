@@ -50,8 +50,10 @@
 
 ## 工程
 
+- **app 骨架还没有接 aligner。** 当前只能在 app 里手动打行级轴、显示和微调已有的逐字
+  LRC；分离、对齐、逐词生成都还要走 CLI。见 [app/README.md](../../app/README.md)。
 - **没有 CI。** `ruff` / `ty` / `pytest` 都配好了，一次跑完用 `just check`（它调
-  `scripts/check_all.py`，覆盖 5 个环境共 12 步），但仓库里没有 workflow，
+  `scripts/check_all.py`，覆盖 6 个环境共 14 步），但仓库里没有 workflow，
   所以每次都得手动触发。
 - **`samples/` 下有音频二进制入库**（约 19MB），版权归各自的原始创作者所有。
 - **`audio-separator` 后端的模型清单查询要联网**：`--list-models` 需要访问

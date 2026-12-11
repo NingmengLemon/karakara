@@ -1,0 +1,48 @@
+# karakara app 骨架
+
+PySide6 的多轨歌词打轴 app。当前是第一个可跑骨架，不是完成品。
+
+## 跑
+
+```bash
+uv sync --project app
+uv run --project app karakara-app --audio song.flac --lyrics song.lrc
+```
+
+也可以不带参数启动，用 File 菜单打开音频/LRC/工程。工程是 JSON；LRC 导入导出走与 CLI
+相同的 `lemony-lrc-parser` 方言。
+
+## 现在能做什么
+
+- 打开 wav/flac/mp3，画波形，WASAPI 播放、暂停、定位。
+- 导入行级或逐字 LRC；没有词级时间的行保持行级。
+- 时间轴缩放/平移，选中行或词。
+- 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调。
+- 锁定行/词。
+- 撤销/重做（`Ctrl+Z` / `Ctrl+Shift+Z`）。
+- 保存/载入工程 JSON，导出逐字/行级 LRC。
+- 自动保存还没有；关闭有未保存改动会提示。
+
+## 还没有
+
+- 接 aligner/engine；没有分离、对齐、逐行报告。
+- 逐词切分/合并、逐词手动打轴；导入的逐字 LRC 可以显示和微调，但不能新建词。
+- 多歌手/多参考音轨的实际 UI；模型里已经留了轨道列表。
+- 打包、安装器、IME/DPI 回归、崩溃恢复。
+
+## 结构
+
+| 模块 | 职责 |
+|---|---|
+| `karakara_app/model.py` | 工程/轨道/行/词、原子保存、撤销栈 |
+| `karakara_app/lrc.py` | LRC 导入导出 |
+| `karakara_app/audio.py` | 音频解码、峰值、sounddevice 播放 |
+| `karakara_app/timeline.py` | 自绘时间轴、命中、缩放/拖拽、手动打轴 |
+| `karakara_app/main_window.py` | 主窗口、检查器、菜单/工具栏、文件操作 |
+
+测试：
+
+```bash
+uv run --project app pytest -q -c app/pyproject.toml app/tests
+uv --project app run ty check app/src
+```

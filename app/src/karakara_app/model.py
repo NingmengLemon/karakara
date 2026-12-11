@@ -1,0 +1,480 @@
+"""App 的工程模型、原子持久化和撤销栈。
+
+这一层不 import Qt，方便在没有显示器的环境里单测。时间统一用毫秒（float）；音频帧和
+采样率只出现在音频层。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import tempfile
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Literal, Protocol, Self
+
+SCHEMA_VERSION = 1
+Source = Literal["manual", "aligner", "import"]
+LineField = Literal["start_ms", "end_ms"]
+
+
+def new_id(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:12]}"
+
+
+@dataclass
+class Word:
+    id: str
+    text: str
+    start_ms: float
+    end_ms: float
+    locked: bool = False
+    source: Source = "manual"
+
+    @property
+    def duration_ms(self) -> float:
+        return max(0.0, self.end_ms - self.start_ms)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "text": self.text,
+            "start_ms": self.start_ms,
+            "end_ms": self.end_ms,
+            "locked": self.locked,
+            "source": self.source,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(
+            id=str(data.get("id") or new_id("word")),
+            text=str(data.get("text", "")),
+            start_ms=float(data.get("start_ms", 0.0)),
+            end_ms=float(data.get("end_ms", 0.0)),
+            locked=bool(data.get("locked", False)),
+            source=data.get("source", "manual"),
+        )
+
+
+@dataclass
+class LyricLine:
+    id: str
+    text: str
+    start_ms: float
+    end_ms: float
+    words: list[Word] = field(default_factory=list)
+    translation: str = ""
+    locked: bool = False
+    source: Source = "manual"
+
+    @property
+    def duration_ms(self) -> float:
+        return max(0.0, self.end_ms - self.start_ms)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "text": self.text,
+            "start_ms": self.start_ms,
+            "end_ms": self.end_ms,
+            "translation": self.translation,
+            "locked": self.locked,
+            "source": self.source,
+            "words": [word.to_dict() for word in self.words],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(
+            id=str(data.get("id") or new_id("line")),
+            text=str(data.get("text", "")),
+            start_ms=float(data.get("start_ms", 0.0)),
+            end_ms=float(data.get("end_ms", 0.0)),
+            words=[Word.from_dict(word) for word in data.get("words", [])],
+            translation=str(data.get("translation", "")),
+            locked=bool(data.get("locked", False)),
+            source=data.get("source", "manual"),
+        )
+
+
+@dataclass
+class LyricTrack:
+    id: str
+    name: str
+    language: str = "auto"
+    singer: str = ""
+    lines: list[LyricLine] = field(default_factory=list)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "language": self.language,
+            "singer": self.singer,
+            "lines": [line.to_dict() for line in self.lines],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(
+            id=str(data.get("id") or new_id("track")),
+            name=str(data.get("name", "Lyrics")),
+            language=str(data.get("language", "auto")),
+            singer=str(data.get("singer", "")),
+            lines=[LyricLine.from_dict(line) for line in data.get("lines", [])],
+        )
+
+
+@dataclass
+class AudioTrack:
+    id: str
+    name: str
+    path: str = ""
+    duration_ms: float = 0.0
+    sample_rate: int = 0
+    offset_ms: float = 0.0
+    gain: float = 1.0
+    mute: bool = False
+    solo: bool = False
+    role: str = "mix"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "name": self.name,
+            "path": self.path,
+            "duration_ms": self.duration_ms,
+            "sample_rate": self.sample_rate,
+            "offset_ms": self.offset_ms,
+            "gain": self.gain,
+            "mute": self.mute,
+            "solo": self.solo,
+            "role": self.role,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(
+            id=str(data.get("id") or new_id("audio")),
+            name=str(data.get("name", "Audio")),
+            path=str(data.get("path", "")),
+            duration_ms=float(data.get("duration_ms", 0.0)),
+            sample_rate=int(data.get("sample_rate", 0)),
+            offset_ms=float(data.get("offset_ms", 0.0)),
+            gain=float(data.get("gain", 1.0)),
+            mute=bool(data.get("mute", False)),
+            solo=bool(data.get("solo", False)),
+            role=str(data.get("role", "mix")),
+        )
+
+
+@dataclass
+class Project:
+    title: str
+    audio_tracks: list[AudioTrack] = field(default_factory=list)
+    lyric_tracks: list[LyricTrack] = field(default_factory=list)
+    metadata: dict[str, str] = field(default_factory=dict)
+    schema_version: int = SCHEMA_VERSION
+    path: Path | None = field(default=None, compare=False, repr=False)
+
+    @classmethod
+    def empty(cls, title: str = "untitled") -> Self:
+        return cls(
+            title=title,
+            audio_tracks=[],
+            lyric_tracks=[LyricTrack(id=new_id("track"), name="Lyrics")],
+        )
+
+    def ensure_lyric_track(self) -> LyricTrack:
+        if not self.lyric_tracks:
+            self.lyric_tracks.append(LyricTrack(id=new_id("track"), name="Lyrics"))
+        return self.lyric_tracks[0]
+
+    def iter_lines(self) -> list[LyricLine]:
+        return [line for track in self.lyric_tracks for line in track.lines]
+
+    def find_line(self, line_id: str) -> tuple[LyricTrack, LyricLine] | None:
+        for track in self.lyric_tracks:
+            for line in track.lines:
+                if line.id == line_id:
+                    return track, line
+        return None
+
+    def find_word(self, line_id: str, word_id: str) -> tuple[LyricLine, Word] | None:
+        found = self.find_line(line_id)
+        if found is None:
+            return None
+        _, line = found
+        for word in line.words:
+            if word.id == word_id:
+                return line, word
+        return None
+
+    def duration_ms(self) -> float:
+        audio_end = max(
+            (track.duration_ms + track.offset_ms for track in self.audio_tracks),
+            default=0.0,
+        )
+        lyric_end = max((line.end_ms for line in self.iter_lines()), default=0.0)
+        return max(audio_end, lyric_end, 1_000.0)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "title": self.title,
+            "metadata": dict(self.metadata),
+            "audio_tracks": [track.to_dict() for track in self.audio_tracks],
+            "lyric_tracks": [track.to_dict() for track in self.lyric_tracks],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        version = int(data.get("schema_version", 0))
+        if version > SCHEMA_VERSION:
+            raise ValueError(
+                f"工程 schema v{version} 比 app 支持的 v{SCHEMA_VERSION} 新"
+            )
+        return cls(
+            schema_version=SCHEMA_VERSION,
+            title=str(data.get("title", "untitled")),
+            metadata={
+                str(key): str(value) for key, value in data.get("metadata", {}).items()
+            },
+            audio_tracks=[
+                AudioTrack.from_dict(track) for track in data.get("audio_tracks", [])
+            ],
+            lyric_tracks=[
+                LyricTrack.from_dict(track) for track in data.get("lyric_tracks", [])
+            ],
+        )
+
+    def save(self, path: str | Path | None = None, *, backup: bool = True) -> Path:
+        target = Path(path) if path is not None else self.path
+        if target is None:
+            raise ValueError("保存工程需要路径")
+        target = target.resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        text = json.dumps(self.to_dict(), ensure_ascii=False, indent=2) + "\n"
+        fd, temp_name = tempfile.mkstemp(
+            prefix=target.name + ".", suffix=".tmp", dir=target.parent
+        )
+        temp_path = Path(temp_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(text)
+                handle.flush()
+                os.fsync(handle.fileno())
+            if backup and target.exists():
+                shutil.copy2(target, target.with_suffix(target.suffix + ".bak"))
+            os.replace(temp_path, target)
+        finally:
+            temp_path.unlink(missing_ok=True)
+        self.path = target
+        return target
+
+    @classmethod
+    def load(cls, path: str | Path) -> Self:
+        target = Path(path).resolve()
+        project = cls.from_dict(json.loads(target.read_text(encoding="utf-8")))
+        project.path = target
+        return project
+
+
+class Command(Protocol):
+    label: str
+
+    def apply(self, project: Project) -> None: ...
+
+    def undo(self, project: Project) -> None: ...
+
+
+@dataclass
+class SetLineBoundaryCommand:
+    line_id: str
+    field: LineField
+    old_ms: float
+    new_ms: float
+    label: str = "调整行边界"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_ms == self.new_ms
+
+    def apply(self, project: Project) -> None:
+        found = project.find_line(self.line_id)
+        if found is not None:
+            setattr(found[1], self.field, self.new_ms)
+
+    def undo(self, project: Project) -> None:
+        found = project.find_line(self.line_id)
+        if found is not None:
+            setattr(found[1], self.field, self.old_ms)
+
+
+@dataclass
+class SetWordBoundaryCommand:
+    line_id: str
+    word_id: str
+    field: LineField
+    old_ms: float
+    new_ms: float
+    label: str = "调整词边界"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_ms == self.new_ms
+
+    def apply(self, project: Project) -> None:
+        found = project.find_word(self.line_id, self.word_id)
+        if found is not None:
+            setattr(found[1], self.field, self.new_ms)
+
+    def undo(self, project: Project) -> None:
+        found = project.find_word(self.line_id, self.word_id)
+        if found is not None:
+            setattr(found[1], self.field, self.old_ms)
+
+
+@dataclass
+class SetLockedCommand:
+    line_id: str
+    word_id: str | None
+    old_locked: bool
+    new_locked: bool
+    label: str = "切换锁定"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_locked == self.new_locked
+
+    def _target(self, project: Project) -> LyricLine | Word | None:
+        if self.word_id is None:
+            found = project.find_line(self.line_id)
+            return found[1] if found is not None else None
+        found_word = project.find_word(self.line_id, self.word_id)
+        return found_word[1] if found_word is not None else None
+
+    def apply(self, project: Project) -> None:
+        target = self._target(project)
+        if target is not None:
+            target.locked = self.new_locked
+
+    def undo(self, project: Project) -> None:
+        target = self._target(project)
+        if target is not None:
+            target.locked = self.old_locked
+
+
+@dataclass
+class ShiftLineCommand:
+    line_id: str
+    old_start_ms: float
+    old_end_ms: float
+    new_start_ms: float
+    new_end_ms: float
+    label: str = "平移行"
+
+    @property
+    def is_noop(self) -> bool:
+        return (
+            self.old_start_ms == self.new_start_ms
+            and self.old_end_ms == self.new_end_ms
+        )
+
+    def apply(self, project: Project) -> None:
+        found = project.find_line(self.line_id)
+        if found is not None:
+            found[1].start_ms = self.new_start_ms
+            found[1].end_ms = self.new_end_ms
+
+    def undo(self, project: Project) -> None:
+        found = project.find_line(self.line_id)
+        if found is not None:
+            found[1].start_ms = self.old_start_ms
+            found[1].end_ms = self.old_end_ms
+
+
+@dataclass
+class ShiftWordCommand:
+    line_id: str
+    word_id: str
+    old_start_ms: float
+    old_end_ms: float
+    new_start_ms: float
+    new_end_ms: float
+    label: str = "平移词"
+
+    @property
+    def is_noop(self) -> bool:
+        return (
+            self.old_start_ms == self.new_start_ms
+            and self.old_end_ms == self.new_end_ms
+        )
+
+    def apply(self, project: Project) -> None:
+        found = project.find_word(self.line_id, self.word_id)
+        if found is not None:
+            found[1].start_ms = self.new_start_ms
+            found[1].end_ms = self.new_end_ms
+
+    def undo(self, project: Project) -> None:
+        found = project.find_word(self.line_id, self.word_id)
+        if found is not None:
+            found[1].start_ms = self.old_start_ms
+            found[1].end_ms = self.old_end_ms
+
+
+class History:
+    def __init__(self) -> None:
+        self._undo: list[Command] = []
+        self._redo: list[Command] = []
+        self.dirty = False
+
+    def execute(self, command: Command, project: Project) -> bool:
+        if getattr(command, "is_noop", False):
+            return False
+        command.apply(project)
+        self._undo.append(command)
+        self._redo.clear()
+        self.dirty = True
+        return True
+
+    def record(self, command: Command) -> bool:
+        if getattr(command, "is_noop", False):
+            return False
+        self._undo.append(command)
+        self._redo.clear()
+        self.dirty = True
+        return True
+
+    def undo(self, project: Project) -> str | None:
+        if not self._undo:
+            return None
+        command = self._undo.pop()
+        command.undo(project)
+        self._redo.append(command)
+        self.dirty = True
+        return command.label
+
+    def redo(self, project: Project) -> str | None:
+        if not self._redo:
+            return None
+        command = self._redo.pop()
+        command.apply(project)
+        self._undo.append(command)
+        self.dirty = True
+        return command.label
+
+    def mark_saved(self) -> None:
+        self.dirty = False
+
+    @property
+    def can_undo(self) -> bool:
+        return bool(self._undo)
+
+    @property
+    def can_redo(self) -> bool:
+        return bool(self._redo)

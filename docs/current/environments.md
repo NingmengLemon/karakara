@@ -7,12 +7,15 @@
 | 核心 `karakara` | 根 `.venv`（`uv sync`，editable） | **不需要** |
 | 图形工具 `karakara-gui` | 同上 | **不需要** |
 | 共用底座 `karakara-runtime` | 同上（只有标准库） | **不需要** |
+| 打轴 app `karakara-app` | `app/` 自己的 `.venv`（`uv sync --project app`） | **不需要** |
 | 分离 worker（`demucs`） | `workers/separator-demucs` 自己的 `.venv` | 需要（CUDA 版） |
 | 分离 worker（`audio-separator`） | `workers/separator-audio-separator` 自己的 `.venv` | 需要（**CPU** 版） |
 | 对齐服务（`hfa`） | `workers/aligner-hfa` 自己的 `.venv` | **不需要**：走 onnxruntime，且是 **CPU** 版 |
 | 对齐服务（`qwen3`） | `workers/aligner-qwen3` 自己的 `.venv` | 需要（CUDA 版） |
 
 - **`packages/*` 是 uv workspace 的成员**，共享一个 lockfile 与一个根 `.venv`。
+- **`app/` 不是成员**，是独立的 PySide6 project：自己的 `pyproject.toml`、`uv.lock`、
+  `.venv`。PySide6 不进根环境。
 - **`workers/*` 不是成员**，各自一个独立 project：自己的 `pyproject.toml`、自己的
   `uv.lock`、自己的 `.venv`。原因很硬：workspace 是单一 lockfile + 一个 `.venv`，而四个
   worker 环境的 numpy 就不一样（实测 `separator-demucs` 是 1.26.4、`separator-audio-separator`
@@ -34,6 +37,10 @@
 ```bash
 uv sync                          # 装三个成员
 uv run karakara -l song.lrc -a song.flac -o song.kara.lrc
+
+# app 骨架：独立 project，第一次要 sync
+uv sync --project app
+uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 ```
 
 worker 与服务：它们不在根 `.venv` 里，所以命令要带 `--project`：
