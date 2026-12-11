@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -165,6 +166,8 @@ def write_lrc(project: Project, path: str | Path) -> Path:
             handle.write(text)
             handle.flush()
             os.fsync(handle.fileno())
+        if target.exists():
+            shutil.copy2(target, target.with_suffix(target.suffix + ".bak"))
         os.replace(temp_path, target)
     finally:
         temp_path.unlink(missing_ok=True)

@@ -348,7 +348,24 @@ class MainWindow(QMainWindow):
         self.timeline.update()
 
     # -------------------------------------------------------------------- file
+    def _confirm_discard(self) -> bool:
+        if not self.history.dirty:
+            return True
+        answer = QMessageBox.question(
+            self,
+            "Unsaved changes",
+            "Save changes before continuing?",
+            QMessageBox.StandardButton.Save
+            | QMessageBox.StandardButton.Discard
+            | QMessageBox.StandardButton.Cancel,
+        )
+        if answer == QMessageBox.StandardButton.Save:
+            return self.save_project()
+        return answer == QMessageBox.StandardButton.Discard
+
     def open_project(self) -> None:
+        if not self._confirm_discard():
+            return
         path, _ = QFileDialog.getOpenFileName(
             self, "Open Project", str(Path.cwd()), "karakara project (*.json)"
         )
@@ -372,12 +389,16 @@ class MainWindow(QMainWindow):
         self.player.close()
         if project.audio_tracks and project.audio_tracks[0].path:
             try:
-                self._load_audio_path(Path(project.audio_tracks[0].path))
+                self._load_audio_path(
+                    Path(project.audio_tracks[0].path), mark_dirty=False
+                )
             except Exception as exc:  # noqa: BLE001
                 self.statusBar().showMessage(f"Audio not loaded: {exc}")
         self._refresh_all()
 
     def open_audio(self) -> None:
+        if not self._confirm_discard():
+            return
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Open Audio",
@@ -392,13 +413,19 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Open Audio", str(exc))
 
     def load_audio_path(self, path: str | Path) -> None:
-        self._load_audio_path(Path(path))
+        self._load_audio_path(Path(path), mark_dirty=True)
 
-    def _load_audio_path(self, path: Path) -> None:
+    def _load_audio_path(self, path: Path, *, mark_dirty: bool = True) -> None:
         audio = load_audio(path)
-        self._apply_audio(audio, path)
+        self._apply_audio(audio, path, mark_dirty=mark_dirty)
 
-    def _apply_audio(self, audio: AudioData, path: Path | None = None) -> None:
+    def _apply_audio(
+        self,
+        audio: AudioData,
+        path: Path | None = None,
+        *,
+        mark_dirty: bool = True,
+    ) -> None:
         source = path or audio.path
         if self.project.audio_tracks:
             track = self.project.audio_tracks[0]
@@ -427,10 +454,14 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Loaded {source.name}")
         self.timeline.refresh()
         self.timeline.fit_to_project()
+        if mark_dirty:
+            self.history.dirty = True
         self._update_title()
         self._update_time()
 
     def open_lyrics(self) -> None:
+        if not self._confirm_discard():
+            return
         path, _ = QFileDialog.getOpenFileName(
             self, "Open LRC", str(Path.cwd()), "LRC (*.lrc);;All files (*)"
         )
@@ -446,6 +477,7 @@ class MainWindow(QMainWindow):
         track, imported = import_into_project(self.project, target)
         self.project.title = target.stem
         self.timeline.set_project(self.project)
+        self.history.dirty = True
         self._refresh_all()
         message = f"Loaded {len(track.lines)} lines"
         if imported.warnings:
