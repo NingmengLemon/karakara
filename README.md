@@ -21,7 +21,8 @@ CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
 ```
 
 顺手写了一个简陋的 LRC 歌词解析器：[lemony-lrc-parser](https://github.com/NingmengLemon/lemony-lrc-parser)，
-参考 [SPL 歌词格式](https://moriafly.com/standards/spl.html)。
+参考 [SPL 歌词格式](https://moriafly.com/standards/spl.html) 的逐字标签写法；本项目把 SPL
+视为增强型 LRC，不当作独立格式。
 
 ## 跑起来
 
