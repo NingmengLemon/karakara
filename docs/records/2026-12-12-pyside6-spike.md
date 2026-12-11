@@ -53,13 +53,13 @@
 
 | 路径 | DPR | p50 | p95 | max | 超过 16.7ms | 说明 |
 |---|---:|---:|---:|---:|---:|---|
-| 自绘 QPainter | 1.25 | 7.7ms | 8.6ms | 15.5ms | 0 / 71 | 含波形、轨道头、文字、LOD |
-| 自绘 QPainter | 1.5 | 9.1ms | 13.8ms | 17.2ms | 1 / 71 | 1600x900 logical，2400x1350 physical |
+| 自绘 QPainter | 1.25 | 7.7ms | 8.6ms | 15.5ms | 0 / 71 | 1600x900 logical |
+| 自绘 QPainter | 1.5 | 9.4ms | 11.8ms | 16.3ms | 0 / 71 | 1706x960 logical，2559x1440 physical |
 | QGraphicsView | 1.25 | 5.9ms | 9.5ms | 9.9ms | 0 / 70 | 4668 个 item，无波形/轨道头/文字 |
-| QGraphicsView | 1.5 | 6.2ms | 9.4ms | 9.9ms | 0 / 70 | 同上 |
+| QGraphicsView | 1.5 | 6.0ms | 9.4ms | 11.4ms | 0 / 70 | 同上 |
 
-DPR 1.5 的 2400x1350 physical 比 2560x1440 少约 12% 像素，接近但不是精确的
-1440p/150% 组合。QGraphicsView 这两行**不是公平对照**：它只画了歌词行块和词块，没有
+DPR 1.5 这一行是 1706x960 logical × 1.5 = 2559x1440 physical，基本就是 1440p/150%。
+QGraphicsView 这两行**不是公平对照**：它只画了歌词行块和词块，没有
 波形、轨道头、文字，而且用的是等比缩放，和「只缩放时间轴」的真实交互不同。它能说明
 场景图在这个规模下不会天然爆炸，不能说明它比自绘快。截图在
 `tmp/spike/pyside6_timeline/out/` 的 `window_timeline.png` 与 `window_graphics_full.png`。
@@ -126,7 +126,7 @@ blocksize 参数没有改变节奏，驱动实际缓冲看起来在 2048 帧量�
 
 ## 限制
 
-- 时间轴测了 offscreen 与 1600x900 真实窗口（DPR 1.25/1.5）；150% 是 2400x1350 physical，不是精确的 1440p。
+- 时间轴测了 offscreen 与真实窗口：1600x900@125%、1706x960@150%（2559x1440 physical）。
 - 数据是合成的，没有真实波形、真实文本长度、真实歌词行数。
 - 没有交互滚动/拖拽/选择；真实窗口基准也是脚本改视图后 `repaint`，不测事件处理、吸附、撤销。
 - QGraphicsView 只做 item-only 对照，不含波形/轨道头/文字，且等比缩放，不是公平对照。
@@ -153,7 +153,7 @@ uv run --with sounddevice --with numpy python tmp/spike/pyside6_timeline/audio_a
 
 锁 PySide6 之前还应补：
 
-1. 精确 1440p/150% 下的交互滚动、缩放、拖拽、选择，而不只是重绘；
+1. 1440p/150% 下的真实滚动、缩放、拖拽、选择，而不只是重绘；
 2. QGraphicsView 公平对照：带波形、轨道头、文字，只缩放时间轴，确认自绘还是场景图更适合命中/选择；
 3. 音频：以 WASAPI exclusive 8ms 为基线，调 ASIO 驱动控制面板缓冲后再比；补循环接缝、seek、变速、USB DAC/蓝牙与端到端敲击；
 4. 2 万行工程的真实保存策略（orjson/后台线程/增量）与自动保存恢复演练；
