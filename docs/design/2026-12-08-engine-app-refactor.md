@@ -1,6 +1,6 @@
 # Engine / App 拆分设计
 
-- 状态：设计稿，未实现
+- 状态：设计稿；阶段 1（core 服务化）与 app 骨架已落地，engine/包拆分未做
 - 日期：2026-12-08
 - 决策：`core + engine + cli + app` 四块；engine 无状态；工程由 app 持有；app 技术栈待定（PySide6 / 纯 WebUI / Tauri）；CLI 只保留行级歌词逐字化
 - 产品目标：[2026-12-12-product-goal.md](2026-12-12-product-goal.md)
@@ -433,7 +433,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - 已修「没有词级时间仍算成功」。
 - 后续补 characterization：现有 CLI 行为、产物字节、错误退出码。
 
-### 阶段 1：core 服务化（行为不变）
+### 阶段 1：core 服务化（行为不变，已完成）
 
 - 在现有包里加 `AlignOptions`/`AlignResult`/`RunReport`/`LineReport`/`ProgressEvent`/`CancelToken`。
 - `gen_kara` 外层改成 `KaraokeService.align`，旧函数保留兼容包装；CLI 改用服务。
@@ -447,7 +447,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - 架构闸门：core 无 CLI/HTTP/UI import；CLI 只 import core 公开服务。
 - `packages/karakara` 缩成旧 GUI 的兼容 shim：保留 `karakara.batch` / `karakara.utils.io` 的 import 路径，内部转发到 `karakara_core`（必要时 `karakara_cli`）的公开 API；移除 console script，避免和新 CLI 抢 `karakara` 命令。阶段 5 再和旧 GUI 一起删。
 
-### 阶段 3：app 骨架与手动路径（可与阶段 4 并行）
+### 阶段 3：app 骨架与手动路径（骨架已完成，可与阶段 4 并行）
 
 - 开始前定 app 技术栈（PySide6 / 纯 WebUI / Tauri），用可抛弃的交互原型验证多轨时间轴、波形、播放、敲击/拖拽、预览的交互与性能。
 - 新建 `app/`：工程模型、轨道模型、时间轴、波形、预览、传输控制、撤销栈。
