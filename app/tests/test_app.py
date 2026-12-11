@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 from karakara_app.main_window import MainWindow, apply_dark_theme
 from karakara_app.model import LyricLine, Project, new_id
 from PySide6.QtWidgets import QApplication
@@ -31,5 +33,17 @@ def test_main_window_smoke_and_edit(qapp: QApplication) -> None:
     assert line.start_ms == 2_000
     image = window.grab()
     assert image.width() == 1_200
+    window.history.mark_saved()
+    window.close()
+
+
+def test_load_lyrics_marks_dirty(qapp: QApplication) -> None:
+    sample = (
+        Path(__file__).resolve().parents[2] / "samples" / "whisper_a_secret_to_me.lrc"
+    )
+    window = MainWindow(Project.empty())
+    window.load_lyrics_path(sample)
+    assert window.history.dirty
+    assert len(window.project.lyric_tracks[0].lines) == 28
     window.history.mark_saved()
     window.close()

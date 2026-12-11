@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from karakara_app.lrc import apply_import, import_lrc, serialize_lrc
+from karakara_app.lrc import apply_import, import_lrc, serialize_lrc, write_lrc
 from karakara_app.model import Project
 from lemony_lrc_parser import loads
 
@@ -35,3 +35,14 @@ def test_roundtrip_keeps_byword_times() -> None:
         round(token.start if token.start is not None else byword.start)
         for token in byword.content
     ] == [round(word.start_ms) for word in imported.lines[13].words]
+
+
+def test_write_lrc_keeps_backup(tmp_path: Path) -> None:
+    imported = import_lrc(SAMPLE)
+    project = Project.empty()
+    apply_import(project, imported)
+    target = tmp_path / "out.lrc"
+    write_lrc(project, target)
+    first = target.read_bytes()
+    write_lrc(project, target)
+    assert target.with_suffix(".lrc.bak").read_bytes() == first
