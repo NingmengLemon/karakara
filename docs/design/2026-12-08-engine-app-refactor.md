@@ -1,8 +1,8 @@
 # Engine / App 拆分设计
 
 - 状态：设计稿，未实现
-- 日期：2026-12-08；2026-12-12 按产品目标修订
-- 决策：`core + engine + cli + app` 四块；engine 无状态；project 由 app 持有；app 技术栈待定；CLI 只保留行级歌词逐字化
+- 日期：2026-12-08
+- 决策：`core + engine + cli + app` 四块；engine 无状态；工程由 app 持有；app 技术栈待定（PySide6 / 纯 WebUI / Tauri）；CLI 只保留行级歌词逐字化
 - 产品目标：[2026-12-12-product-goal.md](2026-12-12-product-goal.md)
 - 关联：当前行为见 [../current/pipeline.md](../current/pipeline.md)、[../current/aligner.md](../current/aligner.md)、[../current/logging.md](../current/logging.md)、[../current/offset-gui.md](../current/offset-gui.md)；本文只描述准备怎么改
 - 前情：全库审查在 2026-12-07 做了一轮，P0「没有词级时间仍算成功」已在 2026-12-08 修复；本文不重复审查结论
@@ -11,21 +11,21 @@
 
 现在 `packages/karakara` 同时承担领域逻辑、流水线编排、CLI 参数、批处理、交互式 tkinter、后端登记和产物写出。`packages/karakara-gui` 是一个只调全局偏移的临时工具，还在 import core 内部模块。
 
-产品目标已经改成 app 为主：app 是多轨时间轴编辑器，CLI 只保留「行级 LRC -> 逐字 LRC」。这要求结构做四件事：
+产品目标：app 为主，CLI 只保留「行级 LRC -> 逐字 LRC」。这要求结构做四件事：
 
 1. **core 是纯后端库**：领域模型、流水线、服务层、报告，不依赖 CLI、HTTP、UI。
-2. **engine 是 FastAPI 后端**：把 core 暴露成 HTTP/OpenAPI，管理短生命周期的 job，不持有 project。
+2. **engine 是 FastAPI 后端**：把 core 暴露成 HTTP/OpenAPI，管理短生命周期的 job，不持有工程。
 3. **cli 是窄命令行**：只做单文件/批量的行级歌词逐字化，外加 `doctor`/`version`；默认进程内调 core，不要求 engine。
-4. **app 是主产品**：多轨时间轴、波形、预览、手动打轴、工程与缓存都由 app 持有；它只通过 engine 的 OpenAPI 客户端取计算能力，手动路径可以完全不用 engine。
+4. **app 是主产品**：多轨时间轴、波形、预览、手动打轴、工程与缓存都由 app 持有；它通过 engine HTTP 取计算能力，若 app 是 Python 栈也可直接调 core，手动路径可以完全不用 engine。
 
-workers 保持独立 project；runtime 保持共用底座。
+workers 保持独立 uv project；runtime 保持共用底座。
 
 ## 2. 非目标
 
 - 不在本轮重写分离/对齐算法，也不改 HFA、Qwen3、Demucs、audio-separator 的模型选择。
 - 不把 engine 做成多用户服务：默认 localhost，不做鉴权、账号、配额、数据库。
 - 不承诺 Python 包 `karakara` 的 import 兼容；CLI 命令与参数体验另算。
-- 不在本文定 app 的框架（Electron / Tauri / Web / 原生都行），只定它需要的契约。
+- 不在本文定 app 的框架（PySide6 / Electron / Tauri / Web / 原生都行），只定它需要的契约。
 - 不在本文展开 app 的交互细节；产品路径、界面模型、编辑能力见[产品目标](2026-12-12-product-goal.md)。
 - 不把 GUI 代码迁进 engine；app 与 engine 是两个进程、两个构建。
 - 不做视频剪辑器，也不做完整 DAW；预览区不是合成器。
@@ -35,9 +35,9 @@ workers 保持独立 project；runtime 保持共用底座。
 ```text
 app（主产品；技术栈待定，独立进程）
   ├─ 本地：音频播放、波形、工程、撤销、LRC 序列化
-  └─ OpenAPI 客户端 ──> karakara-engine
-                          └─> karakara-core
-                          └─> workers/*（子进程或 HTTP）
+  ├─ 非 Python 栈 ──> OpenAPI ──> karakara-engine ──> karakara-core
+  └─ Python 栈 ──> karakara-core（engine 可选）
+                        └─> workers/*（子进程或 HTTP）
 
 karakara-cli（karakara 命令）
   └─ 进程内 ──> karakara-core
@@ -53,8 +53,8 @@ packages/
   karakara-engine/     # FastAPI 后端：app/、jobs/、schemas/、manifest
   karakara-cli/        # CLI：align / batch / doctor / version
   karakara-runtime/    # 共用底座：路径、日志、worker 协议
-app/                   # 新 GUI；技术栈待定，不进 uv workspace
-workers/               # 四个独立 worker project，不变
+app/                   # 新 GUI；技术栈待定，独立构建
+workers/               # 四个独立 worker uv project，不变
 docs/
   current/             # 现状
   design/              # 本类设计稿
@@ -64,7 +64,7 @@ docs/
 
 旧的 `packages/karakara` 与 `packages/karakara-gui` 在迁移完成后删除。`karakara` 命令名保留，Python import 名改为 `karakara_cli` / `karakara_core` / `karakara_engine` / `karakara_runtime`。
 
-app 是主产品，但可以不进 uv workspace：它的构建、依赖和发布节奏跟 Python 后端不同。是否分仓在阶段 6 再评估。
+app 是主产品，但独立构建：是否进 uv workspace、是否分仓，取决于技术栈与发布方式，在阶段 6 再评估。
 
 ## 4. 包与依赖
 
@@ -74,7 +74,7 @@ app 是主产品，但可以不进 uv workspace：它的构建、依赖和发布
 | `karakara-engine` | `karakara_engine` | FastAPI 应用、job 管理、schema、OpenAPI、manifest | core、runtime、fastapi、pydantic、uvicorn |
 | `karakara-cli` | `karakara_cli` | 参数解析、单文件/批处理、doctor/version、控制台输出 | core、runtime；不依赖 engine |
 | `karakara-runtime` | `karakara_runtime` | 仓库定位、日志配置、行协议 | 仅标准库 |
-| app | 无 Python | 工程状态、多轨时间轴、播放、缓存、GUI、OpenAPI 客户端 | engine HTTP |
+| app | 视技术栈 | 工程状态、多轨时间轴、播放、缓存、GUI、OpenAPI 客户端 | engine HTTP；Python 栈可直接依赖 core |
 
 依赖方向必须单向：
 
@@ -82,13 +82,14 @@ app 是主产品，但可以不进 uv workspace：它的构建、依赖和发布
 core -> runtime
 engine -> core, runtime
 cli -> core, runtime
-app -> engine HTTP
+app -> engine HTTP（非 Python 栈）
+app -> core（Python 栈，engine 可选）
 workers -> runtime
 ```
 
 core 不 import FastAPI、pydantic、uvicorn、argparse、tkinter，也不 import engine/cli/app。建议加一个 `tests/test_architecture.py` 用 AST 检查这些边界，防止以后回流。
 
-core 的依赖也要顺手收缩：`pydantic`、`pypinyin`、`zhconv`、`regex`、`eval-type-backport` 不属于 core 的运行时依赖；`soundfile` 只在测试/worker/GUI 用。引擎需要 pydantic，worker 需要各自的重依赖，各自声明。
+core 的依赖也要顺手收缩：`pydantic`、`pypinyin`、`zhconv`、`regex`、`eval-type-backport` 不属于 core 的运行时依赖；`soundfile` 只在测试/worker/GUI 用。engine 需要 pydantic，worker 需要各自的重依赖，各自声明。
 
 ## 5. core：纯后端
 
@@ -164,14 +165,14 @@ class KaraokeService:
 
 - `AlignResult` 包含 `Lyrics`、`RunReport`、可选的 `vocals` 路径/临时产物；core 不负责把 LRC 写到用户路径。
 - `BatchService` 负责发现配对、调用 `KaraokeService`、逐项收集 `FileReport`；写出交给 CLI。
-- `analyze` 返回 app 需要的中间数据：音频时长/采样率、峰值包络、行窗口、人声活动、偏移估计与校验、语言判定、分离信息。具体字段在实现时定，但不应让 app 去读日志。
+- `analyze` 返回 app 需要的中间数据：音频时长/采样率、峰值包络、行区间、人声活动、偏移估计与校验、语言判定、分离信息。具体字段在实现时定，但不应让 app 去读日志。
 - `progress` 是 `Callable[[ProgressEvent], None]`；`cancel` 是一个可查询/等待的 token。core 在阶段之间与逐行循环里检查；worker 侧的取消由 engine/适配器负责。
 - `RunReport` 至少包含：语言、后端/模型、偏移、分离耗时、每行状态（aligned/preserved/skipped/failed）、跳过原因、单元数、零长度数、trim、首末 token 偏移、覆盖率、警告。P0 的「没有词级时间」错误也走这个报告。
 - 错误类型：`InvalidOptions`、`ModelMissing`、`WorkerUnavailable`、`AlignmentEnvironmentError`、`NoWordTimingError`、`Cancelled`。CLI 映射退出码，engine 映射 HTTP，app 映射 UI。
 
 ### 5.3 手动路径不进入 core
 
-app 的工程模型、多轨、撤销栈、手动打轴都在 app 侧，不塞进 core。core 只负责：
+app 的工程模型、多轨、撤销栈、手动打轴都在 app 侧，不塞进 core。即使 app 选 Python 栈，也只复用 core 的计算与序列化，不把工程状态塞回 core。core 只负责：
 
 - 解析/序列化歌词；
 - 分离、分析、对齐；
@@ -215,17 +216,18 @@ karakara_engine/
 
 ### 6.2 无状态的含义
 
-- engine **不保存 project**：没有 project id、没有音频库、没有长期 LRC 状态。
+- engine **不保存工程**：没有工程 id、没有音频库、没有长期 LRC 状态。
 - 每个请求自带音频（或已分离的人声）与歌词；job 结束后只保留短 TTL 的临时产物，app 下载后自行保存。
-- job 表是短生命周期的执行状态，不是项目状态；重启 engine 后旧 job 可以丢，app 需要重试。
-- app 负责 project、音频、LRC、vocals、峰值、报告、缓存与撤销。
+- job 表是短生命周期的执行状态，不是工程状态；重启 engine 后旧 job 可以丢，app 需要重试。
+- app 负责工程、音频、LRC、vocals、峰值、报告、缓存与撤销。
 
 这是有意的取舍：engine 简单、可重启、可远程；代价是 app 必须自己缓存与重试。为了不让每次重对齐都重新分离，约定的做法是：
 
 - `POST /v1/separate` 产出 vocals 文件，app 下载并按内容哈希缓存；
 - 后续 `POST /v1/align` / `/v1/analyze` 可以带 `vocals` 文件，engine 跳过分离；
 - app 的缓存键至少包含音频内容、分离后端/模型、预处理配置；预处理变了要重新分离或重新预处理；
-- 对齐是确定性的：同一份 vocals + 同一份 LRC + 同一组选项，结果应逐字节一致。app 的局部重对齐因此可以只替换选中行。
+- 对齐是确定性的：同一份 vocals + 同一份 LRC + 同一组选项，结果应逐字节一致；这保证导出可复现。
+- 局部重对齐只替换选中行，依据是 `only_lines` 契约与 app 的锁定过滤；与对齐确定性无关。
 
 ### 6.3 API 草案
 
@@ -238,7 +240,7 @@ karakara_engine/
 | GET | `/v1/version` | 简短版本信息 |
 | GET | `/openapi.json` | OpenAPI |
 | POST | `/v1/separate` | 音频 -> vocals/伴奏等 artifact；job |
-| POST | `/v1/analyze` | 音频/人声 + LRC -> 时长、峰值、行窗口、活动度、偏移估计、分析结果；job |
+| POST | `/v1/analyze` | 音频/人声 + LRC -> 时长、峰值、行区间、活动度、偏移估计、分析结果；job |
 | POST | `/v1/align` | 音频/人声 + LRC + options -> 结构化歌词、LRC、report；job |
 | GET | `/v1/jobs/{job_id}` | 状态、阶段、进度、错误 |
 | GET | `/v1/jobs/{job_id}/events` | SSE 进度事件 |
@@ -249,8 +251,8 @@ karakara_engine/
 请求形状：
 
 - `multipart/form-data`：`audio`（或 `vocals`）、`lyrics`（LRC 文本或文件）、`options`（JSON 字符串）。
-- `only_lines` 允许 app 只重对齐选中行，返回完整 LRC；没有传则整首。
-- `lyrics` 用 app 当前编辑后的行时间，因此「粗打后逐字化」不需要额外的行窗口字段。
+- `lyrics` 始终是完整 LRC；`only_lines` 只列出本次要重对齐的未锁定行，core 对未列出的行原样保留，所以索引基准不会缺行。没有传 `only_lines` 则整首。
+- `lyrics` 用 app 当前编辑后的行时间，因此「粗打后逐字化」不需要额外的行区间字段。
 - `separate` 至少返回 `vocals`；能同时返回 `instrumental` 时一起返回。多歌手/多 stem 是后续能力，先把响应结构留成 `stems`。
 - 单文件/批处理在 engine 里不做批量目录发现；批量是 CLI 的事。app 需要多文件时自行提交多个 job。
 
@@ -288,7 +290,7 @@ job 状态：
 - 取消是协作式的：core 在阶段/行之间检查；分离 worker 卡在模型里时由 engine terminate/kill，不能让 worker 继续跑。
 - 每个 job 用独立临时目录；结束后保留 artifacts 到 TTL（例如 30 分钟），后台清理。
 - 进度事件至少包含 stage、current、total、message；SSE 一行一个 JSON，断线不影响 job。
-- engine 不做 project 持久化，不做数据库；app 负责保存。
+- engine 不做工程持久化，不做数据库；app 负责保存。
 
 ### 6.5 manifest、配置与安全
 
@@ -316,17 +318,17 @@ karakara version
 - 删除 `interactive.py` 与 tkinter；无参数时只打印帮助。文件选择、工程、时间轴编辑都交给 app。
 - 旧 `karakara-gui` 在 app 可用前保留为临时偏移工具；app 可用后删除。
 
-## 8. app：主产品与 project 持有者
+## 8. app：主产品与工程持有者
 
 app 的技术栈待定，契约先定。产品与交互见[产品目标](2026-12-12-product-goal.md)。
 
-- app 本地持有 project：音频、多轨时间轴、LRC、vocals 缓存、峰值、分析结果、逐行报告、用户编辑与撤销。
-- app 通过 OpenAPI 生成客户端调用 engine；不 import Python。
-- 上传音频/LRC 到 `/v1/analyze` 或 `/v1/separate`；下载 vocals/peaks/report 并缓存。
-- 重对齐时带 `vocals` 与 `only_lines`，避免重新分离和全量对齐；锁定行不送进请求。
+- app 本地持有工程：音频、多轨时间轴、LRC、vocals 缓存、峰值、分析结果、逐行报告、用户编辑与撤销。
+- 非 Python 栈的 app 通过 OpenAPI 生成客户端调用 engine；若选 PySide6，可直接调用 core 公开 API，engine 仍可选。app 不 import engine/cli。
+- 上传音频到 `/v1/separate`，上传音频/LRC 到 `/v1/analyze`；下载 vocals/peaks/report 并缓存。
+- 重对齐时带 `vocals` 与 `only_lines`，避免重新分离和全量对齐；`lyrics` 仍完整，锁定行不列进 `only_lines`。
 - 用 SSE 显示进度、支持取消、失败重试；job TTL 过期时重新提交。
-- app 的 project 文件格式自定（JSON + 音频路径/缓存目录）；不要依赖 engine 保存状态。
-- 多轨时间轴、波形、预览、偏移、逐行锁定/跳过、手动打轴、撤销/重做都由 app 做；engine 只提供数据与计算。
+- app 的工程文件格式自定（JSON + 音频路径/缓存目录）；不要依赖 engine 保存状态。
+- 多轨时间轴、波形、预览、偏移、逐行锁定/跳过、手动打轴、撤销/重做都由 app 做；engine 与 core 只提供数据与计算。
 - 纯手动路径不依赖 engine：engine 停止、模型缺失、没有 GPU 时仍能建工程、打轴、导出。
 - app 不把日志当接口；一切状态来自 job result/report。
 
@@ -355,17 +357,17 @@ app 技术选型至少要满足：
 - engine 用 pydantic 模型映射 core dataclass；不要直接序列化 llp 的 `Lyrics` 内部对象。
 - LRC 文本作为 artifact/`text` 字段返回，同时返回结构化的行/词元供 app 使用。
 - OpenAPI 由 FastAPI 生成，提交 `openapi.json` 快照；测试比较生成结果与快照，防止无意改契约。
-- app 用 TypeScript/其它语言的 OpenAPI 生成器；CLI 不走 HTTP，不需要客户端。
+- 非 Python 栈的 app 用 TypeScript/其它语言的 OpenAPI 生成器；PySide6 可直接调 core，或使用生成的客户端。CLI 不走 HTTP，不需要客户端。
 - API 版本放 `/v1` 与 manifest 的 `api_version`；破坏性变更升 `/v2` 或加能力标志。
 
 ### 9.3 LRC 序列化
 
-app 不 import Python，所以 app 侧必须能独立序列化 LRC。为保证与 CLI/engine 一致：
+若 app 不是 Python 栈，app 侧必须能独立序列化 LRC；若选 PySide6，可复用 core 的序列化。为保证与 CLI/engine 一致：
 
 - LRC 方言以当前 CLI 产物为准，用共享的 golden fixtures 固定；
 - 同一份结构化歌词，core/engine 与 app 导出的 LRC 必须逐字节一致；
 - 新增格式先写 fixtures，再写实现；
-- 不允许 app 与 engine 各有一套“差不多”的序列化。
+- 不允许 app 与 core/engine 各有一套“差不多”的序列化。
 
 ## 10. 数据流
 
@@ -399,7 +401,7 @@ app 上传 vocals + LRC + options -> /v1/align
 
 ```text
 app 用户在时间轴上打行级时间（不需要 engine）
-app 把当前行时间写成 LRC，选中若干行 -> /v1/align（only_lines）
+app 把当前行时间写成完整 LRC，选中若干未锁定行 -> /v1/align（lyrics 完整，only_lines 只列选中行）
   -> engine 只对这些行切词 -> app 替换选中行，保留未选中行与锁定行
 ```
 
@@ -417,7 +419,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - cli：进程内核心测试；退出码、JSON 输出、`align`/`batch`/`doctor`/`version`；不测 engine 模式（不存在）。
 - app：时间轴/工程/撤销/序列化的单元测试；LRC golden fixtures；手动模式不启动 engine 的 E2E；接 engine 的 aligner 路径 E2E。
 - workers：现有测试保留；契约测试加真 multipart，不只调路由函数。
-- 架构闸门：`tests/test_architecture.py` 检查 core 不 import argparse/tkinter/FastAPI/engine/cli；app 不 import Python；engine 不 import cli。
+- 架构闸门：`tests/test_architecture.py` 检查 core 不 import argparse/tkinter/FastAPI/engine/cli；若 app 非 Python，不 import Python；若 app 是 PySide6，只允许 import core 公开 API，不 import engine/cli；engine 不 import cli。
 - 质量闸门：`just check` 扩到 core/engine/cli/runtime/workers；加 timeout、coverage 门槛、OpenAPI 快照检查、Windows CI。
 - 现有 `test_docs` 继续查链接；设计稿实现后把行为写进 `docs/current`，把迁移历史写进 `docs/archive/changelog.md`。
 
@@ -443,11 +445,11 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - 新建 `packages/karakara-core` 与 `packages/karakara-cli`，移动代码；更新 workspace/依赖。
 - CLI 收缩为 `align`/`batch`/`doctor`/`version`，保留 `karakara` 命令与旧参数别名；删除 `interactive.py`。
 - 架构闸门：core 无 CLI/HTTP/UI import；CLI 只 import core 公开服务。
-- 删除 `packages/karakara` 旧包。
+- `packages/karakara` 缩成旧 GUI 的兼容 shim：保留 `karakara.batch` / `karakara.utils.io` 的 import 路径，内部转发到 `karakara_core`（必要时 `karakara_cli`）的公开 API；移除 console script，避免和新 CLI 抢 `karakara` 命令。阶段 5 再和旧 GUI 一起删。
 
 ### 阶段 3：app 骨架与手动路径（可与阶段 4 并行）
 
-- 先做一个可抛弃的交互原型，验证多轨时间轴、波形、播放、敲击/拖拽、预览的交互。
+- 开始前定 app 技术栈（PySide6 / 纯 WebUI / Tauri），用可抛弃的交互原型验证多轨时间轴、波形、播放、敲击/拖拽、预览的交互与性能。
 - 新建 `app/`：工程模型、轨道模型、时间轴、波形、预览、传输控制、撤销栈。
 - 手动打轴：行/词建拆合、拖边界、设到播放头、微调、吸附、循环试听。
 - LRC 导入导出与 golden fixtures；工程保存/自动保存/恢复。
@@ -462,11 +464,11 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 
 ### 阶段 5：app 接 aligner
 
-- app 接 engine 客户端：分离、分析、对齐、进度、取消。
+- app 接计算层：engine 客户端或进程内 core；分离、分析、对齐、进度、取消。
 - aligner 先行：逐字初稿、逐行报告、应用/撤销。
-- 粗打后逐字化：选中行 + `only_lines`，保留锁定行与未选中行。
+- 粗打后逐字化：完整 LRC + `only_lines` 只列选中未锁定行，保留锁定行与未选中行。
 - 分离结果缓存；重对齐不重复分离。
-- 旧 `karakara-gui` 删除。
+- 删除旧 `karakara-gui` 与 `packages/karakara` 兼容层。
 
 ### 阶段 6：格式、多轨与打磨
 
@@ -480,17 +482,18 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - 依赖收缩、死代码清理、CI/coverage、justfile/docs、发行说明。
 - `docs/current` 记录实现后的行为；`docs/archive/changelog.md` 记录阶段迁移。
 
-## 13. 风险与开放问题
+## 13. 技术风险与开放问题
 
-- **app 技术栈未定**：Electron/Tauri/Web/原生影响构建、进程管理、文件系统访问、波形性能；engine 契约不受影响。
+产品层面的选型、工程格式、多歌手/参考轨问题见[产品目标](2026-12-12-product-goal.md) §14。
+
+- **app 选型**：PySide6 的 Qt Widgets/Qt Quick 取舍、4000 片段下的帧率、打包与签名；Web/Tauri 的音频延迟、WebView2 版本、Python sidecar 生命周期。先用原型验证，不要先押栈。
 - **多轨时间轴的工作量**：这是新产品的主体，不是“加一个 GUI”。先用原型验证交互，再决定投入。
-- **工程文件格式**：JSON schema 版本、迁移、自动保存、音频引用/复制；格式定错会让后续编辑功能返工。
+- **音频延迟与设备**：PortAudio/WASAPI shared/exclusive、blocksize、USB DAC/蓝牙、换设备后的延迟补偿；报告值不等于端到端实测。
 - **LRC 序列化分叉**：app 与 core/engine 两套实现容易“差不多但不一致”；用 golden fixtures 钉住。
-- **多歌手/多参考轨模型**：首版只做占位，但轨道 id、歌词归属、分离 stem 的命名要提前想清楚。
 - **无状态 engine + app 缓存**：app 必须自己缓存 vocals/peaks/report；缓存键与清理策略要定，否则重复分离与磁盘膨胀。
 - **大文件上传**：本地 20MB 级音频/人声可接受；远程/移动端要另设计分片或本地路径模式。
 - **进度/取消**：SSE 比 WebSocket 简单，够用；取消在推理内部只能杀 worker，不能中断单次 ONNX 推理。
-- **OpenAPI 客户端**：TS 生成器、版本与快照要钉住；生成物是否入库要定。
+- **OpenAPI 客户端**：非 Python 栈的生成器、版本与快照要钉住；生成物是否入库要定。
 - **API 版本**：`/v1` 与 manifest `api_version`；破坏性变更的兼容策略。
 - **CLI 兼容**：旧 `karakara -l ...` 保留多久；`--json` 的 schema 稳定性。
 - **Windows-only**：CI 至少 Windows；app 是否跨平台取决于选型。
@@ -502,7 +505,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - `karakara_core` 不 import argparse/tkinter/FastAPI/engine/cli；架构闸门通过。
 - `karakara` CLI 在**不启动 engine**的情况下完成单文件与批处理，行为/退出码与现在一致（除已修复的 P0 错误）；另有 `doctor`/`version`。
 - `karakara-engine` 启动后 `/openapi.json`、`/v1/engine_manifest`、`/v1/health` 可用；一个 sample 能走 separate/analyze/align job 并下载 artifact。
-- app 能用生成的客户端完成 aligner 先行与粗打后逐字化两条路径：上传、进度、取消、offset、逐行报告、局部重对齐、保存。
+- app 能通过 engine 客户端或进程内 core 完成 aligner 先行与粗打后逐字化两条路径：上传、进度、取消、offset、逐行报告、局部重对齐、保存。
 - app 的纯手动路径在 engine 停止时完成建工程、打行/词、撤销、导出。
 - app 与 core/engine 对同一份结构化歌词导出的 LRC 逐字节一致（golden fixtures）。
 - `just check` 覆盖 core/engine/cli/runtime/workers 且全绿；Windows CI 跑同一套。

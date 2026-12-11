@@ -8,8 +8,8 @@ CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
 
 > **Kara**oke & [**KARA**KARA](https://moegirl.icu/KARAKARA)。
 
-当前仓库还没有这个 app：现在可用的是 CLI 与一个只调全局偏移的临时 GUI。产品目标、三种
-打轴路径与界面方向见 [产品目标](docs/design/2026-12-12-product-goal.md)，结构拆分见
+当前仓库还没有这个 app：现在可用的是 CLI 与一个只调全局偏移的临时 GUI。产品目标、三条
+人工打轴路径与 CLI 范围见 [产品目标](docs/design/2026-12-12-product-goal.md)，结构拆分见
 [engine/app 拆分](docs/design/2026-12-08-engine-app-refactor.md)。
 
 当前 CLI 的流水线：

@@ -33,7 +33,7 @@
 
 | 文档 | 内容 |
 |---|---|
-| [2026-12-12-product-goal.md](design/2026-12-12-product-goal.md) | 产品目标、三条人工打轴路径与 CLI、多轨时间轴界面、工程模型、里程碑 |
+| [2026-12-12-product-goal.md](design/2026-12-12-product-goal.md) | 产品目标、三条人工打轴路径与 CLI、多轨时间轴界面、工程模型、交付顺序 |
 | [2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md) | engine/app/core/cli 的拆分、无状态 HTTP API、job/SSE、迁移阶段 |
 
 ## current/
