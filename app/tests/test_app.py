@@ -150,6 +150,23 @@ def test_add_and_remove_lyric_track(qapp: QApplication) -> None:
     window.close()
 
 
+def test_undo_track_add_refreshes_timeline(qapp: QApplication) -> None:
+    project, _line = _project()
+    window = MainWindow(project)
+    window.add_lyric_track()
+    assert len(window.timeline.tracks) == 2
+
+    window.undo()
+
+    assert len(project.lyric_tracks) == 1
+    assert len(window.timeline.tracks) == 1
+    assert window.timeline.active_track == ("lyric", 0)
+    image = window.timeline.grab()
+    assert image.width() > 0
+    window.history.mark_saved()
+    window.close()
+
+
 def test_split_line_into_words(qapp: QApplication) -> None:
     project, line = _project()
     line.text = "hello world"

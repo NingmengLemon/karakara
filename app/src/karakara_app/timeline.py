@@ -193,8 +193,26 @@ class TimelineWidget(QWidget):
 
     def refresh(self) -> None:
         self._rebuild_tracks()
+        self._clamp_active_track()
         self.view_end_ms = max(self.view_end_ms, self.project.duration_ms())
         self.update()
+
+    def _clamp_active_track(self) -> None:
+        """轨道增删/撤销后，把活动轨道索引收回到当前工程范围内。"""
+        if self.active_track is None:
+            return
+        kind, index = self.active_track
+        tracks = (
+            self.project.audio_tracks
+            if kind == "audio"
+            else self.project.lyric_tracks
+        )
+        if 0 <= index < len(tracks):
+            return
+        if tracks:
+            self.active_track = (kind, len(tracks) - 1)
+        else:
+            self.active_track = None
 
     def _span(self) -> float:
         return max(self.view_end_ms - self.view_start_ms, MIN_SPAN_MS)

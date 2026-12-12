@@ -1404,7 +1404,7 @@ class MainWindow(QMainWindow):
             if touches_lyrics(command):
                 self._lyrics_dirty = True
             self._ensure_audios()
-            self.timeline.update()
+            self.timeline.refresh()
             self._project_edited()
             self.statusBar().showMessage(f"Undo: {label}")
 
@@ -1415,7 +1415,7 @@ class MainWindow(QMainWindow):
             if touches_lyrics(command):
                 self._lyrics_dirty = True
             self._ensure_audios()
-            self.timeline.update()
+            self.timeline.refresh()
             self._project_edited()
             self.statusBar().showMessage(f"Redo: {label}")
 
