@@ -1205,6 +1205,17 @@ class MainWindow(QMainWindow):
             return None
         return line, self.timeline.selected_word()
 
+    def _line_start_taken(self, line: LyricLine, start_ms: float) -> bool:
+        found = self.project.find_line(line.id)
+        if found is None:
+            return False
+        track = found[0]
+        target = round(start_ms)
+        return any(
+            other.id != line.id and round(other.start_ms) == target
+            for other in track.lines
+        )
+
     def set_boundary(self, field: Literal["start_ms", "end_ms"]) -> None:
         target = self._selected_target()
         if target is None:
@@ -1221,6 +1232,11 @@ class MainWindow(QMainWindow):
             new_ms = min(new_ms, max(0.0, item.end_ms - 1.0))
         else:
             new_ms = max(new_ms, item.start_ms + 1.0)
+        if word is None and field == "start_ms" and self._line_start_taken(
+            line, new_ms
+        ):
+            self.statusBar().showMessage("Another line already starts here.")
+            return
         if word is None:
             command = SetLineBoundaryCommand(
                 line.id, field, old_ms, new_ms, line.end_explicit
@@ -1242,6 +1258,9 @@ class MainWindow(QMainWindow):
         old_end = item.end_ms
         new_start = max(0.0, old_start + delta_ms)
         new_end = max(new_start + 1.0, old_end + delta_ms)
+        if word is None and self._line_start_taken(line, new_start):
+            self.statusBar().showMessage("Another line already starts here.")
+            return
         if word is None:
             command = ShiftLineCommand(line.id, old_start, old_end, new_start, new_end)
         else:

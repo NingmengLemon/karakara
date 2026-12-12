@@ -301,8 +301,16 @@ def validate_project(project: Project, *, track_id: str | None = None) -> None:
         tracks = [target]
     for track in tracks:
         track_index = project.lyric_tracks.index(track)
+        starts: dict[int, int] = {}
         for line_index, line in enumerate(track.lines):
             where = f"轨道 {track_index + 1} 第 {line_index + 1} 行"
+            start_key = round(line.start_ms)
+            if start_key in starts:
+                raise ValueError(
+                    f"{where} 的起点与第 {starts[start_key] + 1} 行相同；"
+                    f"同一歌词轨不能有两行同起点，LRC 会把后一行当成翻译行"
+                )
+            starts[start_key] = line_index
             if line.start_ms < 0 or line.end_ms <= line.start_ms:
                 raise ValueError(f"{where} 的时间区间无效")
             for word_index, word in enumerate(line.words, 1):

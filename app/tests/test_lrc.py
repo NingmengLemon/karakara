@@ -164,6 +164,18 @@ def test_export_validates_only_the_target_track() -> None:
         serialize_lrc(project, track_id="missing")
 
 
+def test_export_rejects_duplicate_line_starts() -> None:
+    project = Project.empty("duplicate")
+    track = project.ensure_lyric_track()
+    track.lines = [
+        LyricLine(new_id("line"), "first", 1_000, 2_000),
+        LyricLine(new_id("line"), "second", 1_000, 3_000),
+    ]
+
+    with pytest.raises(ValueError, match="同起点"):
+        serialize_lrc(project)
+
+
 def test_write_lrc_keeps_backup(tmp_path: Path) -> None:
     imported = import_lrc(SAMPLE)
     project = Project.empty()
