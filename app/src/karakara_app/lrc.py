@@ -223,7 +223,9 @@ def lines_from_lyrics(
     parsed = list(lyrics)
     for index, line in enumerate(parsed):
         old = existing[index] if index < len(existing) else None
-        if old is not None and old.locked:
+        if old is not None and (
+            old.locked or any(word.locked for word in old.words)
+        ):
             result.append(copy.deepcopy(old))
             continue
         start = float(line.start)

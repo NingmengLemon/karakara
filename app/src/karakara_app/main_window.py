@@ -1052,12 +1052,25 @@ class MainWindow(QMainWindow):
         self._update_preview()
 
     # ------------------------------------------------------------------- align
+    @staticmethod
+    def _line_is_locked(line: LyricLine) -> bool:
+        """行锁或任意词锁都视为这一行不参与整行对齐。"""
+        return line.locked or any(word.locked for word in line.words)
+
+    @classmethod
+    def _alignable_line_indices(cls, track: LyricTrack) -> tuple[int, ...]:
+        return tuple(
+            index
+            for index, line in enumerate(track.lines)
+            if not cls._line_is_locked(line)
+        )
+
     def align_selected(self) -> None:
         line = self.timeline.selected_line()
         if line is None:
             self.statusBar().showMessage("Select a line first.")
             return
-        if line.locked:
+        if self._line_is_locked(line):
             self.statusBar().showMessage("The selected line is locked.")
             return
         found = self.project.find_line(line.id)
@@ -1079,6 +1092,12 @@ class MainWindow(QMainWindow):
         if not self.project.iter_lines():
             self.statusBar().showMessage("Import lyrics first.")
             return
+        _index, track = self._active_lyric_track()
+        if only_lines is None:
+            only_lines = self._alignable_line_indices(track)
+            if not only_lines:
+                self.statusBar().showMessage("All lines are locked.")
+                return
         dialog = AlignDialog(self)
         if not dialog.exec():
             return
@@ -1086,7 +1105,6 @@ class MainWindow(QMainWindow):
         if only_lines is not None:
             settings = replace(settings, only_lines=only_lines)
         self._last_align_settings = settings
-        _index, track = self._active_lyric_track()
         self._align_track_id = track.id
         try:
             lyrics = project_to_lyrics(self.project, track_id=track.id)

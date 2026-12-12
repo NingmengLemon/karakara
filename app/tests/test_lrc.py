@@ -7,6 +7,7 @@ from karakara_app.lrc import (
     apply_import,
     export_lyric_tracks,
     import_lrc,
+    lines_from_lyrics,
     serialize_lrc,
     write_lrc,
 )
@@ -174,6 +175,21 @@ def test_export_rejects_duplicate_line_starts() -> None:
 
     with pytest.raises(ValueError, match="同起点"):
         serialize_lrc(project)
+
+
+def test_lines_from_lyrics_preserves_word_locked_lines() -> None:
+    old = LyricLine(
+        new_id("line"),
+        "old",
+        1_000,
+        2_000,
+        words=[Word(new_id("word"), "old", 1_000, 2_000, locked=True)],
+    )
+
+    result = lines_from_lyrics(loads("[00:01.000]new"), [old])
+
+    assert result[0].text == "old"
+    assert result[0].words[0].locked
 
 
 def test_write_lrc_keeps_backup(tmp_path: Path) -> None:

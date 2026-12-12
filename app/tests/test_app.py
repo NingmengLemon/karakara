@@ -216,6 +216,44 @@ def test_undo_track_add_refreshes_timeline(qapp: QApplication) -> None:
     window.close()
 
 
+def test_alignable_lines_skip_word_locks(qapp: QApplication) -> None:
+    project, first = _project()
+    word_locked = LyricLine(new_id("line"), "word-locked", 6_000, 8_000)
+    word_locked.words = [
+        Word(id="w", text="word-locked", start_ms=6_000, end_ms=8_000, locked=True)
+    ]
+    open_line = LyricLine(new_id("line"), "open", 9_000, 10_000)
+    track = project.ensure_lyric_track()
+    track.lines = [first, word_locked, open_line]
+    first.locked = True
+    window = MainWindow(project)
+
+    assert window._alignable_line_indices(track) == (2,)
+    window.history.mark_saved()
+    window.close()
+
+
+def test_align_selected_rejects_a_word_locked_line(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, line = _project()
+    line.words = [
+        Word(id="w", text="hello", start_ms=1_000, end_ms=5_000, locked=True)
+    ]
+    window = MainWindow(project)
+    window.timeline.select_line(line.id)
+    captured: list[tuple[int, ...] | None] = []
+    monkeypatch.setattr(
+        window, "open_align_dialog", lambda only_lines=None: captured.append(only_lines)
+    )
+
+    window.align_selected()
+
+    assert captured == []
+    window.history.mark_saved()
+    window.close()
+
+
 def test_split_line_into_words(qapp: QApplication) -> None:
     project, line = _project()
     line.text = "hello world"
