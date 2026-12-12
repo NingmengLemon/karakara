@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -17,6 +18,11 @@ from numpy.typing import NDArray
 DEFAULT_BUCKET_MS = 10.0
 OUTPUT_CHANNELS = 2
 AUDIO_BLOCK_FRAMES = 256
+AUDIO_READ_BLOCK_FRAMES = 65_536
+
+
+class AudioLoadCancelled(RuntimeError):
+    """用户取消了音频加载。"""
 
 
 @dataclass
@@ -29,14 +35,38 @@ class AudioData:
     bucket_ms: float = DEFAULT_BUCKET_MS
 
 
-def load_audio(path: str | Path, *, bucket_ms: float = DEFAULT_BUCKET_MS) -> AudioData:
+def load_audio(
+    path: str | Path,
+    *,
+    bucket_ms: float = DEFAULT_BUCKET_MS,
+    progress: Callable[[float], bool | None] | None = None,
+) -> AudioData:
     source = Path(path).resolve()
-    samples, sample_rate = sf.read(source, dtype="float32", always_2d=True)
-    if samples.size == 0:
+    with sf.SoundFile(source) as handle:
+        frame_count = len(handle)
+        if frame_count == 0:
+            raise ValueError(f"音频没有采样: {source}")
+        sample_rate = int(handle.samplerate)
+        channels = min(int(handle.channels), OUTPUT_CHANNELS)
+        blocks: list[NDArray[np.float32]] = []
+        read_frames = 0
+        if progress is not None:
+            progress(0.0)
+        while read_frames < frame_count:
+            block = handle.read(
+                min(AUDIO_READ_BLOCK_FRAMES, frame_count - read_frames),
+                dtype="float32",
+                always_2d=True,
+            )
+            if block.size == 0:
+                break
+            blocks.append(np.asarray(block[:, :channels], dtype=np.float32))
+            read_frames += len(block)
+            if progress is not None and progress(read_frames / frame_count) is False:
+                raise AudioLoadCancelled("audio load cancelled")
+    if not blocks:
         raise ValueError(f"音频没有采样: {source}")
-    if samples.shape[1] > OUTPUT_CHANNELS:
-        samples = samples[:, :OUTPUT_CHANNELS]
-    stereo = np.asarray(samples, dtype=np.float32)
+    stereo = np.concatenate(blocks, axis=0)
     mono = np.max(np.abs(stereo), axis=1)
     bucket = max(1, int(sample_rate * bucket_ms / 1000))
     padded = np.pad(mono, (0, (-len(mono)) % bucket))
@@ -44,7 +74,7 @@ def load_audio(path: str | Path, *, bucket_ms: float = DEFAULT_BUCKET_MS) -> Aud
     return AudioData(
         path=source,
         samples=stereo,
-        sample_rate=int(sample_rate),
+        sample_rate=sample_rate,
         peaks=peaks,
         duration_ms=len(stereo) / sample_rate * 1000.0,
         bucket_ms=bucket_ms,

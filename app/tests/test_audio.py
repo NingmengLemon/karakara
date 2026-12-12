@@ -5,12 +5,15 @@ from typing import Any
 
 import numpy as np
 import pytest
+import soundfile as sf
 from karakara_app.audio import (
     AudioData,
+    AudioLoadCancelled,
     MultiAudioPlayer,
     OutputDevice,
     PlaybackTrack,
     _stereo_at_rate,
+    load_audio,
     output_device_key,
 )
 
@@ -38,6 +41,29 @@ def _ready_player(tracks: list[PlaybackTrack]) -> MultiAudioPlayer:
     player._duration_frames = max(len(track.audio.samples) for track in tracks)
     player._playing = True
     return player
+
+
+def test_load_audio_reports_progress(tmp_path: Path) -> None:
+    path = tmp_path / "tone.wav"
+    samples = np.zeros((48_000, 2), dtype=np.float32)
+    sf.write(path, samples, 48_000, subtype="PCM_16")
+    reported: list[float] = []
+
+    audio = load_audio(path, progress=reported.append)
+
+    assert audio.duration_ms == pytest.approx(1_000.0)
+    assert audio.samples.shape == (48_000, 2)
+    assert reported[0] == 0.0
+    assert reported[-1] == 1.0
+
+
+def test_load_audio_can_be_cancelled(tmp_path: Path) -> None:
+    path = tmp_path / "tone.wav"
+    samples = np.zeros((48_000, 2), dtype=np.float32)
+    sf.write(path, samples, 48_000, subtype="PCM_16")
+
+    with pytest.raises(AudioLoadCancelled):
+        load_audio(path, progress=lambda _fraction: False)
 
 
 def test_multi_audio_mixes_gain_mute_and_solo() -> None:

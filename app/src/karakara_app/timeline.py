@@ -72,9 +72,10 @@ HIT_TOLERANCE_MS = 2.0
 WORD_LOD_MS_PER_PX = 40.0
 RULER_MIN_LABEL_SPACING_PX = 90.0
 WAVEFORM_MIN_STEP_MS_PER_PX = 4.0
+AUTO_PAGE_ANCHOR_RATIO = 0.35
 LINE_LABEL_MIN_WIDTH_PX = 50.0
 WORD_LABEL_MIN_WIDTH_PX = 28.0
-MIN_SPAN_MS = 1_000.0
+MIN_SPAN_MS = 100.0
 #: 时间轴右侧留出的编辑余量，让最后一行/最后一段音频的尾部还能继续拖长。
 VIEW_TAIL_MS = 5_000.0
 
@@ -292,7 +293,7 @@ class TimelineWidget(QWidget):
         if ensure_visible and self.view_end_ms > self.view_start_ms:
             if position < self.view_start_ms or position > self.view_end_ms:
                 span = self.view_end_ms - self.view_start_ms
-                self.view_start_ms = max(0.0, position - span * 0.35)
+                self.view_start_ms = max(0.0, position - span * AUTO_PAGE_ANCHOR_RATIO)
                 self.view_end_ms = self.view_start_ms + span
         self.playhead_ms = position
         self.update()
@@ -1044,32 +1045,61 @@ class TimelineWidget(QWidget):
         amplitude = track.height / 2 - 12
         width = int(self.width() - HEADER_W)
         span = self._span()
-        step = 2 if span / max(width, 1) > WAVEFORM_MIN_STEP_MS_PER_PX else 1
-        offsets = np.arange(0, width, step, dtype=np.float64)
+        ms_per_px = span / max(width, 1)
+        step = 2 if ms_per_px > WAVEFORM_MIN_STEP_MS_PER_PX else 1
         offset_ms = float(getattr(track.data, "offset_ms", 0.0))
-        times = self.view_start_ms - offset_ms + offsets / max(width, 1) * span
-        # 不要按最近的 peak 直接取样：放大后每个像素会落进同一个 10ms 桶，
-        # 慢慢平移时波形就会一格一格跳。按峰值桶中心线性插值，位移才是连续的。
-        peak_times = (
-            np.arange(len(audio.peaks), dtype=np.float64) + 0.5
-        ) * audio.bucket_ms
-        values = np.interp(
-            times,
-            peak_times,
-            audio.peaks,
-            left=0.0,
-            right=0.0,
-        ).astype(np.float64)
-        xs = HEADER_W + offsets
-        lines = [
-            QLineF(
-                float(x),
-                center - value * amplitude,
-                float(x),
-                center + value * amplitude,
-            )
-            for x, value in zip(xs, values, strict=True)
-        ]
+        if ms_per_px <= audio.bucket_ms:
+            # 放大到峰值桶以下时直接读原始采样，画出每个像素内的真实 min/max。
+            offsets = np.arange(0, width, dtype=np.float64)
+            lines = []
+            for offset in offsets:
+                start_ms = self.view_start_ms - offset_ms + offset * ms_per_px
+                first = max(0, int(start_ms / 1000.0 * audio.sample_rate))
+                last = max(
+                    first + 1,
+                    int((start_ms + ms_per_px) / 1000.0 * audio.sample_rate),
+                )
+                if first >= len(audio.samples):
+                    continue
+                chunk = audio.samples[first : min(last, len(audio.samples))]
+                if chunk.size == 0:
+                    continue
+                low = float(chunk.min())
+                high = float(chunk.max())
+                x = HEADER_W + offset
+                lines.append(
+                    QLineF(
+                        x,
+                        center - high * amplitude,
+                        x,
+                        center - low * amplitude,
+                    )
+                )
+        else:
+            offsets = np.arange(0, width, step, dtype=np.float64)
+            times = self.view_start_ms - offset_ms + offsets / max(width, 1) * span
+            # 不要按最近的 peak 直接取样：放大后每个像素会落进同一个 10ms 桶，
+            # 慢慢平移时波形就会一格一格跳。按峰值桶中心线性插值，位移才是连续的。
+            peak_times = (
+                np.arange(len(audio.peaks), dtype=np.float64) + 0.5
+            ) * audio.bucket_ms
+            values = np.interp(
+                times,
+                peak_times,
+                audio.peaks,
+                left=0.0,
+                right=0.0,
+            ).astype(np.float64)
+            xs = HEADER_W + offsets
+            lines = [
+                QLineF(
+                    float(x),
+                    center - value * amplitude,
+                    float(x),
+                    center + value * amplitude,
+                )
+                for x, value in zip(xs, values, strict=True)
+            ]
         painter.setPen(
             QPen(
                 QColor(

@@ -36,6 +36,7 @@ from karakara_app.align_dialog import AlignDialog, AlignSettings
 from karakara_app.align_worker import AlignFailure, AlignWorker
 from karakara_app.audio import (
     AudioData,
+    AudioLoadCancelled,
     MultiAudioPlayer,
     PlaybackTrack,
     default_output_device,
@@ -768,7 +769,12 @@ class MainWindow(QMainWindow):
             if track.id in self.audios or not track.path:
                 continue
             try:
-                self.audios[track.id] = load_audio(self._audio_file_path(track.path))
+                self.audios[track.id] = self._load_audio_with_progress(
+                    self._audio_file_path(track.path)
+                )
+            except AudioLoadCancelled:
+                self.statusBar().showMessage(tr("status.audio_load_cancelled"))
+                break
             except Exception as exc:  # noqa: BLE001
                 self.statusBar().showMessage(
                     tr("status.track_not_loaded", name=track.name, error=exc)
@@ -776,6 +782,27 @@ class MainWindow(QMainWindow):
         self.timeline.audio = self.audio
         self.timeline.audios = self.audios
         self._sync_audio_mix()
+
+    def _load_audio_with_progress(self, path: Path) -> AudioData:
+        label = tr("status.loading_audio", name=path.name)
+        progress = QProgressDialog(label, tr("action.cancel"), 0, 100, self)
+        progress.setWindowTitle(label)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(200)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+
+        def report(fraction: float) -> bool:
+            percent = round(fraction * 100)
+            progress.setValue(percent)
+            progress.setLabelText(f"{label} {percent}%")
+            QApplication.processEvents()
+            return not progress.wasCanceled()
+
+        try:
+            return load_audio(path, progress=report)
+        finally:
+            progress.close()
 
     def _audio_file_path(self, stored_path: str) -> Path:
         """工程里的音频路径：相对路径按工程文件所在目录解析。"""
@@ -850,7 +877,12 @@ class MainWindow(QMainWindow):
             if not track.path:
                 continue
             try:
-                audio = load_audio(self._audio_file_path(track.path))
+                audio = self._load_audio_with_progress(
+                    self._audio_file_path(track.path)
+                )
+            except AudioLoadCancelled:
+                self.statusBar().showMessage(tr("status.audio_load_cancelled"))
+                break
             except Exception as exc:  # noqa: BLE001
                 self.statusBar().showMessage(
                     tr("status.track_not_loaded", name=track.name, error=exc)
@@ -891,7 +923,10 @@ class MainWindow(QMainWindow):
         if not path:
             return
         try:
-            audio = load_audio(path)
+            audio = self._load_audio_with_progress(Path(path))
+        except AudioLoadCancelled:
+            self.statusBar().showMessage(tr("status.audio_load_cancelled"))
+            return
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, tr("dialog.import_reference_audio"), str(exc))
             return
@@ -917,7 +952,11 @@ class MainWindow(QMainWindow):
     def _load_audio_path(
         self, path: Path, *, track_id: str | None = None, mark_dirty: bool = True
     ) -> None:
-        audio = load_audio(path)
+        try:
+            audio = self._load_audio_with_progress(path)
+        except AudioLoadCancelled:
+            self.statusBar().showMessage(tr("status.audio_load_cancelled"))
+            return
         self._apply_audio(audio, track_id=track_id, mark_dirty=mark_dirty)
 
     def _apply_audio(

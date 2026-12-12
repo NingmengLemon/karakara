@@ -97,7 +97,7 @@ def test_zoom_bounds(qapp: QApplication) -> None:
     assert timeline.view_end_ms - timeline.view_start_ms < before
     for _ in range(20):
         timeline.zoom_at(500, 1.5)
-    assert timeline.view_end_ms - timeline.view_start_ms >= 1_000.0
+    assert timeline.view_end_ms - timeline.view_start_ms >= 100.0
 
 
 def test_dragging_a_line_start_onto_another_is_rejected(
@@ -232,6 +232,19 @@ def _wheel_event(
         Qt.ScrollPhase.NoScrollPhase,
         False,
     )
+
+
+def test_auto_page_keeps_the_playhead_left_of_center(qapp: QApplication) -> None:
+    project, _ = _project()
+    timeline = TimelineWidget(project, History())
+    timeline.view_start_ms = 0
+    timeline.view_end_ms = 10_000
+
+    timeline.set_playhead(11_000, ensure_visible=True)
+
+    assert timeline.playhead_ms == pytest.approx(11_000)
+    assert timeline.view_start_ms == pytest.approx(7_500)
+    assert timeline.view_end_ms == pytest.approx(17_500)
 
 
 def test_block_edge_wins_over_playhead_hit(qapp: QApplication) -> None:
