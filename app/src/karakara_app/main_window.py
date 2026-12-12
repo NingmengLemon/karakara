@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -175,6 +176,11 @@ class MainWindow(QMainWindow):
         self.action_align = self._action(
             "Align All...", shortcut="Ctrl+Return", slot=self.open_align_dialog
         )
+        self.action_align_selected = self._action(
+            "Align Selected...",
+            shortcut="Ctrl+Shift+Return",
+            slot=self.align_selected,
+        )
         self.action_report = self._action(
             "Show Last Report...", shortcut="Ctrl+R", slot=self.show_last_report
         )
@@ -197,6 +203,7 @@ class MainWindow(QMainWindow):
 
         timing_menu = self.menuBar().addMenu("&Timing")
         timing_menu.addAction(self.action_align)
+        timing_menu.addAction(self.action_align_selected)
         timing_menu.addAction(self.action_report)
         timing_menu.addSeparator()
         timing_menu.addAction(self.action_set_start)
@@ -586,7 +593,23 @@ class MainWindow(QMainWindow):
         self._update_time()
 
     # ------------------------------------------------------------------- align
-    def open_align_dialog(self) -> None:
+    def align_selected(self) -> None:
+        line = self.timeline.selected_line()
+        if line is None:
+            self.statusBar().showMessage("Select a line first.")
+            return
+        if line.locked:
+            self.statusBar().showMessage("The selected line is locked.")
+            return
+        track = self.project.ensure_lyric_track()
+        try:
+            index = track.lines.index(line)
+        except ValueError:
+            self.statusBar().showMessage("The selected line is no longer present.")
+            return
+        self.open_align_dialog(only_lines=(index,))
+
+    def open_align_dialog(self, only_lines: tuple[int, ...] | None = None) -> None:
         if self._align_thread is not None:
             self.statusBar().showMessage("Alignment is already running.")
             return
@@ -600,6 +623,8 @@ class MainWindow(QMainWindow):
         if not dialog.exec():
             return
         settings = dialog.settings()
+        if only_lines is not None:
+            settings = replace(settings, only_lines=only_lines)
         self._last_align_settings = settings
         try:
             lyrics = project_to_lyrics(self.project)

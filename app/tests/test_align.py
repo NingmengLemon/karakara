@@ -274,6 +274,13 @@ def test_align_settings_maps_to_core_options() -> None:
     request = settings.to_request_options()
     assert request["aligner_url"] is None
     assert request["aligner_timeout"] is None
+    assert request["only_lines"] is None
+
+
+def test_align_settings_limits_lines() -> None:
+    settings = AlignSettings(only_lines=(1, 3))
+    assert settings.to_options().only_lines == (1, 3)
+    assert settings.to_request_options()["only_lines"] == [1, 3]
 
 
 def test_align_settings_passes_explicit_engine_values() -> None:

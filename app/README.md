@@ -19,8 +19,9 @@ uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 - 时间轴缩放/平移，选中行或词。
 - 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调。
 - 锁定行/词。
-- `Timing -> Align All...`：进程内调用 `KaraokeService`，分离、对齐、进度/取消；
-  结果进撤销栈，锁定行保留，状态栏显示逐行计数摘要。真实 HFA + Demucs 已在
+- `Timing -> Align All...` 和 `Align Selected...`：进程内调用 `KaraokeService`，分离、
+  对齐、进度/取消；`Align Selected` 只重对齐当前未锁定行，其余行原样保留。结果进撤销栈，
+  锁定行保留，状态栏显示逐行计数摘要。真实 HFA + Demucs 已在
   `samples/whisper_a_secret_to_me` 上跑通 28 行，见
   [端到端记录](../docs/records/2026-12-12-app-e2e-align.md)。
 - 撤销/重做（`Ctrl+Z` / `Ctrl+Shift+Z`）。
@@ -37,7 +38,8 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 ## 还没有
 
 - engine 已有可选 HTTP 模式（Engine URL），默认仍进程内调 core；engine 的 separate/analyze
-  还没做，app 用 job 轮询而不是 SSE；取消 UI 已有，但取消真正停住分离/推理还受 core 限制。
+  还没做，app 用 job 轮询而不是 SSE；取消会停掉分离 worker，但已发出的对齐 HTTP 请求仍
+  只能等它返回或超时。
 - 对齐报告有逐行表格，双击可定位到时间轴；失败时只有错误弹窗，没有把失败报告保存下来。
 - 不能新建行或粘贴文本，空工程必须先导入 LRC；不能新建词。
 - 逐词切分/合并、逐词手动打轴；导入的逐字 LRC 可以显示和微调。

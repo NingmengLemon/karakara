@@ -34,6 +34,7 @@ POLICIES = ("realign", "preserve")
 @dataclass(frozen=True)
 class AlignSettings:
     engine_url: str = ""
+    only_lines: tuple[int, ...] | None = None
     aligner_backend: str = DEFAULT_ALIGNER_BACKEND
     aligner_url: str = ""
     aligner_language: str = "auto"
@@ -50,6 +51,9 @@ class AlignSettings:
     def to_request_options(self) -> dict[str, object]:
         return {
             "aligner_backend": self.aligner_backend,
+            "only_lines": list(self.only_lines)
+            if self.only_lines is not None
+            else None,
             # 留空 / None 表示用 engine 自己的配置，不把本机默认值硬编码进 job。
             "aligner_url": self.aligner_url.strip() or None,
             "aligner_timeout": None,
@@ -70,6 +74,7 @@ class AlignSettings:
     def to_options(self) -> AlignOptions:
         return AlignOptions(
             aligner_language=cast(Any, self.aligner_language),
+            only_lines=self.only_lines,
             ja_granularity=resolve_granularity(self.aligner_backend, None),
             offset_ms=self.offset_ms,
             min_vocal_activity=self.min_vocal_activity,
