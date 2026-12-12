@@ -38,6 +38,7 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "Set Start": "设起点",
         "Set End": "设终点",
         "Lock": "锁定",
+        "Split Line into Words": "按文本拆词",
         "Split Word": "拆分词",
         "Merge Word": "合并词",
         "Delete Word": "删除词",

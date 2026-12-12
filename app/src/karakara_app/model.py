@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import os
+import re
 import shutil
 import tempfile
 import uuid
@@ -356,6 +357,46 @@ class SetWordBoundaryCommand:
         found = project.find_word(self.line_id, self.word_id)
         if found is not None:
             setattr(found[1], self.field, self.old_ms)
+
+
+def _text_segments(text: str) -> list[str]:
+    """按空白分词；没有空白且含 CJK 时退化为逐字。"""
+    if not text.strip():
+        return []
+    if re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", text):
+        return re.findall(r"\S\s*", text)
+    segments = re.findall(r"\S+\s*", text)
+    return segments if segments else [text]
+
+
+def split_line_into_words(line: LyricLine) -> list[Word]:
+    """把没有词级的行按文本切成词，时间按字符数均分。"""
+    segments = _text_segments(line.text)
+    duration = line.end_ms - line.start_ms
+    if not segments or duration <= 0:
+        return []
+    total = sum(max(1, len(segment)) for segment in segments)
+    words: list[Word] = []
+    consumed = 0
+    for index, segment in enumerate(segments):
+        weight = max(1, len(segment))
+        start = line.start_ms + duration * consumed / total
+        consumed += weight
+        end = (
+            line.end_ms
+            if index == len(segments) - 1
+            else line.start_ms + duration * consumed / total
+        )
+        words.append(
+            Word(
+                id=new_id("word"),
+                text=segment,
+                start_ms=start,
+                end_ms=max(start, end),
+                source="manual",
+            )
+        )
+    return words
 
 
 def split_word(

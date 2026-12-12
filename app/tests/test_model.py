@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from itertools import pairwise
 from pathlib import Path
 
 from karakara_app.model import (
@@ -14,6 +15,7 @@ from karakara_app.model import (
     Word,
     merge_words,
     new_id,
+    split_line_into_words,
     split_word,
 )
 
@@ -73,6 +75,24 @@ def test_line_end_edit_marks_end_explicit() -> None:
     history.undo(project)
     assert not line.end_explicit
     assert line.end_ms == 5_000
+
+
+def test_split_line_into_words() -> None:
+    line = LyricLine(id="line", text="hello world", start_ms=1_000, end_ms=5_000)
+    words = split_line_into_words(line)
+    assert [word.text for word in words] == ["hello ", "world"]
+    assert "".join(word.text for word in words) == line.text
+    assert words[0].start_ms == 1_000
+    assert words[-1].end_ms == 5_000
+    assert all(left.end_ms == right.start_ms for left, right in pairwise(words))
+
+    cjk = LyricLine(id="cjk", text="你好世界", start_ms=0, end_ms=4_000)
+    assert [word.text for word in split_line_into_words(cjk)] == [
+        "你",
+        "好",
+        "世",
+        "界",
+    ]
 
 
 def test_split_and_merge_words() -> None:

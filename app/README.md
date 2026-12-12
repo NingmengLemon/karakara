@@ -21,6 +21,8 @@ uv run karakara-app --audio song.flac --lyrics song.lrc
 - `--lang en|zh` 或 `KARAKARA_APP_LANG` 选择界面语言；当前只迁移了主窗口/菜单/检查器的
   一部分文案，缺翻译时回退英文。
 - 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调。
+- 行级 LRC 生成第一批词：选中没有词级的行，`Split Line into Words` 按空白/CJK 字符切分，
+  时间按字符数均分。
 - 逐词编辑：选词后 `Split Word`、`Merge Word`、`Delete Word`、`F2` 改词文本；词边界可拖，
   `T`/`Shift+T` 把词起点/终点设到播放头，`±10ms` 平移。
 - 锁定行/词。
@@ -46,7 +48,7 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
   还没做，app 用 job 轮询而不是 SSE；取消会停掉分离 worker，但已发出的对齐 HTTP 请求仍
   只能等它返回或超时。
 - 对齐报告有逐行表格，双击可定位到时间轴；失败时只有错误弹窗，没有把失败报告保存下来。
-- 不能新建行或粘贴文本，空工程必须先导入 LRC；不能从空行直接生成第一批词。
+- 不能新建行或粘贴文本，空工程必须先导入 LRC。
 - 多歌手/多参考音轨的实际 UI；模型里已经留了轨道列表。
 - 打包、安装器、IME/DPI 回归、崩溃恢复。
 

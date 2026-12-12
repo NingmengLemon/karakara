@@ -64,6 +64,18 @@ def test_lyrics_load_does_not_prompt_for_audio_only_changes(
     window.close()
 
 
+def test_split_line_into_words(qapp: QApplication) -> None:
+    project, line = _project()
+    line.text = "hello world"
+    window = MainWindow(project)
+    window.timeline.select_line(line.id)
+    window.split_selected_line_into_words()
+    assert [word.text for word in line.words] == ["hello ", "world"]
+    assert window.history.can_undo
+    window.history.mark_saved()
+    window.close()
+
+
 def test_word_split_merge_and_delete(qapp: QApplication) -> None:
     project, line = _project()
     word = Word(id="w", text="hello", start_ms=1_000, end_ms=5_000)

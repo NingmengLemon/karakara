@@ -63,6 +63,7 @@ from karakara_app.model import (
     Word,
     merge_words,
     new_id,
+    split_line_into_words,
     split_word,
 )
 from karakara_app.report_dialog import ReportDialog
@@ -188,6 +189,11 @@ class MainWindow(QMainWindow):
             "Set End", shortcut="Shift+T", slot=self._set_end
         )
         self.action_lock = self._action("Lock", slot=self.toggle_lock)
+        self.action_split_line_words = self._action(
+            "Split Line into Words",
+            shortcut="Ctrl+Alt+W",
+            slot=self.split_selected_line_into_words,
+        )
         self.action_split_word = self._action(
             "Split Word",
             shortcut="Ctrl+Alt+Return",
@@ -245,6 +251,7 @@ class MainWindow(QMainWindow):
         timing_menu.addAction(self.action_set_end)
         timing_menu.addAction(self.action_lock)
         word_menu = timing_menu.addMenu(tr("Word"))
+        word_menu.addAction(self.action_split_line_words)
         word_menu.addAction(self.action_split_word)
         word_menu.addAction(self.action_merge_word)
         word_menu.addAction(self.action_delete_word)
@@ -943,6 +950,29 @@ class MainWindow(QMainWindow):
             return line, word, line.words.index(word)
         except ValueError:
             return None
+
+    def split_selected_line_into_words(self) -> None:
+        line = self.timeline.selected_line()
+        if line is None:
+            self.statusBar().showMessage("Select a line first.")
+            return
+        if line.locked:
+            self.statusBar().showMessage("Target is locked.")
+            return
+        if line.words:
+            self.statusBar().showMessage("Line already has word timings.")
+            return
+        words = split_line_into_words(line)
+        if not words:
+            self.statusBar().showMessage("Line has no text to split.")
+            return
+        command = ReplaceWordsCommand(
+            line.id, copy.deepcopy(line.words), words, "按文本拆行"
+        )
+        if self.history.execute(command, self.project):
+            self._project_edited()
+            self.timeline.select_word(line.id, words[0].id)
+            self.statusBar().showMessage(f"Split line into {len(words)} words")
 
     def split_selected_word(self) -> None:
         context = self._selected_word_context()
