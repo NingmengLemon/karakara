@@ -11,6 +11,7 @@ import logging
 import shutil
 import tempfile
 import threading
+import time
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -227,6 +228,25 @@ class JobManager:
     def cleanup_expired(self, now: datetime | None = None) -> list[str]:
         """删除超过 TTL 的已完成 job 与临时目录，返回被删的 job_id。"""
         return self._cleanup(now)
+
+    def cleanup_orphans(self, *, max_age_s: float | None = None) -> list[Path]:
+        """删除临时根目录下没有对应 job 的旧目录（进程重启后的遗留）。"""
+        cutoff = time.time() - (self._job_ttl_s if max_age_s is None else max_age_s)
+        with self._lock:
+            active = {job.work_dir.resolve() for job in self._jobs.values()}
+        removed: list[Path] = []
+        for path in self._temp_dir.iterdir():
+            if not path.is_dir():
+                continue
+            try:
+                resolved = path.resolve()
+                if resolved in active or path.stat().st_mtime >= cutoff:
+                    continue
+            except OSError:
+                continue
+            shutil.rmtree(path, ignore_errors=True)
+            removed.append(path)
+        return removed
 
     @property
     def active_count(self) -> int:

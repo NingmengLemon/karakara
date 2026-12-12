@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -48,3 +49,18 @@ def test_submit_consumes_a_reservation(tmp_path: Path) -> None:
     reservation.transfer()
 
     assert manager._in_flight == 0
+
+
+def test_cleanup_orphans_removes_only_stale_directories(tmp_path: Path) -> None:
+    manager = _manager(tmp_path)
+    stale = tmp_path / "stale-job"
+    fresh = tmp_path / "fresh-job"
+    stale.mkdir()
+    fresh.mkdir()
+    os.utime(stale, (0, 0))
+
+    removed = manager.cleanup_orphans(max_age_s=3600)
+
+    assert removed == [stale]
+    assert not stale.exists()
+    assert fresh.exists()
