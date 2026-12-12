@@ -47,6 +47,7 @@ logger = getLogger(__name__)
 #: 仓库自带的元数据过滤配置。它是**仓库里的可编辑配置**，不是包数据，所以按仓库根
 #: 定位（走 `paths.repo_file`），而不是 CWD，也不是包目录。
 _DEFAULT_METADATA_FILTER = repo_file("metadata_filter.toml")
+_SKIPPED_PREVIEW_LIMIT = 10
 
 
 def _describe(descriptions: Iterable[str]) -> str:
@@ -388,11 +389,11 @@ def run_batch(args: argparse.Namespace) -> int:
             f"Skipped {len(discovery.skipped)} LRC file(s) without a unique "
             f"same-name audio (use --strict-pairs to fail instead):"
         )
-        for item in discovery.skipped[:10]:
+        for item in discovery.skipped[:_SKIPPED_PREVIEW_LIMIT]:
             relative = item.lyrics_path.relative_to(input_dir)
             print(f"  - {relative} (found: {item.reason})")
-        if len(discovery.skipped) > 10:
-            print(f"  ... and {len(discovery.skipped) - 10} more")
+        if len(discovery.skipped) > _SKIPPED_PREVIEW_LIMIT:
+            print(f"  ... and {len(discovery.skipped) - _SKIPPED_PREVIEW_LIMIT} more")
     if not jobs:
         print(f"No matching LRC/audio pairs found under: {input_dir}")
         print(
