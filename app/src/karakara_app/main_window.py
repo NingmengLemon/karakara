@@ -60,9 +60,11 @@ from karakara_app.model import (
     ReplaceWordsCommand,
     SetLineBoundaryCommand,
     SetLockedCommand,
+    SetTrackPropertiesCommand,
     SetWordBoundaryCommand,
     ShiftLineCommand,
     ShiftWordCommand,
+    TrackKind,
     Word,
     merge_words,
     new_id,
@@ -71,6 +73,7 @@ from karakara_app.model import (
 )
 from karakara_app.report_dialog import ReportDialog
 from karakara_app.timeline import Selection, TimelineWidget
+from karakara_app.track_properties_dialog import TrackPropertiesDialog
 
 APP_NAME = "karakara"
 
@@ -187,6 +190,11 @@ class MainWindow(QMainWindow):
         self.action_remove_lyric_track = self._action(
             "Remove Lyric Track", slot=self.remove_active_lyric_track
         )
+        self.action_track_properties = self._action(
+            "Track Properties...",
+            shortcut="Ctrl+Alt+P",
+            slot=self.edit_track_properties,
+        )
         self.action_play = self._action("Play", shortcut="Space", slot=self.toggle_play)
         self.action_stop = self._action("Stop", slot=self.stop)
         self.action_fit = self._action(
@@ -255,6 +263,8 @@ class MainWindow(QMainWindow):
         track_menu = self.menuBar().addMenu(tr("&Track"))
         track_menu.addAction(self.action_add_lyric_track)
         track_menu.addAction(self.action_remove_lyric_track)
+        track_menu.addSeparator()
+        track_menu.addAction(self.action_track_properties)
 
         timing_menu = self.menuBar().addMenu(tr("&Timing"))
         timing_menu.addAction(self.action_align)
@@ -416,6 +426,7 @@ class MainWindow(QMainWindow):
 
     def _connect(self) -> None:
         self.timeline.selection_changed.connect(self._selection_changed)
+        self.timeline.track_properties_requested.connect(self.edit_track_properties)
         self.timeline.seek_requested.connect(self.seek)
         self.timeline.play_toggle_requested.connect(self.toggle_play)
         self.timeline.project_edited.connect(self._project_edited)
@@ -668,6 +679,33 @@ class MainWindow(QMainWindow):
                 return index, self.project.lyric_tracks[index]
         track = self.project.ensure_lyric_track()
         return self.project.lyric_tracks.index(track), track
+
+    def edit_track_properties(
+        self, target: tuple[TrackKind, int] | None = None
+    ) -> None:
+        if target is None:
+            target = self.timeline.active_track
+        if target is None:
+            self.statusBar().showMessage("Select a track first.")
+            return
+        kind, index = target
+        tracks = (
+            self.project.audio_tracks if kind == "audio" else self.project.lyric_tracks
+        )
+        if not 0 <= index < len(tracks):
+            self.statusBar().showMessage("Track is no longer present.")
+            return
+        track = tracks[index]
+        dialog = TrackPropertiesDialog(kind, track, self)
+        if not dialog.exec():
+            return
+        new_values = dialog.values()
+        old_values = {field: str(getattr(track, field)) for field in new_values}
+        command = SetTrackPropertiesCommand(kind, track.id, old_values, new_values)
+        if self.history.execute(command, self.project):
+            self.timeline.refresh()
+            self._project_edited()
+            self.statusBar().showMessage(f"Updated {track.name}")
 
     def add_lyric_track(self) -> None:
         index = len(self.project.lyric_tracks)

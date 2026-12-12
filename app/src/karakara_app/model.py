@@ -475,6 +475,33 @@ def merge_words(left: Word, right: Word) -> Word:
 
 
 @dataclass
+class SetTrackPropertiesCommand:
+    kind: TrackKind
+    track_id: str
+    old_values: dict[str, str]
+    new_values: dict[str, str]
+    label: str = "编辑轨道"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_values == self.new_values
+
+    def _apply(self, project: Project, values: dict[str, str]) -> None:
+        track = project.find_track_any(self.kind, self.track_id)
+        if track is None:
+            return
+        for attr_name, value in values.items():
+            if hasattr(track, attr_name):
+                setattr(track, attr_name, value)
+
+    def apply(self, project: Project) -> None:
+        self._apply(project, self.new_values)
+
+    def undo(self, project: Project) -> None:
+        self._apply(project, self.old_values)
+
+
+@dataclass
 class AddLyricTrackCommand:
     track: LyricTrack
     index: int

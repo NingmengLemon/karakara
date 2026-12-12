@@ -121,6 +121,7 @@ class TimelineWidget(QWidget):
     project_edited = Signal()
     status_message = Signal(str)
     track_selected = Signal(object)
+    track_properties_requested = Signal(object)
 
     def __init__(
         self,
@@ -348,6 +349,19 @@ class TimelineWidget(QWidget):
         else:
             self.seek_requested.emit(max(0.0, self.x_to_ms(x)))
         return None
+
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and event.position().x() < HEADER_W
+        ):
+            header = self._track_header_hit(event.position().x(), event.position().y())
+            if header is not None and header[0] == "select":
+                track = header[1]
+                self.select_track(track.kind, track.index)
+                self.track_properties_requested.emit((track.kind, track.index))
+                return
+        super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._track_resize is not None:
@@ -730,11 +744,14 @@ class TimelineWidget(QWidget):
         )
         painter.setPen(QPen(QColor(MUTED), 1))
         painter.setFont(QFont("Segoe UI", 8))
-        subtitle = (
-            "audio"
-            if track.kind == "audio"
-            else f"{len(self.project.lyric_tracks[track.index].lines)} lines"
-        )
+        if track.kind == "audio":
+            subtitle = "audio"
+        else:
+            lyric_track = self.project.lyric_tracks[track.index]
+            count = f"{len(lyric_track.lines)} lines"
+            subtitle = (
+                f"{lyric_track.singer} · {count}" if lyric_track.singer else count
+            )
         painter.drawText(QRectF(14, track.y + 30, HEADER_W - 24, 18), subtitle)
 
         mute, solo = self._track_flags(track)

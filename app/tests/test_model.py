@@ -13,6 +13,7 @@ from karakara_app.model import (
     SetLockedCommand,
     SetTrackFlagCommand,
     SetTrackHeightCommand,
+    SetTrackPropertiesCommand,
     ShiftLineCommand,
     Word,
     merge_words,
@@ -96,6 +97,25 @@ def test_track_flags_and_height_are_undoable() -> None:
     assert track.height == 240.0
     history.undo(project)
     assert track.height == 180.0
+
+
+def test_track_properties_are_undoable() -> None:
+    project, _line = _project()
+    track = project.ensure_lyric_track()
+    track.name = "Lead"
+    track.singer = "A"
+    track.language = "auto"
+    history = History()
+    command = SetTrackPropertiesCommand(
+        "lyric",
+        track.id,
+        {"name": "Lead", "singer": "A", "language": "auto"},
+        {"name": "Harmony", "singer": "B", "language": "ja"},
+    )
+    assert history.execute(command, project)
+    assert (track.name, track.singer, track.language) == ("Harmony", "B", "ja")
+    history.undo(project)
+    assert (track.name, track.singer, track.language) == ("Lead", "A", "auto")
 
 
 def test_track_controls_roundtrip() -> None:
