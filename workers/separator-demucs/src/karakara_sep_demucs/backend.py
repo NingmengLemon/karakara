@@ -51,7 +51,7 @@ def decode_audio(path: Path, sample_rate: int) -> Any:
     单个损坏的 packet 只跳过并告警，不让整首歌失败。真实曲库里确实存在这种文件
     （实测 `D:\\MUSIC` 某首 mp3 有 5 个坏包 / 9569 个好包，位置在文件尾部），为它们
     整体报错等于把一首本来能对齐的歌白白丢掉。主进程侧的
-    ``karakara.utils.io._decode`` 早就是这个行为（``skip_invalid`` 默认开），
+    ``karakara_core.utils.io._decode`` 早就是这个行为（``skip_invalid`` 默认开），
     这里与它对齐。
 
     **全部**包都解不出来仍然报错：那是文件本身不可用，不是零星损坏。

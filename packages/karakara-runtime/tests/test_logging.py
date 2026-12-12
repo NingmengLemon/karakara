@@ -31,7 +31,7 @@ from karakara_runtime.logging import (
     worker_env,
 )
 
-_LOGGERS = ("karakara.core", "karakara.worker.protocol", "torch")
+_LOGGERS = ("karakara_core.core", "karakara.worker.protocol", "torch")
 
 
 @pytest.fixture(autouse=True)
@@ -95,11 +95,11 @@ def test_setup_logging_is_idempotent_and_replaces_the_old_handler() -> None:
     """
     first = io.StringIO()
     setup_logging("info", stream=first)
-    logging.getLogger("karakara.core").warning("第一次")
+    logging.getLogger("karakara_core.core").warning("第一次")
 
     second = io.StringIO()
     setup_logging("info", stream=second)
-    logging.getLogger("karakara.core").warning("第二次")
+    logging.getLogger("karakara_core.core").warning("第二次")
 
     # 只数**我们自己**装的 handler：pytest 的 logging 插件也会往根 logger 上挂 handler
     # （默认还有个写 NUL 设备的 FileHandler），数全部会误判。
@@ -114,7 +114,7 @@ def test_setup_logging_is_idempotent_and_replaces_the_old_handler() -> None:
 def test_level_filters_records_below_it() -> None:
     stream = io.StringIO()
     setup_logging("warning", stream=stream)
-    logger = logging.getLogger("karakara.core")
+    logger = logging.getLogger("karakara_core.core")
 
     logger.info("不该出现")
     logger.warning("该出现")
@@ -128,7 +128,7 @@ def test_third_party_noise_stays_at_info_even_on_debug() -> None:
     """调低级别是为了看本项目的细节，不是看 torch 的细节。"""
     setup_logging("debug", stream=io.StringIO())
 
-    assert logging.getLogger("karakara.core").isEnabledFor(DEBUG)
+    assert logging.getLogger("karakara_core.core").isEnabledFor(DEBUG)
     assert not logging.getLogger("torch").isEnabledFor(DEBUG)
     assert logging.getLogger("torch").isEnabledFor(INFO)
 
@@ -152,7 +152,7 @@ def test_log_file_gets_a_copy_of_the_diagnostics(tmp_path: Path) -> None:
     path = tmp_path / "run.log"
     setup_logging("info", log_file=path, stream=io.StringIO())
 
-    logging.getLogger("karakara.core").info("中文也要能落盘")
+    logging.getLogger("karakara_core.core").info("中文也要能落盘")
 
     assert path.read_text(encoding="utf-8").count("中文也要能落盘") == 1
 
@@ -165,9 +165,9 @@ def test_log_file_is_appended_and_its_directory_is_created(tmp_path: Path) -> No
     path = tmp_path / "nested" / "deeper" / "run.log"
 
     setup_logging("info", log_file=path, stream=io.StringIO())
-    logging.getLogger("karakara.core").info("第一次")
+    logging.getLogger("karakara_core.core").info("第一次")
     setup_logging("info", log_file=path, stream=io.StringIO())
-    logging.getLogger("karakara.core").info("第二次")
+    logging.getLogger("karakara_core.core").info("第二次")
 
     content = path.read_text(encoding="utf-8")
     assert content.count("第一次") == 1

@@ -1,7 +1,7 @@
 """解码容错：零星坏包不能让整首歌失败，但完全不可用的文件必须响亮地报错。
 
 这两条都是实测出来的（`D:\\MUSIC` 里存在中段损坏的 mp3），而且与主进程侧
-`karakara.utils.io._decode` 的行为必须一致。
+`karakara_core.utils.io._decode` 的行为必须一致。
 """
 
 from __future__ import annotations

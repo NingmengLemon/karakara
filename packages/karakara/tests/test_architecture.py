@@ -1,8 +1,8 @@
 """core 的架构闸门：纯后端，不 import CLI / HTTP / UI / 反向依赖。
 
 包拆分之后，这条边界只能靠机械检查维持：`karakara_core` 一旦 import 了
-`karakara_cli`、FastAPI 或 tkinter，根环境仍能跑，但 core 的「纯后端」定位就没了，
-而且要到拆包发布时才会暴露。这里只查 import，不查文档字符串。
+`karakara_cli`、FastAPI、pydantic 或 tkinter，根环境仍能跑，但 core 的「纯后端」
+定位就没了，而且要到拆包发布时才会暴露。这里查 import 与危险语句，不查文档字符串。
 """
 
 from __future__ import annotations
@@ -14,25 +14,31 @@ from pathlib import Path
 from karakara_runtime.paths import REPO_ROOT
 
 CORE = REPO_ROOT / "packages" / "karakara-core" / "src" / "karakara_core"
+ENGINE = REPO_ROOT / "packages" / "karakara-engine" / "src" / "karakara_engine"
 
 #: core 不允许 import 的顶层模块。`requests` 是对齐/分离的 HTTP 客户端，属于允许项；
-#: 这里挡的是 CLI、Web 框架、UI 工具包与反向依赖。
+#: 这里挡的是 CLI、Web 框架、UI 工具包、校验库与反向依赖。
 FORBIDDEN = {
     "argparse",
+    "click",
     "fastapi",
     "karakara",  # 兼容 shim；core 只能 import karakara_core 自己
     "karakara_app",
     "karakara_cli",
     "karakara_engine",
     "karakara_gui",
+    "pydantic",
     "starlette",
     "tkinter",
     "uvicorn",
 }
 
+#: engine 也不该 import CLI 或 app；它可以用 core 与自己的 pydantic/FastAPI。
+ENGINE_FORBIDDEN = {"karakara_cli", "karakara_app", "karakara"}
+
 
 def _imported_roots(path: Path) -> Iterator[str]:
-    """文件里所有绝对 import 的顶层模块名（相对 import 仍留在 core 内部，跳过）。"""
+    """文件里所有绝对 import 的顶层模块名（相对 import 仍留在包内部，跳过）。"""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -42,11 +48,59 @@ def _imported_roots(path: Path) -> Iterator[str]:
             yield node.module.split(".", 1)[0]
 
 
-def test_core_does_not_import_cli_http_or_ui() -> None:
-    offenders: list[str] = []
-    for path in sorted(CORE.rglob("*.py")):
-        for root in sorted(set(_imported_roots(path))):
-            if root in FORBIDDEN:
-                offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()}: {root}")
+def _dangerous_statements(path: Path) -> Iterator[str]:
+    """core 不允许直接 print/input/sys.exit/sys.argv；日志与返回值才是接口。"""
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            if isinstance(func, ast.Name) and func.id in {"print", "input"}:
+                yield func.id
+            elif (
+                isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "sys"
+                and func.attr in {"exit", "argv"}
+            ):
+                yield f"sys.{func.attr}"
+        elif (
+            isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "sys"
+            and node.attr == "argv"
+        ):
+            yield "sys.argv"
 
+
+def _python_files(root: Path) -> list[Path]:
+    assert root.is_dir(), f"包目录不存在: {root}"
+    files = sorted(root.rglob("*.py"))
+    assert files, f"包目录里没有 Python 文件: {root}"
+    return files
+
+
+def _import_offenders(root: Path, forbidden: set[str]) -> list[str]:
+    offenders: list[str] = []
+    for path in _python_files(root):
+        for name in sorted(set(_imported_roots(path))):
+            if name in forbidden:
+                offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()}: {name}")
+    return offenders
+
+
+def test_core_does_not_import_cli_http_or_ui() -> None:
+    offenders = _import_offenders(CORE, FORBIDDEN)
     assert not offenders, "karakara_core 越界 import：\n" + "\n".join(offenders)
+
+
+def test_core_does_not_print_or_exit() -> None:
+    offenders: list[str] = []
+    for path in _python_files(CORE):
+        for name in sorted(set(_dangerous_statements(path))):
+            offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()}: {name}")
+    assert not offenders, "karakara_core 直接使用 I/O 接口：\n" + "\n".join(offenders)
+
+
+def test_engine_does_not_import_cli_or_app() -> None:
+    offenders = _import_offenders(ENGINE, ENGINE_FORBIDDEN)
+    assert not offenders, "karakara_engine 越界 import：\n" + "\n".join(offenders)
