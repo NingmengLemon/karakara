@@ -44,7 +44,7 @@ class ReportDialog(QDialog):
             warnings.setStyleSheet("color: #f0b46c;")
             layout.addWidget(warnings)
 
-        table = QTableWidget(len(report.lines), 9, self)
+        table = QTableWidget(len(report.lines), 11, self)
         table.setHorizontalHeaderLabels(
             [
                 "#",
@@ -54,7 +54,9 @@ class ReportDialog(QDialog):
                 "coverage",
                 "start",
                 "end",
+                "trimmed",
                 "reason",
+                "warnings",
                 "text",
             ]
         )
@@ -71,7 +73,9 @@ class ReportDialog(QDialog):
                 f"{line.coverage * 100:.1f}%" if line.coverage is not None else "",
                 _format_ms(line.start_ms),
                 _format_ms(line.end_ms),
+                "yes" if line.trimmed else "",
                 line.reason or "",
+                "; ".join(line.warnings),
                 line.text,
             ]
             for column, value in enumerate(values):

@@ -27,11 +27,14 @@ class TrackPropertiesDialog(QDialog):
         self,
         kind: TrackKind,
         track: AudioTrack | LyricTrack,
+        index: int = 0,
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self.kind = kind
         self.track = track
+        self._picked_color = False
+        self._default_color = track.color or default_track_color(kind, index)
         self.setWindowTitle(tr("Track Properties"))
         self.setMinimumWidth(360)
         layout = QVBoxLayout(self)
@@ -40,7 +43,7 @@ class TrackPropertiesDialog(QDialog):
         self.name_edit = QLineEdit(track.name)
         form.addRow(tr("Name"), self.name_edit)
 
-        self.color = track.color or default_track_color(kind, 0)
+        self.color = self._default_color
 
         self.color_button = QPushButton(tr("Color"))
         self._update_color_button()
@@ -68,6 +71,8 @@ class TrackPropertiesDialog(QDialog):
             form.addRow(tr("Singer"), self.singer_edit)
             self.language_combo = QComboBox()
             self.language_combo.addItems(LANGUAGES)
+            if track.language not in LANGUAGES:
+                self.language_combo.addItem(track.language)
             self.language_combo.setCurrentText(track.language)
             form.addRow(tr("Language"), self.language_combo)
 
@@ -89,12 +94,13 @@ class TrackPropertiesDialog(QDialog):
         color = QColorDialog.getColor(QColor(self.color), self, tr("Color"))
         if color.isValid():
             self.color = color.name()
+            self._picked_color = True
             self._update_color_button()
 
     def values(self) -> dict[str, object]:
         result: dict[str, object] = {
             "name": self.name_edit.text().strip() or self.track.name,
-            "color": self.color,
+            "color": self.color if self._picked_color else self.track.color,
         }
         if self.gain_spin is not None:
             result["gain"] = self.gain_spin.value()

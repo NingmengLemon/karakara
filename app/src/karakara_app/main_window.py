@@ -706,6 +706,9 @@ class MainWindow(QMainWindow):
         self.project_path = project.path
         self.history = History()
         self._lyrics_dirty = False
+        self.last_report = None
+        self._align_track_id = None
+        self.action_report.setEnabled(False)
         self.timeline.history = self.history
         self.timeline.set_project(project)
         self.audios = {}
@@ -865,7 +868,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Track is no longer present.")
             return
         track = tracks[index]
-        dialog = TrackPropertiesDialog(kind, track, self)
+        dialog = TrackPropertiesDialog(kind, track, index, self)
         if not dialog.exec():
             return
         new_values = dialog.values()
@@ -955,6 +958,9 @@ class MainWindow(QMainWindow):
         self.project.title = target.stem
         self.history = History()
         self._lyrics_dirty = True
+        self.last_report = None
+        self._align_track_id = None
+        self.action_report.setEnabled(False)
         self.timeline.history = self.history
         self.timeline.set_project(self.project)
         self.history.dirty = True
