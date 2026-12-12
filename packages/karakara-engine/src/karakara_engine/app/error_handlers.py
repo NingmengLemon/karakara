@@ -88,7 +88,7 @@ def _internal_error(request: Request, exc: BaseException) -> JSONResponse:
     return _error_response(
         500,
         code="internal_error",
-        message=str(exc) or type(exc).__name__,
+        message="engine 内部错误",
         detail=type(exc).__name__,
         remediation="查看 engine 的日志；这是未预期的内部错误。",
     )
