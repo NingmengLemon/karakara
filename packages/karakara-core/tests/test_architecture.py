@@ -22,7 +22,7 @@ FORBIDDEN = {
     "argparse",
     "click",
     "fastapi",
-    "karakara",  # 兼容 shim；core 只能 import karakara_core 自己
+    "karakara",  # 已删除的旧包；core 只能 import karakara_core 自己
     "karakara_app",
     "karakara_cli",
     "karakara_engine",

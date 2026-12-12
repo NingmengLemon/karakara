@@ -6,7 +6,6 @@
 |---|---|---|
 | 纯后端 `karakara-core` | 根 `.venv`（`uv sync`，editable） | **不需要** |
 | CLI `karakara-cli` | 同上 | **不需要** |
-| 兼容 shim `karakara` | 同上（只有 `karakara.batch` / `karakara.utils.io` 两个转发模块） | **不需要** |
 | 图形工具 `karakara-gui` | 同上 | **不需要** |
 | 共用底座 `karakara-runtime` | 同上（只有标准库） | **不需要** |
 | 引擎 `karakara-engine` | `packages/karakara-engine` 自己的 `.venv`（`uv sync --project packages/karakara-engine`） | **不需要** |
@@ -16,9 +15,9 @@
 | 对齐服务（`hfa`） | `workers/aligner-hfa` 自己的 `.venv` | **不需要**：走 onnxruntime，且是 **CPU** 版 |
 | 对齐服务（`qwen3`） | `workers/aligner-qwen3` 自己的 `.venv` | 需要（CUDA 版） |
 
-- **workspace 的成员在根 `pyproject.toml` 里明确列成五个**：`packages/karakara-core`、
-  `packages/karakara-cli`、`packages/karakara`（shim）、`packages/karakara-gui`、
-  `packages/karakara-runtime`，共享一个 lockfile 与一个根 `.venv`。
+- **workspace 的成员在根 `pyproject.toml` 里明确列成四个**：`packages/karakara-core`、
+  `packages/karakara-cli`、`packages/karakara-gui`、`packages/karakara-runtime`，
+  共享一个 lockfile 与一个根 `.venv`。
 - **`packages/karakara-engine` 不是成员**，是独立的 FastAPI project：自己的
   `pyproject.toml`、`uv.lock`、`.venv`。它只依赖 core/runtime 与 FastAPI，测试要启动
   TestClient，不应该把 FastAPI/uvicorn 塞进根环境。
@@ -31,8 +30,8 @@
   就是「用带路径依赖的独立 project」。
 
 根 `pyproject.toml` 是**虚拟根**（`[tool.uv] package = false`）：它靠
-`dependencies = ["karakara", "karakara-cli", "karakara-core", "karakara-gui", "karakara-runtime"]`
-把五个成员拉进根 `.venv`，自己不产出分发包。工作区根上的 `[tool.uv.sources]` 与
+`dependencies = ["karakara-cli", "karakara-core", "karakara-gui", "karakara-runtime"]`
+把四个成员拉进根 `.venv`，自己不产出分发包。工作区根上的 `[tool.uv.sources]` 与
 `[[tool.uv.index]]` 对成员生效，所以成员里不用各写一份（`lemony_lrc_parser` 只发在 PyPI
 这件事只声明了一次）。
 
@@ -44,7 +43,7 @@
 主程序、图形工具与引擎：
 
 ```bash
-uv sync                          # 装五个成员
+uv sync                          # 装四个成员
 uv run karakara -l song.lrc -a song.flac -o song.kara.lrc
 
 # app 骨架：独立 project，第一次要 sync

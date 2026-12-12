@@ -52,8 +52,8 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 `position`、以及所有可对齐行被 `--min-vocal-activity` 或越界条件跳过；只有输入里确实没有
 可对齐行（全是元数据/空行/按策略保留的行）时才降级为 warning，不报错。响应形状两侧
 各有回归测试（服务端在 `workers/aligner-*/tests/test_server.py`，客户端在
-`packages/karakara/tests/test_qwen3_client.py`），两个服务**表单字段的一致性**由
-`packages/karakara/tests/test_aligner_backends.py` 机械检查：客户端只认地址不认后端，
+`packages/karakara-core/tests/test_qwen3_client.py`），两个服务**表单字段的一致性**由
+`packages/karakara-core/tests/test_aligner_backends.py` 机械检查：客户端只认地址不认后端，
 所以任何一边少声明一个字段，参数都会在那一侧被静默忽略。
 
 ## 语言怎么定
@@ -139,7 +139,7 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 **② 合并（总是生效）。** 序列化按 `[start]文本[end]` 写标签，零长度单元会写出与前一个
 **完全相同**的标签；解析器把这种重复标签当异常丢掉（自带 `Unordered time tag dropped`）。
 `core._merge_zero_length_tokens` 把这件事显式化：文本一个字符不变，产物变规范、告警消失。
-合并后的产物里不会有连续重复的时间标签，`packages/karakara/tests/test_zero_length.py`
+合并后的产物里不会有连续重复的时间标签，`packages/karakara-core/tests/test_zero_length.py`
 直接断言这一点。
 
 **③ 细分（`--refine-collapsed-words`，默认关闭）。** 把折叠单元摊进**它后面**的空隙。

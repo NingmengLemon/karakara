@@ -1,6 +1,6 @@
 # Engine / App 拆分设计
 
-- 状态：设计稿；阶段 1（core 服务化）、阶段 2（core/cli 包拆分）与 app 骨架、engine align 骨架已落地；CLI 命令集收缩与删除 `interactive.py` 尚未做，`packages/karakara` 暂为兼容 shim
+- 状态：设计稿；阶段 1（core 服务化）、阶段 2（core/cli 包拆分）与 app 骨架、engine align 骨架已落地；旧 `packages/karakara` 兼容层已删除；CLI 命令集收缩与删除 `interactive.py` 尚未做
 - 日期：2026-12-08
 - 决策：`core + engine + cli + app` 四块；engine 无状态；工程由 app 持有；app 技术栈待定（PySide6 / 纯 WebUI / Tauri）；CLI 只保留行级歌词逐字化
 - 产品目标：[2026-12-12-product-goal.md](2026-12-12-product-goal.md)
@@ -62,7 +62,7 @@ docs/
   archive/             # 历史
 ```
 
-旧的 `packages/karakara` 与 `packages/karakara-gui` 在迁移完成后删除。`karakara` 命令名保留，Python import 名改为 `karakara_cli` / `karakara_core` / `karakara_engine` / `karakara_runtime`。
+旧的 `packages/karakara` 已删除；`packages/karakara-gui` 仍在过渡。`karakara` 命令名保留，Python import 名改为 `karakara_cli` / `karakara_core` / `karakara_engine` / `karakara_runtime`。
 
 app 是主产品，但独立构建：是否进 uv workspace、是否分仓，取决于技术栈与发布方式，在阶段 6 再评估。
 
@@ -443,16 +443,14 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 ### 阶段 2：拆 `karakara-core` 与 `karakara-cli`（包拆分已完成）
 
 - 新建 `packages/karakara-core` 与 `packages/karakara-cli`，移动代码；workspace 从三个成员
-  扩到五个（core、cli、shim、gui、runtime），console script 由 `karakara-cli` 提供。
+  扩到四个（core、cli、gui、runtime），console script 由 `karakara-cli` 提供。
 - CLI 收缩为 `align`/`batch`/`doctor`/`version`、删除 `interactive.py` **尚未做**：这一步只
   移动代码，命令集、参数与交互模式原样保留，留到后续阶段再收缩。
-- 架构闸门：`packages/karakara/tests/test_architecture.py` 检查 core 不 import CLI/HTTP/UI，
-  也不 import `karakara_cli` / `karakara_engine` / app。
-- `packages/karakara` 缩成旧 import 路径的兼容 shim：保留 `karakara.batch` /
-  `karakara.utils.io` 的 import 路径，内部转发到 `karakara_core` / `karakara_cli`；移除
-  console script，避免和新 CLI 抢 `karakara` 命令。旧 GUI 与仓库内其他代码已全部改 import
-  新包，shim 只给仓库外的调用方过渡用。测试暂时仍集中在 `packages/karakara/tests`，import
-  已指向新包，等兼容期结束、shim 删除时再搬。阶段 5 再删除 shim。
+- 架构闸门：`packages/karakara-core/tests/test_architecture.py` 检查 core 不 import
+  CLI/HTTP/UI/pydantic，也不 import `karakara_cli` / `karakara_engine` / app；engine 不
+  import CLI/app。
+- 旧 `packages/karakara` 兼容层已删除，不再保留 `karakara.*` import 路径；core/cli 的测试
+  已搬到各自 `tests/`，根 pytest 的 testpaths 同步。
 
 ### 阶段 3：app 骨架与手动路径（骨架已完成，可与阶段 4 并行）
 
@@ -475,7 +473,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - aligner 先行：逐字初稿、逐行报告、应用/撤销。
 - 粗打后逐字化：完整 LRC + `only_lines` 只列选中未锁定行，保留锁定行与未选中行。
 - 分离结果缓存；重对齐不重复分离。
-- 删除旧 `karakara-gui` 与 `packages/karakara` 兼容层。
+- 删除旧 `karakara-gui`；`packages/karakara` 兼容层已经删除。
 
 ### 阶段 6：格式、多轨与打磨
 

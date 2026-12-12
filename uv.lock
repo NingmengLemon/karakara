@@ -10,7 +10,6 @@ supported-markers = [
 
 [manifest]
 members = [
-    "karakara",
     "karakara-cli",
     "karakara-core",
     "karakara-gui",
@@ -583,21 +582,6 @@ wheels = [
 ]
 
 [[package]]
-name = "karakara"
-version = "0.1.0"
-source = { editable = "packages/karakara" }
-dependencies = [
-    { name = "karakara-cli" },
-    { name = "karakara-core" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "karakara-cli", editable = "packages/karakara-cli" },
-    { name = "karakara-core", editable = "packages/karakara-core" },
-]
-
-[[package]]
 name = "karakara-cli"
 version = "0.1.0"
 source = { editable = "packages/karakara-cli" }
@@ -673,7 +657,6 @@ name = "karakara-workspace"
 version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "karakara" },
     { name = "karakara-cli" },
     { name = "karakara-core" },
     { name = "karakara-gui" },
@@ -704,7 +687,6 @@ qwenaligner = [
 
 [package.metadata]
 requires-dist = [
-    { name = "karakara", editable = "packages/karakara" },
     { name = "karakara-cli", editable = "packages/karakara-cli" },
     { name = "karakara-core", editable = "packages/karakara-core" },
     { name = "karakara-gui", editable = "packages/karakara-gui" },

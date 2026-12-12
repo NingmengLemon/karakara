@@ -2,7 +2,7 @@
 
 单文件 → 对象，多文件 → 数组，单个 language/text 广播到每个音频，条数不匹配报 400。
 形状错了不会崩，只会让客户端逐行静默降级（见
-`packages/karakara/tests/test_qwen3_client.py` 的说明），所以必须钉住。
+`packages/karakara-core/tests/test_qwen3_client.py` 的说明），所以必须钉住。
 
 推理被换成替身：这里验证的是**响应形状**，与模型权重无关。
 """

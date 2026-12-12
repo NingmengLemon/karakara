@@ -69,7 +69,7 @@ def test_projects_depend_on_the_shared_runtime_by_path(
 
 
 def test_independent_projects_stay_out_of_the_workspace() -> None:
-    """workspace 只收五个可一起开发的成员。
+    """workspace 只收四个可一起开发的成员。
 
     worker 混进 workspace 会让根 `.venv` 里出现 torch（且 numpy 诉求互相冲突）；
     `app/` 与 `packages/karakara-engine` 各有自己的 lock 与 `.venv`，同理不能收进来。
@@ -79,7 +79,6 @@ def test_independent_projects_stay_out_of_the_workspace() -> None:
     match = re.search(r"^members = \[([^\]]+)\]$", root, re.MULTILINE)
     assert match is not None, "根 pyproject 里没有 members 列表"
     assert re.findall(r'"([^"]+)"', match.group(1)) == [
-        "packages/karakara",
         "packages/karakara-cli",
         "packages/karakara-core",
         "packages/karakara-gui",

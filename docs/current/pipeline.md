@@ -97,7 +97,6 @@ PySide6 app 与 FastAPI engine；它们的环境怎么来见 [environments.md](e
 ```
 packages/karakara-core/     纯后端（发行版 karakara-core，导入名 karakara_core）：流水线、服务、报告
 packages/karakara-cli/      CLI（发行版 karakara-cli，导入名 karakara_cli）：参数、批处理、交互模式
-packages/karakara/          兼容 shim（发行版 karakara）：只转发 karakara.batch 与 karakara.utils.io
 packages/karakara-gui/      图形工具（发行版 karakara-gui，导入名 karakara_gui）
 packages/karakara-runtime/  共用底座（只有标准库）：仓库定位、日志配置、行协议
 packages/karakara-engine/   HTTP 引擎（独立 uv project，自己的 lock 与 .venv）：align job API
@@ -114,10 +113,9 @@ tests/                      仓库级检查：文档链接、入口一致性、w
 CLI 只做参数解析与装配，流水线逻辑在 core，批处理发现与逐项编排在 CLI，因此都能被直接测试。
 命令名 `karakara` 由 `karakara-cli` 提供（`uv run karakara`，等价于 `python -m karakara_cli`）。
 
-`packages/karakara` 是过渡 shim：只保留 `karakara.batch` 与 `karakara.utils.io` 两条 import
-路径，分别转发到 `karakara_cli` / `karakara_core`；它**没有 console script**，避免抢
-`karakara` 命令。测试暂时仍集中在 `packages/karakara/tests`，import 已指向新包，见
-[limits.md](limits.md)。
+旧 `packages/karakara` 兼容层已删除，不再有 `karakara.*` import 路径；`python -m karakara`
+也不存在，入口是 `karakara` 或 `python -m karakara_cli`。core/cli 的测试分别在
+`packages/karakara-core/tests` 与 `packages/karakara-cli/tests`。
 
 | 位置 | 职责 |
 |---|---|
@@ -135,7 +133,6 @@ CLI 只做参数解析与装配，流水线逻辑在 core，批处理发现与�
 | `karakara_core/aligner/` | 对齐器契约与 HTTP `/align` 客户端（两个后端共用） |
 | `karakara_core/separator/` | 分离器契约与子进程 worker 适配 |
 | `karakara_core/utils/` | 音频 IO、LRC 读写、语言判定、元数据过滤 |
-| `karakara/` | 兼容 shim：`karakara.batch` / `karakara.utils.io` 的转发层，无 console script |
 | `karakara_runtime/` | 核心与 worker 共用的底座（独立发行版，只有标准库）：仓库定位、日志配置、worker 行协议，见 [logging.md](logging.md) 与 [environments.md](environments.md) |
 | `karakara_engine/` | 无状态 HTTP 后端（独立 uv project，`packages/karakara-engine`，默认 `127.0.0.1:8790`）：`/v1/align` job、状态/SSE、取消、`lyrics.lrc` 与 `report.json` artifact；不持有工程，见 [engine README](../../packages/karakara-engine/README.md) |
 | `karakara_cli/interactive.py` | 交互模式的文件对话框（tkinter，只在交互模式 import） |

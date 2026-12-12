@@ -502,7 +502,7 @@ def _canonicalise(
 
     既用于我们生成的行，也用于**原样保留的行**：输入 LRC 本身可能就是逐字文件、自己就
     带着零时长的逐字标记，原样吐出去只会把同一份毛病传下去（两条真实形态见
-    `packages/karakara/tests/test_zero_length.py` 里「原样保留」与「对齐留下尾部 token」
+    `packages/karakara-core/tests/test_zero_length.py` 里「原样保留」与「对齐留下尾部 token」
     那两个用例）。
     """
     tokens = _merge_zero_length_tokens(
