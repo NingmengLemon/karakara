@@ -163,7 +163,6 @@ class MultiAudioPlayer:
         self._frame = 0
         self._playing = False
         self._device = device
-        self._master_muted = False
         self.available = False
         self.error = ""
 
@@ -234,13 +233,6 @@ class MultiAudioPlayer:
         if rate_changed or self._stream is None:
             self._reopen()
 
-    def set_audio(self, audio: AudioData) -> None:
-        self.set_tracks([PlaybackTrack("__single__", audio)])
-
-    def set_muted(self, muted: bool) -> None:
-        with self._lock:
-            self._master_muted = muted
-
     def set_device(self, device: int | None) -> None:
         self._device = device
         if not self._tracks:
@@ -307,24 +299,23 @@ class MultiAudioPlayer:
             start = self._frame
             end = start + frames
             outdata.fill(0)
-            if not self._master_muted:
-                any_solo = any(track.solo for track in self._tracks.values())
-                for track_id, track in self._tracks.items():
-                    if track.mute or (any_solo and not track.solo):
-                        continue
-                    prepared = self._prepared.get(track_id)
-                    if prepared is None:
-                        continue
-                    offset = int(track.offset_ms / 1000.0 * self._rate)
-                    local_start = max(0, start - offset)
-                    local_end = min(len(prepared), end - offset)
-                    if local_start >= local_end:
-                        continue
-                    dst = local_start + offset - start
-                    count = local_end - local_start
-                    outdata[dst : dst + count] += prepared[
-                        local_start:local_end
-                    ] * float(track.gain)
+            any_solo = any(track.solo for track in self._tracks.values())
+            for track_id, track in self._tracks.items():
+                if track.mute or (any_solo and not track.solo):
+                    continue
+                prepared = self._prepared.get(track_id)
+                if prepared is None:
+                    continue
+                offset = int(track.offset_ms / 1000.0 * self._rate)
+                local_start = max(0, start - offset)
+                local_end = min(len(prepared), end - offset)
+                if local_start >= local_end:
+                    continue
+                dst = local_start + offset - start
+                count = local_end - local_start
+                outdata[dst : dst + count] += prepared[local_start:local_end] * float(
+                    track.gain
+                )
             self._frame = end
             if end >= self._duration_frames:
                 self._playing = False
