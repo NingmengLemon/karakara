@@ -28,8 +28,9 @@
 分离（Demucs 系）和对齐（HubertFA）各自需要 PyTorch 与模型，而主程序不需要。
 拆开之后：
 
-- **主环境极小**：直接运行时依赖只有 6 个
-  （`av / lemony-lrc-parser / karakara-runtime / numpy / requests / typing-extensions`）。
+- **主环境保持精简**：核心运行时依赖只有 6 个
+  （`av / lemony-lrc-parser / karakara-runtime / numpy / requests / typing-extensions`），
+  app 另外带 `PySide6 / sounddevice / soundfile / charset-normalizer`。
   CUDA 版 PyTorch 单独就占约 2.7GB，装上它主环境会大一个数量级。
 - **版本诉求不再打架**：分离侧要 `numpy>=2`、主程序锁 `numpy<2`，进程隔离后各用各的。
 - **不强制 GPU**：主进程不初始化 CUDA 上下文；两个 worker 都可以指向另一台机器或另一个环境。

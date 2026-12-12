@@ -24,9 +24,10 @@ uv run karakara -l song.lrc -a song.flac --aligner-url http://other-host:9000
 uv run karakara -l song.lrc -a song.flac --aligner-ja-granularity char
 ```
 
-后端的能力写在 `karakara_core/backends.py` 的登记表里：`--aligner-language` 的选项
-来自登记表，选了 HFA 不支持的语言会在**开跑前**报错，而不是等人声分离跑完才从服务端
-拿到 400。
+对齐后端目前只有 HFA。CLI 的 `--aligner-language` 固定接受 `auto` / `zh` / `ja` / `en`；
+`auto` 会在开跑前按整首歌判定，HFA 不支持的语言在**开跑前**报错，而不是等人声分离跑完
+才从服务端拿到 400。后端能力仍登记在 `karakara_core/backends.py`，新增后端时要同步更新
+这里与 app 的语言选项。
 
 HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不进仓库）与上游代码
 （submodule `third_party/HubertFA`，首次使用需 `git submodule update --init`）。

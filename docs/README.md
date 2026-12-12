@@ -42,9 +42,9 @@
 
 | 文档 | 内容 |
 |---|---|
-| [pipeline.md](current/pipeline.md) | 主流程、两个 worker 的架构与协议、分离后端、代码布局 |
+| [pipeline.md](current/pipeline.md) | 主流程、worker 的架构与协议、分离后端、代码布局 |
 | [logging.md](current/logging.md) | stdout 与 stderr 的分工、日志开关、进程标签、跨进程传配置、已知限制 |
-| [aligner.md](current/aligner.md) | `/align` 契约、两个后端、语言判定、零长度单元的三层处理 |
+| [aligner.md](current/aligner.md) | `/align` 契约、HFA 对齐后端、语言判定、零长度单元的三层处理 |
 | [offset.md](current/offset.md) | 全局偏移的算法、两道校验、负时间戳夹取、已知限制 |
 | [metadata-filter.md](current/metadata-filter.md) | 五种过滤策略与默认值、假阳性纪律、为什么不预先 pop |
 | [environments.md](current/environments.md) | 根 workspace、独立 project 与 worker 环境、CUDA 索引、uv 缓存 |
