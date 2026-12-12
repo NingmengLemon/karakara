@@ -132,16 +132,21 @@ def align(
     return responses if is_batch else responses[0]
 
 
+def _supported_languages() -> list[str]:
+    return sorted(set(LANGUAGE_ALIASES.values()))
+
+
 @app.get("/supported_languages")
-def supported_languages() -> list[str]:
+async def supported_languages() -> list[str]:
     """本服务能处理的语言（短代码）。
 
     返回的是**短代码**，即 ``LANGUAGE_ALIASES`` 的值域。主程序侧的语言能力登记表
     与此处的漂移由 ``packages/karakara-core/tests/test_aligner_backends.py`` 机械检查。
+    这个端点不碰推理，保持 ``async``，不会和 ``/align`` 抢线程池。
     """
-    return sorted(set(LANGUAGE_ALIASES.values()))
+    return _supported_languages()
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
+async def health() -> dict[str, str]:
     return {"status": "ok"}

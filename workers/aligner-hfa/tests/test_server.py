@@ -514,8 +514,8 @@ def test_endpoint_is_sync() -> None:
 
 
 def test_supported_languages_matches_the_alias_values() -> None:
-    """与 qwen 服务同名端点；主程序侧的语言登记表靠它做防漂移检查。"""
-    assert server.supported_languages() == sorted(
+    """主程序侧的语言登记表靠它做防漂移检查。"""
+    assert server._supported_languages() == sorted(
         set(languages.LANGUAGE_ALIASES.values())
     )
 
