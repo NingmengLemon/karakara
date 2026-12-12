@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
+from karakara_app.lrc import serialize_lrc
 from karakara_app.main_window import MainWindow, apply_dark_theme
 from karakara_app.model import (
     AudioTrack,
@@ -42,6 +43,24 @@ def test_main_window_smoke_and_edit(qapp: QApplication) -> None:
     assert line.start_ms == 2_000
     image = window.grab()
     assert image.width() == 1_200
+    window.history.mark_saved()
+    window.close()
+
+
+def test_line_nudge_moves_words_and_keeps_exportable(
+    qapp: QApplication,
+) -> None:
+    project, line = _project()
+    word = Word(id="w", text="hello", start_ms=1_000, end_ms=5_000)
+    line.words = [word]
+    window = MainWindow(project)
+    window.timeline.select_line(line.id)
+
+    window.nudge(10.0)
+
+    assert (line.start_ms, line.end_ms) == (1_010, 5_010)
+    assert (word.start_ms, word.end_ms) == (1_010, 5_010)
+    serialize_lrc(project)
     window.history.mark_saved()
     window.close()
 

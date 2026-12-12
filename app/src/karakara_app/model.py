@@ -338,6 +338,48 @@ class Command(Protocol):
     def undo(self, project: Project) -> None: ...
 
 
+def _word_min_start(line: LyricLine) -> float | None:
+    return min((word.start_ms for word in line.words), default=None)
+
+
+def _word_max_end(line: LyricLine) -> float | None:
+    return max((word.end_ms for word in line.words), default=None)
+
+
+def _clamp_line_boundary(line: LyricLine, field: LineField, value: float) -> float:
+    """行边界不能越过自己的词；先夹到词包络，再保证行区间非空。"""
+    if field == "start_ms":
+        word_start = _word_min_start(line)
+        if word_start is not None:
+            value = min(value, word_start)
+        return max(0.0, min(value, max(0.0, line.end_ms - 1.0)))
+    word_end = _word_max_end(line)
+    if word_end is not None:
+        value = max(value, word_end)
+    return max(value, line.start_ms + 1.0)
+
+
+def _clamp_word_boundary(
+    line: LyricLine, word: Word, field: LineField, value: float
+) -> float:
+    """把词的单侧边界夹到行内，并保持词的起止有序。"""
+    if field == "start_ms":
+        return max(
+            line.start_ms,
+            min(value, word.end_ms - 1.0, line.end_ms - 1.0),
+        )
+    return min(line.end_ms, max(value, word.start_ms + 1.0))
+
+
+def _clamp_word_boundaries(
+    line: LyricLine, start_ms: float, end_ms: float
+) -> tuple[float, float]:
+    """把一个词的区间夹到它所属的行内。"""
+    start = max(line.start_ms, min(start_ms, line.end_ms - 1.0))
+    end = min(line.end_ms, max(end_ms, start + 1.0))
+    return start, end
+
+
 @dataclass
 class SetLineBoundaryCommand:
     line_id: str
@@ -356,9 +398,10 @@ class SetLineBoundaryCommand:
     def apply(self, project: Project) -> None:
         found = project.find_line(self.line_id)
         if found is not None:
-            setattr(found[1], self.field, self.new_ms)
+            line = found[1]
+            setattr(line, self.field, _clamp_line_boundary(line, self.field, self.new_ms))
             if self.field == "end_ms":
-                found[1].end_explicit = True
+                line.end_explicit = True
 
     def undo(self, project: Project) -> None:
         found = project.find_line(self.line_id)
@@ -383,8 +426,12 @@ class SetWordBoundaryCommand:
 
     def apply(self, project: Project) -> None:
         found = project.find_word(self.line_id, self.word_id)
-        if found is not None:
-            setattr(found[1], self.field, self.new_ms)
+        line = project.find_line(self.line_id)
+        if found is not None and line is not None:
+            value = _clamp_word_boundary(
+                line[1], found[1], self.field, self.new_ms
+            )
+            setattr(found[1], self.field, value)
 
     def undo(self, project: Project) -> None:
         found = project.find_word(self.line_id, self.word_id)
@@ -729,14 +776,24 @@ class ShiftLineCommand:
     def apply(self, project: Project) -> None:
         found = project.find_line(self.line_id)
         if found is not None:
-            found[1].start_ms = self.new_start_ms
-            found[1].end_ms = self.new_end_ms
+            line = found[1]
+            delta = self.new_start_ms - self.old_start_ms
+            line.start_ms = self.new_start_ms
+            line.end_ms = self.new_end_ms
+            for word in line.words:
+                word.start_ms = max(0.0, word.start_ms + delta)
+                word.end_ms = max(word.start_ms + 1.0, word.end_ms + delta)
 
     def undo(self, project: Project) -> None:
         found = project.find_line(self.line_id)
         if found is not None:
-            found[1].start_ms = self.old_start_ms
-            found[1].end_ms = self.old_end_ms
+            line = found[1]
+            delta = self.old_start_ms - self.new_start_ms
+            line.start_ms = self.old_start_ms
+            line.end_ms = self.old_end_ms
+            for word in line.words:
+                word.start_ms = max(0.0, word.start_ms + delta)
+                word.end_ms = max(word.start_ms + 1.0, word.end_ms + delta)
 
 
 @dataclass
@@ -758,9 +815,13 @@ class ShiftWordCommand:
 
     def apply(self, project: Project) -> None:
         found = project.find_word(self.line_id, self.word_id)
-        if found is not None:
-            found[1].start_ms = self.new_start_ms
-            found[1].end_ms = self.new_end_ms
+        line = project.find_line(self.line_id)
+        if found is not None and line is not None:
+            start, end = _clamp_word_boundaries(
+                line[1], self.new_start_ms, self.new_end_ms
+            )
+            found[1].start_ms = start
+            found[1].end_ms = end
 
     def undo(self, project: Project) -> None:
         found = project.find_word(self.line_id, self.word_id)

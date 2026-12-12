@@ -17,7 +17,9 @@ from karakara_app.model import (
     SetTrackFlagCommand,
     SetTrackHeightCommand,
     SetTrackPropertiesCommand,
+    SetWordBoundaryCommand,
     ShiftLineCommand,
+    ShiftWordCommand,
     Word,
     merge_words,
     new_id,
@@ -209,6 +211,58 @@ def test_replace_words_command_undo() -> None:
     assert [word.text for word in line.words] == ["hello"]
     history.undo(project)
     assert [word.text for word in line.words] == ["he", "llo"]
+
+
+def test_line_boundary_commands_keep_words_inside_the_line() -> None:
+    project, line = _project()
+    word = Word("w", "hello", 1_000, 4_000)
+    line.words = [word]
+    history = History()
+
+    start = SetLineBoundaryCommand(line.id, "start_ms", 1_000, 3_000)
+    assert history.execute(start, project)
+    assert line.start_ms == 1_000
+
+    end = SetLineBoundaryCommand(line.id, "end_ms", 5_000, 2_000)
+    assert history.execute(end, project)
+    assert line.end_ms == 4_000
+    history.undo(project)
+    assert line.end_ms == 5_000
+
+
+def test_nudging_a_line_moves_its_words_and_undoes_them() -> None:
+    project, line = _project()
+    word = Word("w", "hello", 1_000, 2_000)
+    line.words = [word]
+    history = History()
+
+    shift = ShiftLineCommand(line.id, 1_000, 5_000, 1_010, 5_010)
+    assert history.execute(shift, project)
+    assert (line.start_ms, line.end_ms) == (1_010, 5_010)
+    assert (word.start_ms, word.end_ms) == (1_010, 2_010)
+
+    history.undo(project)
+    assert (line.start_ms, line.end_ms) == (1_000, 5_000)
+    assert (word.start_ms, word.end_ms) == (1_000, 2_000)
+
+
+def test_word_boundary_commands_clamp_to_the_line() -> None:
+    project, line = _project()
+    word = Word("w", "hello", 1_000, 2_000)
+    line.words = [word]
+    history = History()
+
+    start = SetWordBoundaryCommand(line.id, word.id, "start_ms", 1_000, 500)
+    assert history.execute(start, project)
+    assert word.start_ms == 1_000
+
+    end = SetWordBoundaryCommand(line.id, word.id, "end_ms", 2_000, 9_000)
+    assert history.execute(end, project)
+    assert word.end_ms == 5_000
+
+    shift = ShiftWordCommand(line.id, word.id, 1_000, 5_000, 8_000, 12_000)
+    assert history.execute(shift, project)
+    assert (word.start_ms, word.end_ms) == (4_999, 5_000)
 
 
 def test_shift_and_lock_commands() -> None:

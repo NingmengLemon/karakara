@@ -430,16 +430,40 @@ class TimelineWidget(QWidget):
                     )
                     if found is not None:
                         word = found[1]
+                        line = self.project.find_line(self._drag.line_id)
+                        line_start = line[1].start_ms if line is not None else 0.0
+                        line_end = (
+                            line[1].end_ms
+                            if line is not None
+                            else self.project.duration_ms()
+                        )
                         if self._drag.edge == "start":
-                            word.start_ms = min(new_ms, max(0.0, word.end_ms - 1.0))
+                            word.start_ms = max(
+                                line_start,
+                                min(new_ms, word.end_ms - 1.0, line_end - 1.0),
+                            )
                         else:
-                            word.end_ms = max(new_ms, word.start_ms + 1.0)
+                            word.end_ms = min(
+                                line_end, max(new_ms, word.start_ms + 1.0)
+                            )
                 else:
                     target = line[1]
                     if self._drag.edge == "start":
-                        target.start_ms = min(new_ms, max(0.0, target.end_ms - 1.0))
+                        candidate = min(new_ms, max(0.0, target.end_ms - 1.0))
+                        if target.words:
+                            candidate = min(
+                                candidate,
+                                min(word.start_ms for word in target.words),
+                            )
+                        target.start_ms = candidate
                     else:
-                        target.end_ms = max(new_ms, target.start_ms + 1.0)
+                        candidate = max(new_ms, target.start_ms + 1.0)
+                        if target.words:
+                            candidate = max(
+                                candidate,
+                                max(word.end_ms for word in target.words),
+                            )
+                        target.end_ms = candidate
                         target.end_explicit = True
                 self.update()
             return
