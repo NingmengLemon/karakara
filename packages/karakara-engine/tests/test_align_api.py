@@ -424,3 +424,4 @@ def test_request_body_limit_is_enforced_before_form_parsing() -> None:
         response = client.post("/v1/align", content=b"x" * 2048)
 
     assert response.status_code == 413
+    assert response.json()["code"] == "payload_too_large"
