@@ -461,6 +461,7 @@ def estimate_offset(
     coarse_step_ms: float = 200.0,
     onset_ms: float = DEFAULT_ONSET_MS,
     min_presence_coverage: float = DEFAULT_MIN_PRESENCE_COVERAGE,
+    energy_curve: NDArray[np.float32] | None = None,
 ) -> float:
     """估计 LRC 时间戳与音频实际起唱位置之间的全局时间偏移。
 
@@ -481,6 +482,7 @@ def estimate_offset(
         coarse_step_ms: 粗搜索步长 (ms)，默认 200ms
         onset_ms: 行首窗长度 (ms)，默认 300ms
         min_presence_coverage: 行首窗最小保留率
+        energy_curve: 已经构建好的能量曲线；给出时不再重复计算
 
     Returns:
         偏移量 (ms)。
@@ -489,7 +491,11 @@ def estimate_offset(
         * 0.0：无需调整或无法估计
     """
     # ---------- 构建两条曲线 ----------
-    energy = build_energy_curve(audio, sample_rate, window_ms)
+    energy = (
+        build_energy_curve(audio, sample_rate, window_ms)
+        if energy_curve is None
+        else energy_curve
+    )
     n_windows = len(energy)
 
     if n_windows < 2:

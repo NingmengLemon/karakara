@@ -324,7 +324,11 @@ def _apply_offset(
         if energy_curve is None:
             raise ValueError("自动偏移估计需要 energy_curve 做两道校验")
         applied_offset = estimate_offset(
-            audio, lyrics, sample_rate, metadata_filter=metadata_filter
+            audio,
+            lyrics,
+            sample_rate,
+            metadata_filter=metadata_filter,
+            energy_curve=energy_curve,
         )
         if applied_offset != 0:
             applied_offset = _validate_auto_offset(

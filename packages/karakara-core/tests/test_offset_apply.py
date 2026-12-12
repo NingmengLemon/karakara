@@ -11,9 +11,11 @@ from logging import INFO, WARNING
 
 import numpy as np
 import pytest
+from karakara_core import offset as offset_module
 from karakara_core.core import _apply_offset, _check_alignment_health
 from karakara_core.offset import (
     detect_first_vocal_onset,
+    estimate_offset,
     score_line_intervals,
     suggest_offset_from_onset,
     validate_estimated_offset,
@@ -304,6 +306,24 @@ def test_validate_trusts_the_estimator_when_only_the_baseline_is_degenerate() ->
     )
 
     assert accepted and base is None and candidate is not None
+
+
+def test_estimate_offset_reuses_a_supplied_energy_curve(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def explode(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("已经给了 energy_curve，不该重复构建")
+
+    monkeypatch.setattr(offset_module, "build_energy_curve", explode)
+    lyrics = Lyrics.loads("[00:01.000]first\n[00:02.000]second")
+
+    estimate_offset(
+        SILENT,
+        lyrics,
+        1000,
+        metadata_filter=filter_with_keywords(),
+        energy_curve=np.zeros(20, dtype=np.float32),
+    )
 
 
 def test_auto_offset_requires_an_energy_curve() -> None:
