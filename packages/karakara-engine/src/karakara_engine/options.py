@@ -71,6 +71,22 @@ def validate_align_options(options: AlignOptionsModel) -> None:
     Raises:
         ApiError: 选项与登记的后端能力不匹配（422）。
     """
+    if options.only_lines is not None:
+        if not options.only_lines:
+            raise ApiError(
+                422,
+                "invalid_options",
+                "only_lines 不能为空",
+                remediation="传至少一个 0-based 行号，或省略该字段表示全部行。",
+            )
+        if any(index < 0 for index in options.only_lines):
+            raise ApiError(
+                422,
+                "invalid_options",
+                "only_lines 不能包含负数",
+                detail=str(options.only_lines),
+                remediation="行号从 0 开始；未选中的行会原样保留。",
+            )
     if options.aligner_backend not in ALIGNER_BACKENDS:
         raise ApiError(
             422,
@@ -143,6 +159,9 @@ def to_core_options(
     return AlignOptions(
         aligner_language=language,
         target_lang=options.target_lang,
+        only_lines=(
+            tuple(options.only_lines) if options.only_lines is not None else None
+        ),
         ja_granularity=resolve_granularity(
             options.aligner_backend, options.ja_granularity
         ),

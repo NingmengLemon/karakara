@@ -85,6 +85,7 @@ class AlignOptionsModel(BaseModel):
     separator_device: str | None = None
     language: Literal["auto", "zh", "ja", "en", "yue", "ko"] = "auto"
     target_lang: LanguageCode | None = None
+    only_lines: list[int] | None = None
     ja_granularity: str | None = None
     offset_ms: float | None = None
     estimate_offset: bool = False

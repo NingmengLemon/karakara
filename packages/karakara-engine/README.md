@@ -53,7 +53,7 @@ uv --project packages/karakara-engine run python -m karakara_engine
 
 `options` 是 `AlignOptionsModel` 的 JSON 字符串，支持 `aligner_backend` /
 `aligner_url` / `aligner_timeout` / `separator_backend` / `separator_model` /
-`separator_device` / `language` / `target_lang` / `ja_granularity` / `offset_ms` /
+`separator_device` / `language` / `target_lang` / `only_lines` / `ja_granularity` / `offset_ms` /
 `estimate_offset` / `min_vocal_activity` / `existing_byword_policy` /
 `refine_collapsed_words` / `trim_line_tail`。`metadata_filter` 暂不支持，engine 固定传
 `None`。
@@ -64,10 +64,11 @@ uv --project packages/karakara-engine run python -m karakara_engine
 
 ## 当前边界
 
-- 只实现 align job；`separate` / `analyze` / `only_lines` 与工程持久化尚未实现。
+- 只实现 align job；`separate` / `analyze` 与工程持久化尚未实现。`only_lines` 已支持，
+  只重对齐指定 0-based 行，其余行原样保留。
 - 单次音频上传上限 512MiB，超过返回 `413 audio_too_large`；上传落在 job 的
   `audio/` 子目录，LRC 落在 job 根目录，避免同名覆盖。
-- 取消是协作式的：core 在阶段/行之间检查 token；分离 worker 或对齐服务卡在模型推理里时
-  本轮不做强杀。
+- 取消会关闭正在分离的 worker（`SubprocessStemSeparator.close`），分离阶段不再等满
+  `separator_timeout`；单次对齐 HTTP 请求仍然只能等它返回或超时，不能中断远端推理。
 - job 表在内存里，重启后旧 job 丢失；产物按 TTL 清理，app 需要自己保存结果。
 - 默认并发 1；模型与 worker 拉起方式沿用 core 的登记表（`karakara/backends.py`）。

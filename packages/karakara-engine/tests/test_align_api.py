@@ -111,6 +111,8 @@ def test_result_is_409_until_the_job_finishes(api: ApiHelper) -> None:
         '{"aligner_backend": "hfa", "language": "ko"}',
         '{"aligner_backend": "hfa", "ja_granularity": "syllable"}',
         '{"min_vocal_activity": -1}',
+        '{"only_lines": []}',
+        '{"only_lines": [-1]}',
     ],
 )
 def test_invalid_options_are_rejected_before_a_job_is_created(
@@ -138,6 +140,7 @@ def test_options_are_mapped_to_core(api: ApiHelper) -> None:
             "separator_device": "cpu",
             "language": "ja",
             "target_lang": "ja",
+            "only_lines": [1, 3],
             "ja_granularity": "word",
             "offset_ms": 120.5,
             "estimate_offset": True,
@@ -153,6 +156,7 @@ def test_options_are_mapped_to_core(api: ApiHelper) -> None:
     assert call_options is not None
     assert call_options.aligner_language == "ja"
     assert call_options.target_lang == "ja"
+    assert call_options.only_lines == (1, 3)
     assert call_options.ja_granularity == "word"
     assert call_options.offset_ms == 120.5
     assert call_options.estimate_offset is True
