@@ -6,8 +6,11 @@ audio-separator 的命名模板随版本变化（`<track>_(Vocals)_<model>.wav` 
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
-from karakara_sep_audio_separator.backend import classify_stem
+from karakara_sep_audio_separator import backend
+from karakara_sep_audio_separator.backend import AudioSeparatorBackend, classify_stem
 
 
 @pytest.mark.parametrize(
@@ -21,3 +24,65 @@ from karakara_sep_audio_separator.backend import classify_stem
 )
 def test_stem_classification(filename: str, expected: str | None) -> None:
     assert classify_stem(filename) == expected
+
+
+class _FakeSeparator:
+    def __init__(self, output_dir: Path) -> None:
+        self.output_dir = str(output_dir)
+        self.loads = 0
+        self.sample_rate = 44100
+
+    def load_model(self, *, model_filename: str) -> str:
+        self.loads += 1
+        return model_filename
+
+    def separate(self, _source: str) -> list[str]:
+        path = Path(self.output_dir) / "track_(Vocals)_model.wav"
+        path.write_bytes(b"fake")
+        return [str(path)]
+
+
+def test_separator_is_reused_across_requests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = _FakeSeparator(tmp_path / "first" / "audio_separator")
+    created: list[Path] = []
+
+    def make_separator(
+        _model_dir: Path, output_dir: Path, _stems: list[str] | None
+    ) -> _FakeSeparator:
+        created.append(output_dir)
+        return fake
+
+    monkeypatch.setattr(backend, "prepare_float32_input", lambda audio, _work: audio)
+    instance = AudioSeparatorBackend(default_model="m")
+    monkeypatch.setattr(instance, "_make_separator", make_separator)
+
+    first = instance.separate(
+        audio=tmp_path / "one.wav",
+        dest_dir=tmp_path / "first",
+        stems=["vocals"],
+        model="m",
+        model_dir=None,
+    )
+    second = instance.separate(
+        audio=tmp_path / "two.wav",
+        dest_dir=tmp_path / "second",
+        stems=["vocals"],
+        model="m",
+        model_dir=None,
+    )
+
+    assert created == [tmp_path / "first" / "audio_separator"]
+    assert fake.loads == 1
+    assert fake.output_dir == str(tmp_path / "second" / "audio_separator")
+    assert first["stems"] == {
+        "vocals": str(
+            tmp_path / "first" / "audio_separator" / "track_(Vocals)_model.wav"
+        )
+    }
+    assert second["stems"] == {
+        "vocals": str(
+            tmp_path / "second" / "audio_separator" / "track_(Vocals)_model.wav"
+        )
+    }

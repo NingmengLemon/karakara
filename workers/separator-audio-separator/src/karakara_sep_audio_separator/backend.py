@@ -139,6 +139,9 @@ class AudioSeparatorBackend:
     ) -> None:
         self._default_model = default_model
         self._default_model_dir = default_model_dir
+        # 模型按 (模型名, 模型目录, 输出音轨集合) 缓存。worker 是常驻进程，一首歌
+        # 加载一次即可；每首都新建 Separator 会把模型加载时间重复算进批量。
+        self._separators: dict[tuple[str, str, tuple[str, ...] | None], Any] = {}
 
     def _model_dir(self, requested: str | None) -> Path:
         if requested:
@@ -233,17 +236,25 @@ class AudioSeparatorBackend:
             )
 
         resolved_dir = self._model_dir(model_dir)
-        # 每次都用一个干净子目录，避免上一首的产物混进来
+        # 每次都用独立输出子目录，避免上一首的产物混进来；模型本身复用。
         out_dir = dest_dir / "audio_separator"
-        separator = self._make_separator(resolved_dir, out_dir, stems)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        stem_key = tuple(stems) if stems else None
+        key = (resolved_model, str(resolved_dir), stem_key)
+        separator = self._separators.get(key)
+        if separator is None:
+            separator = self._make_separator(resolved_dir, out_dir, stems)
 
-        LOGGER.info(
-            "loading audio-separator model: model=%s dir=%s",
-            resolved_model,
-            resolved_dir,
-        )
-        loaded = separator.load_model(model_filename=resolved_model)
-        LOGGER.info("model loaded: %s", loaded or resolved_model)
+            LOGGER.info(
+                "loading audio-separator model: model=%s dir=%s",
+                resolved_model,
+                resolved_dir,
+            )
+            loaded = separator.load_model(model_filename=resolved_model)
+            LOGGER.info("model loaded: %s", loaded or resolved_model)
+            self._separators[key] = separator
+        else:
+            separator.output_dir = str(out_dir)
 
         source = prepare_float32_input(audio, dest_dir / "float32-input")
         produced = separator.separate(str(source))
