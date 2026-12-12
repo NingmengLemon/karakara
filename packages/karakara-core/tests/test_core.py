@@ -1,4 +1,4 @@
-"""`gen_kara()` 的失败降级与音频形状回归测试。"""
+"""`run_core()` 的失败降级与音频形状回归测试。"""
 
 from __future__ import annotations
 
@@ -10,12 +10,12 @@ import numpy as np
 import pytest
 import soundfile as sf
 from karakara_core.aligner.abc import AbstractAligner, AlignedWord, LangCode
-from karakara_core.core import gen_kara
 from karakara_core.preprocess import AudioPreprocessConfig
 from karakara_core.separator.abc import AbstractStemSeparator
 from karakara_core.trim import TailTrimConfig
 from karakara_core.utils.metadata import MetadataFilter
 from lemony_lrc_parser import Lyrics
+from support import run_core
 
 #: 测试用的分离采样率。刻意取一个非默认值（不是 44100），这样"主进程到底有
 #: 没有从音轨文件读采样率"是能被测出来的。
@@ -108,7 +108,7 @@ def test_preserves_original_line_when_alignment_raises(
             raise RuntimeError("aligner unavailable")
         return [AlignedWord(text, (0, 100))]
 
-    result = gen_kara(
+    result = run_core(
         Lyrics.loads("[00:00.00]bad\n[00:01.00]good"),
         "ignored.wav",
         aligner=FakeAligner(align_impl),
@@ -133,7 +133,7 @@ def test_preserves_original_line_when_alignment_has_no_positions(
             return [AlignedWord(word=text)]
         return [AlignedWord(text, (0, 100))]
 
-    result = gen_kara(
+    result = run_core(
         Lyrics.loads("[00:00.00]bad\n[00:01.00]good"),
         "ignored.wav",
         aligner=FakeAligner(align_impl),
@@ -154,7 +154,7 @@ def test_preserves_out_of_bounds_line_without_calling_aligner(
     separator = FakeSeparator(np.ones((2, 10), np.float32))
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
 
-    result = gen_kara(
+    result = run_core(
         Lyrics.loads("[00:00.00]good[00:00.50]\n[00:02.00]out"),
         "ignored.wav",
         aligner=aligner,
@@ -179,7 +179,7 @@ def test_all_empty_alignment_results_raise(
     aligner = FakeAligner(lambda _audio, _text: [])
 
     with pytest.raises(RuntimeError, match="全部 1 行"):
-        gen_kara(
+        run_core(
             Lyrics.loads("[00:00.00]hello"),
             "ignored.wav",
             aligner=aligner,
@@ -197,7 +197,7 @@ def test_all_out_of_bounds_lines_raise(
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
 
     with pytest.raises(RuntimeError, match="没有任何一行真正送进对齐器"):
-        gen_kara(
+        run_core(
             Lyrics.loads("[00:02.00]hello"),
             "ignored.wav",
             aligner=aligner,
@@ -217,7 +217,7 @@ def test_no_alignable_lines_warns_instead_of_raising(
     separator = FakeSeparator(np.ones((2, 20), np.float32))
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
 
-    result = gen_kara(
+    result = run_core(
         Lyrics.loads("[00:00.00]hello"),
         "ignored.wav",
         aligner=aligner,
@@ -240,7 +240,7 @@ def test_passes_all_vocal_channels_to_aligner(
     separator = FakeSeparator(vocal)
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
 
-    result = gen_kara(
+    result = run_core(
         Lyrics.loads("[00:00.50]hello"),
         "ignored.wav",
         aligner=aligner,
@@ -274,7 +274,7 @@ def test_trim_line_tail_shortens_the_segment_sent_to_the_aligner(
     """开启裁剪后，第 0 行送出去的音频应当从 10s 缩到「人声结束 + 余量」。"""
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
 
-    gen_kara(
+    run_core(
         Lyrics.loads("[00:00.00]first\n[00:10.00]second"),
         "ignored.wav",
         aligner=aligner,
@@ -297,7 +297,7 @@ def test_without_trim_line_tail_the_segment_keeps_the_silent_tail(
     """不开裁剪时行为不变：整段窗口（含尾部静音）都送出去。"""
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
 
-    gen_kara(
+    run_core(
         Lyrics.loads("[00:00.00]first\n[00:10.00]second"),
         "ignored.wav",
         aligner=aligner,
@@ -320,7 +320,7 @@ def test_trim_line_tail_leaves_a_short_tail_alone(
     vocal[:, :92] = 0.5  # 9.2s 之前都有声 → 尾部只有 0.8s
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
 
-    gen_kara(
+    run_core(
         Lyrics.loads("[00:00.00]first\n[00:10.00]second"),
         "ignored.wav",
         aligner=aligner,
@@ -343,7 +343,7 @@ def test_all_lines_below_min_vocal_activity_raise(
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
 
     with pytest.raises(RuntimeError, match="没有任何一行真正送进对齐器"):
-        gen_kara(
+        run_core(
             Lyrics.loads("[00:00.00]silent line"),
             "ignored.wav",
             aligner=aligner,
@@ -365,7 +365,7 @@ def test_vocal_activity_check_can_be_disabled(
     separator = FakeSeparator(np.zeros((2, 20), np.float32))
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 100))])
 
-    gen_kara(
+    run_core(
         Lyrics.loads("[00:00.00]silent line"),
         "ignored.wav",
         aligner=aligner,
@@ -388,7 +388,7 @@ def test_preserves_existing_byword_line_when_configured(
     separator = FakeSeparator(np.ones((2, 20), np.float32))
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 200))])
 
-    result = gen_kara(
+    result = run_core(
         source,
         "ignored.wav",
         aligner=aligner,
@@ -413,7 +413,7 @@ def test_realigns_existing_byword_line_by_default(
     separator = FakeSeparator(np.ones((2, 20), np.float32))
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 200))])
 
-    result = gen_kara(
+    result = run_core(
         source,
         "ignored.wav",
         aligner=aligner,
@@ -444,7 +444,7 @@ def test_preserve_aligns_a_line_end_only_line(
     separator = FakeSeparator(np.ones((2, 20), np.float32))
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 200))])
 
-    result = gen_kara(
+    result = run_core(
         source,
         "ignored.wav",
         aligner=aligner,
@@ -477,7 +477,7 @@ def _run_single_line(
     ``object``，等于把类型信息丢掉了（ty 会报参数类型不符）。
     """
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 200))])
-    gen_kara(
+    run_core(
         Lyrics.loads(lyrics),
         "ignored.wav",
         aligner=aligner,
@@ -500,7 +500,7 @@ def test_detects_japanese_song_and_passes_language_to_aligner(
     """日语歌词必须按 ja 送对齐器。
 
     回归测试：此前对齐客户端的语言在构造时硬编码为 Chinese，
-    且 ``gen_kara`` 的语言判定结果从未被使用，导致日文歌全部按中文对齐。
+    且语言判定结果从未被使用，导致日文歌全部按中文对齐。
     """
     aligner = _run_single_line(
         monkeypatch, metadata_filter, lyrics="[00:00.00]あいつも　こいつも"
@@ -541,7 +541,7 @@ def test_target_lang_skips_other_languages(
     """target_lang 只过滤不对齐的行，不影响送给对齐器的语言判定。"""
     aligner = FakeAligner(lambda _audio, text: [AlignedWord(text, (0, 200))])
 
-    result = gen_kara(
+    result = run_core(
         Lyrics.loads("[00:00.00]hello\n[00:01.00]あいつも"),
         "ignored.wav",
         aligner=aligner,

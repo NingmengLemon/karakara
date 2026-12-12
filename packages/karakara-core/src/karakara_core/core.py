@@ -33,7 +33,6 @@ from karakara_core.preprocess import (
     suppress_vibrato,
 )
 from karakara_core.separator.abc import AbstractStemSeparator
-from karakara_core.trim import TailTrimConfig
 from karakara_core.utils.io import load_audio_native, ms2sample
 from karakara_core.utils.lang import detect_lang
 from karakara_core.utils.metadata import MetadataFilter
@@ -744,82 +743,6 @@ def _align_line(
         ),
         stats,
     )
-
-
-def gen_kara(
-    lyrics: Lyrics,
-    audio: str | Path,
-    aligner: AbstractAligner,
-    separator: AbstractStemSeparator,
-    *,
-    metadata_filter: MetadataFilter,
-    target_lang: LangCode | None = None,
-    aligner_language: Literal["auto"] | LangCode = "auto",
-    preprocess_config: AudioPreprocessConfig | None = None,
-    dump_dir: str | Path | None = None,
-    separate_work_dir: str | Path | None = None,
-    offset_ms: float | None = None,
-    estimate_offset: bool = False,
-    min_vocal_activity: float = 0.01,
-    existing_byword_policy: ExistingBywordPolicy = "realign",
-    refine_collapsed_words: bool = False,
-    ja_granularity: str | None = None,
-    trim_line_tail: TailTrimConfig | None = None,
-) -> Lyrics:
-    """根据音频和行级歌词生成词级逐字歌词。
-
-    已有逐字时间标签的行由 ``existing_byword_policy`` 控制：``"realign"`` 会
-    将所有 token 文本拼接后重新对齐；``"preserve"`` 则原样保留。
-
-    ``offset_ms`` 是**手动**全局偏移（``None`` 表示不偏移）；``estimate_offset`` 才是
-    要求自动估计。两者互斥，同时给会报错。自动估计默认关闭：实测它误判偏多，要偏移应当
-    用 ``offset_ms`` 手动指定或在 app 里逐行微调。
-
-    ``target_lang`` 用于**跳过**语言不符的行（例如夹在日文歌词里的中文翻译行）；
-    ``aligner_language`` 决定**送给对齐器**的语言，``"auto"`` 时按整首歌的
-    规则判定：出现假名判日语，否则出现汉字判中文，否则出现拉丁字母判英语。
-
-    ``ja_granularity`` 对应 ``--aligner-ja-granularity``：日文片段按 pykakasi 的词
-    聚合（``"word"``）还是按字符聚合（``"char"``）。默认 ``None`` 表示不指定、由服务端
-    取自己的默认值（``hfa`` 是 ``char``）。它只改变**把モーラ
-    归回哪一段**，送进模型的 ``.lab`` 完全相同，因此对齐质量与耗时都不受影响
-    （见 :mod:`karakara_align_hfa.languages`）。
-
-    ``separate_work_dir`` 是分离中间产物的落盘位置；``None`` 用系统临时目录。
-
-    ``refine_collapsed_words`` 对应 ``--refine-collapsed-words``：把对齐器返回的
-    零长度单元摊进其后的空隙（详见 :mod:`karakara_core.aligner.postprocess`）。默认关闭是
-    因为那是**推断值**——模型只说了"这两个边界落在同一帧里"（HubertFA 是 10ms 帧）。
-    无论开关与否，零长度单元的**文本**都不会丢，
-    只会并进相邻 token。
-
-    ``trim_line_tail`` 对应 ``--trim-line-tail``：把窗口右端（下一行起点，或显式行尾）
-    提前到「人声结束 + 余量」，免得尾部间奏被对齐器摊给最后一个单元、把行尾拖到间奏里
-    （参数、守卫与实测依据见 :mod:`karakara_core.trim`）。``None`` 表示关闭。
-    """
-    from karakara_core.service import AlignOptions, KaraokeService
-
-    options = AlignOptions(
-        aligner_language=aligner_language,
-        target_lang=target_lang,
-        ja_granularity=ja_granularity,
-        offset_ms=offset_ms,
-        estimate_offset=estimate_offset,
-        min_vocal_activity=min_vocal_activity,
-        existing_byword_policy=existing_byword_policy,
-        refine_collapsed_words=refine_collapsed_words,
-        trim_line_tail=trim_line_tail,
-        preprocess=(
-            preprocess_config
-            if preprocess_config is not None
-            else AudioPreprocessConfig()
-        ),
-        metadata_filter=metadata_filter,
-        dump_dir=dump_dir,
-        separate_work_dir=separate_work_dir,
-    )
-    service = KaraokeService(aligner=aligner, separator=separator)
-    return service.align(audio, lyrics, options=options).lyrics
 
 
 def _report_zero_length(stats: ZeroLengthStats) -> None:

@@ -436,7 +436,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 ### 阶段 1：core 服务化（行为不变，已完成）
 
 - 在现有包里加 `AlignOptions`/`AlignResult`/`RunReport`/`LineReport`/`ProgressEvent`/`CancelToken`。
-- `gen_kara` 外层改成 `KaraokeService.align`，旧函数保留兼容包装；CLI 改用服务。
+- `gen_kara` 外层改成 `KaraokeService.align`；旧函数已移除，CLI 改用服务。
 - 把 `interactive` 从 core 调用链移出；core 不再 `input`/`print`/`sys.exit`。
 - 测试：报告/进度/取消/失败路径；现有测试全绿。
 

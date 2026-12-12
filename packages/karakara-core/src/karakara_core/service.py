@@ -4,7 +4,7 @@
 走 :mod:`karakara_core.core` 里已经稳定的实现，服务层负责的是编排与**可观测性**——
 进度、取消、逐行状态和整次运行报告。
 
-``gen_kara`` 保留为兼容包装，内部转调这里的 :meth:`KaraokeService.align`；CLI、engine
+``gen_kara`` 兼容包装已移除；CLI、engine
 与 app 直接拿 :class:`AlignResult`，不再从日志里猜发生了什么。
 
 设计依据见 ``docs/design/2026-12-08-engine-app-refactor.md`` §5.2 与 §9.1。
@@ -89,7 +89,7 @@ _EMPTY_METADATA_FILTER = MetadataFilter(
 class AlignOptions:
     """一次对齐的全部输入选项。
 
-    默认值与现有 CLI/``gen_kara`` 一致：不偏移、不自动估计、活动度阈值 0.01、
+    默认值与现有 CLI 一致：不偏移、不自动估计、活动度阈值 0.01、
     既有逐字行重新对齐、不细分零长度、不裁剪行尾、预处理开启归一化与颤音抑制。
 
     Attributes:

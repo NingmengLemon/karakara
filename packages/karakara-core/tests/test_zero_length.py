@@ -28,12 +28,13 @@ from karakara_core.aligner.postprocess import (
     count_zero_length,
     refine_collapsed_words,
 )
-from karakara_core.core import ExistingBywordPolicy, _merge_zero_length_tokens, gen_kara
+from karakara_core.core import ExistingBywordPolicy, _merge_zero_length_tokens
 from karakara_core.separator.abc import AbstractStemSeparator
 from karakara_core.typ import NpAudioData, NpAudioSamples
 from karakara_core.utils.io import DEFAULT_SAMPLE_RATE
 from karakara_core.utils.metadata import MetadataFilter
 from lemony_lrc_parser import Lyrics, LyricToken, SerializationOptions
+from support import run_core
 
 SERIALIZE = SerializationOptions(
     use_bracket_for_byword_tag=True,
@@ -334,7 +335,7 @@ def _run(
     refine: bool,
     existing_byword_policy: ExistingBywordPolicy = "realign",
 ) -> str:
-    result = gen_kara(
+    result = run_core(
         Lyrics.loads(lyrics_text),
         "ignored.wav",
         aligner=aligner,
