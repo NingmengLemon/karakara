@@ -56,6 +56,15 @@
   run-to-run 非确定性，不是 HTTP 映射丢词。
 - app 的 `EngineClient`、engine 的 job/result 和 app 的 `lines_from_lyrics` 闭环。
 
+## 分离中取消
+
+- 单独起 engine（不需要 HFA），提交同一首后，在 `separating 0/1` 等 2 秒再
+  `POST /v1/jobs/{id}/cancel`。
+- job 在 10.1 秒后进入 `cancelled`，消息是 `cancelled during separation`。
+- 取消后检查 `Win32_Process`，没有残留的 `separator-demucs` / Demucs worker 进程。
+- 这说明分离阶段的取消现在会 `close` worker，而不是等满 `separator_timeout`；单次
+  对齐 HTTP 请求仍是等返回或超时。
+
 ## 限制
 
 - QThread/QProgressDialog 路径跑通了，但没有通过真实鼠标点击 `Timing -> Align All...`
