@@ -27,7 +27,7 @@ from karakara_core.utils.io import load_audio_native
 
 pytestmark = pytest.mark.integration
 
-_SAMPLE_AUDIO = Path("samples/ashen.mp3")
+_SAMPLE_AUDIO = Path("samples/whisper_a_secret_to_me.mp3")
 
 requires_integration = pytest.mark.skipif(
     os.environ.get("KARAKARA_RUN_INTEGRATION") != "1",
@@ -65,10 +65,10 @@ def test_worker_separates_sample_audio_to_float_wav(tmp_path: Path) -> None:
 
     info = sf.info(str(vocal_path))
     assert info.subtype == "FLOAT", "必须是 32 位浮点，避免下游预处理前的量化损失"
-    assert info.samplerate == 44100
+    assert info.samplerate == 48000
 
     audio, sample_rate = load_audio_native(vocal_path)
-    assert sample_rate == 44100
+    assert sample_rate == 48000
     assert audio.ndim == 2
     assert audio.shape[0] in (1, 2)
     assert audio.shape[1] > 0

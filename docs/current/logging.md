@@ -88,7 +88,7 @@ CLI（`karakara`）用 `add_logging_arguments` 的公共定义；三个 worker /
 上面说的「重复」），写出侧的 37 条属于不算损失的那一类：
 
 ```
-DEBUG [main] karakara_core.loss_report: read samples\spark_for_dream.lrc: nothing to report
+DEBUG [main] karakara_core.loss_report: read samples\whisper_a_secret_to_me.lrc: nothing to report
 DEBUG [main] karakara_core.loss_report: wrote tmp\e2e_rc1.lrc: 37 structural note(s), nothing lost (bracket-first-tag-adds-token 37)
 ```
 
