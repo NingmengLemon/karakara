@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from karakara_core.aligner import HttpAligner
 from karakara_core.backends import build_separator
 from karakara_core.cancel import Cancellation
 from karakara_core.errors import Cancelled, NoWordTimingError
-from karakara_core.reports import ProgressEvent
+from karakara_core.reports import ProgressEvent, RunReport
 from karakara_core.separator import SubprocessStemSeparator
 from karakara_core.service import KaraokeService
 from karakara_core.utils.lrc import SERIALIZE
@@ -17,13 +18,26 @@ from lemony_lrc_parser import Lyrics
 from PySide6.QtCore import QObject, Signal, Slot
 
 from karakara_app.align_dialog import AlignSettings
-from karakara_app.engine_client import EngineClient, align_result_from_payload
+from karakara_app.engine_client import (
+    EngineClient,
+    align_result_from_payload,
+    report_from_dict,
+)
+
+
+@dataclass(frozen=True)
+class AlignFailure:
+    """一次对齐失败：给用户看的消息，加上可选的逐行报告。"""
+
+    message: str
+    detail: str | None = None
+    report: RunReport | None = None
 
 
 class AlignWorker(QObject):
     progress = Signal(object)
     finished = Signal(object)
-    failed = Signal(str)
+    failed = Signal(object)
     cancelled = Signal(str)
 
     def __init__(
@@ -74,9 +88,13 @@ class AlignWorker(QObject):
         except Cancelled as exc:
             self.cancelled.emit(str(exc))
         except NoWordTimingError as exc:
-            self.failed.emit(f"没有产出任何词级时间：{exc}")
+            self.failed.emit(
+                AlignFailure(f"没有产出任何词级时间：{exc}", report=exc.report)
+            )
         except Exception as exc:  # noqa: BLE001
-            self.failed.emit(f"{type(exc).__name__}: {exc}")
+            self.failed.emit(
+                AlignFailure(f"{type(exc).__name__}: {exc}", detail=type(exc).__name__)
+            )
         finally:
             if separator is not None:
                 separator.close()
@@ -114,7 +132,22 @@ class AlignWorker(QObject):
                     message = (
                         error.get("message") if isinstance(error, dict) else str(error)
                     )
-                    self.failed.emit(str(message or "engine job failed"))
+                    detail = error.get("detail") if isinstance(error, dict) else None
+                    report_payload = (
+                        error.get("report") if isinstance(error, dict) else None
+                    )
+                    report = (
+                        report_from_dict(report_payload)
+                        if isinstance(report_payload, dict)
+                        else None
+                    )
+                    self.failed.emit(
+                        AlignFailure(
+                            str(message or "engine job failed"),
+                            detail=str(detail) if detail is not None else None,
+                            report=report,
+                        )
+                    )
                     return
                 if status == "cancelled":
                     self.cancelled.emit("engine job cancelled")
@@ -124,9 +157,11 @@ class AlignWorker(QObject):
                 client.cancel(job_id)
             except Exception:  # noqa: BLE001
                 pass
-            self.failed.emit("engine job timed out")
+            self.failed.emit(AlignFailure("engine job timed out"))
         except Exception as exc:  # noqa: BLE001
-            self.failed.emit(f"{type(exc).__name__}: {exc}")
+            self.failed.emit(
+                AlignFailure(f"{type(exc).__name__}: {exc}", detail=type(exc).__name__)
+            )
         finally:
             if client is not None:
                 client.close()

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import karakara_app.align_worker as align_worker
 from karakara_app.align_dialog import AlignDialog, AlignSettings
+from karakara_app.align_worker import AlignFailure
 from karakara_app.engine_client import align_result_from_payload
 from karakara_app.lrc import lines_from_lyrics
 from karakara_app.model import (
@@ -15,6 +16,7 @@ from karakara_app.model import (
     new_id,
 )
 from karakara_app.report_dialog import ReportDialog
+from karakara_core.errors import NoWordTimingError
 from karakara_core.reports import LineReport, ProgressEvent, RunCounts, RunReport
 from karakara_core.service import AlignResult
 from lemony_lrc_parser import BasicLyricLine, Lyrics, LyricToken
@@ -214,6 +216,33 @@ def test_engine_payload_parses_into_align_result() -> None:
     )
     assert len(result.lyrics) == 1
     assert result.report.counts.aligned == 1
+
+
+def test_align_worker_keeps_no_word_timing_report(monkeypatch) -> None:  # noqa: ANN001
+    report = RunReport(
+        counts=RunCounts(total_lines=1, alignable=1, attempted=1, failed=1)
+    )
+
+    def fail(self: object, *args: object, **kwargs: object) -> None:
+        del self, args, kwargs
+        raise NoWordTimingError("no words", report=report)
+
+    monkeypatch.setattr(_FakeService, "align", fail)
+    monkeypatch.setattr(align_worker, "HttpAligner", lambda **kwargs: _FakeAligner())
+    monkeypatch.setattr(
+        align_worker, "build_separator", lambda *args, **kwargs: _FakeSeparator()
+    )
+    monkeypatch.setattr(align_worker, "KaraokeService", _FakeService)
+    failures: list[AlignFailure] = []
+    worker = align_worker.AlignWorker(
+        Path("unused.flac"), _core_lyrics(), AlignSettings()
+    )
+    worker.failed.connect(failures.append)
+
+    worker.run()
+
+    assert len(failures) == 1
+    assert failures[0].report is report
 
 
 def test_align_worker_emits_result(monkeypatch) -> None:  # noqa: ANN001

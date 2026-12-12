@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 )
 
 from karakara_app.align_dialog import AlignDialog, AlignSettings
-from karakara_app.align_worker import AlignWorker
+from karakara_app.align_worker import AlignFailure, AlignWorker
 from karakara_app.audio import (
     AudioData,
     MultiAudioPlayer,
@@ -1241,10 +1241,14 @@ class MainWindow(QMainWindow):
             self._update_preview()
         dialog.accept()
 
-    def _on_align_failed(self, message: str) -> None:
+    def _on_align_failed(self, failure: object) -> None:
         self._close_align_progress()
         self.statusBar().showMessage("Alignment failed")
+        message = failure.message if isinstance(failure, AlignFailure) else str(failure)
+        report = failure.report if isinstance(failure, AlignFailure) else None
         QMessageBox.critical(self, "Alignment failed", message)
+        if report is not None:
+            ReportDialog(report, self).exec()
 
     def _on_align_cancelled(self, message: str) -> None:
         self._close_align_progress()
