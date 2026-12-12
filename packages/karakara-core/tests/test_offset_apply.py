@@ -292,6 +292,18 @@ def test_validate_trusts_the_estimator_when_only_the_baseline_is_degenerate() ->
     assert accepted and base is None and candidate is not None
 
 
+def test_auto_offset_requires_an_energy_curve() -> None:
+    """开启自动估计时不能悄悄跳过两道校验；缺曲线是调用方 bug。"""
+    with pytest.raises(ValueError, match="energy_curve"):
+        _apply_offset(
+            Lyrics.loads(TWO_LINES),
+            SILENT,
+            1000,
+            metadata_filter=filter_with_keywords(),
+            estimate=True,
+        )
+
+
 def test_auto_offset_is_dropped_when_it_fails_validation(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
