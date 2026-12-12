@@ -8,10 +8,12 @@ from karakara_app.lrc import (
     export_lyric_tracks,
     import_lrc,
     lines_from_lyrics,
+    project_to_lyrics,
     serialize_lrc,
     write_lrc,
 )
 from karakara_app.model import LyricLine, LyricTrack, Project, Word, new_id
+from karakara_core.utils.lrc import save_lyrics
 from lemony_lrc_parser import loads
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -190,6 +192,28 @@ def test_lines_from_lyrics_preserves_word_locked_lines() -> None:
 
     assert result[0].text == "old"
     assert result[0].words[0].locked
+
+
+def test_app_and_core_export_the_same_bytes(tmp_path: Path) -> None:
+    project = Project.empty("bytes")
+    project.metadata = {"ti": "Demo"}
+    project.lyric_tracks[0].lines = [
+        LyricLine(
+            new_id("line"),
+            "hello",
+            1_000,
+            2_000,
+            words=[Word(new_id("word"), "hello", 1_000, 2_000)],
+        )
+    ]
+    app_path = tmp_path / "app.lrc"
+    core_path = tmp_path / "core.lrc"
+
+    write_lrc(project, app_path)
+    save_lyrics(project_to_lyrics(project), core_path)
+
+    assert app_path.read_bytes() == core_path.read_bytes()
+    assert b"\r\n" not in app_path.read_bytes()
 
 
 def test_write_lrc_keeps_backup(tmp_path: Path) -> None:

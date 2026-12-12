@@ -7,31 +7,22 @@
 from __future__ import annotations
 
 import copy
-import os
 import re
-import shutil
-import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from charset_normalizer import from_bytes
+from karakara_core.utils.lrc import SERIALIZE, write_text_atomic
 from lemony_lrc_parser import (
     BasicLyricLine,
     LyricLine,
     Lyrics,
     LyricToken,
-    SerializationOptions,
     loads,
 )
 
 from karakara_app.model import LyricLine as AppLine
 from karakara_app.model import LyricTrack, Project, Source, Word, new_id
-
-SERIALIZE = SerializationOptions(
-    use_bracket_for_byword_tag=True,
-    line_tag_decimal_length=3,
-    word_tag_decimal_length=3,
-)
 
 _ENCODINGS = ("utf-8-sig", "gb18030", "cp932")
 _CANDIDATE_ENCODINGS = ["utf_8", "gb18030", "cp932"]
@@ -223,9 +214,7 @@ def lines_from_lyrics(
     parsed = list(lyrics)
     for index, line in enumerate(parsed):
         old = existing[index] if index < len(existing) else None
-        if old is not None and (
-            old.locked or any(word.locked for word in old.words)
-        ):
+        if old is not None and (old.locked or any(word.locked for word in old.words)):
             result.append(copy.deepcopy(old))
             continue
         start = float(line.start)
@@ -382,24 +371,8 @@ def write_lrc(
     *,
     track_id: str | None = None,
 ) -> Path:
-    target = Path(path).resolve()
-    target.parent.mkdir(parents=True, exist_ok=True)
     text = serialize_lrc(project, track_id=track_id)
-    fd, temp_name = tempfile.mkstemp(
-        prefix=target.name + ".", suffix=".tmp", dir=target.parent
-    )
-    temp_path = Path(temp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if target.exists():
-            shutil.copy2(target, target.with_suffix(target.suffix + ".bak"))
-        os.replace(temp_path, target)
-    finally:
-        temp_path.unlink(missing_ok=True)
-    return target
+    return write_text_atomic(path, text)
 
 
 def import_into_project(

@@ -9,6 +9,9 @@
 
 from __future__ import annotations
 
+import os
+import shutil
+import tempfile
 from pathlib import Path
 
 from lemony_lrc_parser import (
@@ -38,12 +41,36 @@ def load_lyrics(path: str | Path) -> Lyrics:
     return load_lyrics_with_report(path)[0]
 
 
+def write_text_atomic(path: str | Path, text: str) -> Path:
+    """以 UTF-8 + LF 原子写出文本，覆盖前保留 ``<name>.bak``。
+
+    先写同目录临时文件并 ``fsync``，再 ``os.replace``；中断或磁盘写满时旧文件
+    保持完整。``newline="\\n"`` 是刻意的：Windows 默认会把 ``\\n`` 翻成 CRLF，
+    而 app 与 core 的导出必须逐字节一致。
+    """
+    target = Path(path).resolve()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(
+        prefix=target.name + ".", suffix=".tmp", dir=target.parent
+    )
+    temp_path = Path(temp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if target.exists():
+            shutil.copy2(target, target.with_suffix(target.suffix + ".bak"))
+        os.replace(temp_path, target)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return target
+
+
 def save_lyrics_with_report(lyrics: Lyrics, path: str | Path) -> DumpReport:
     """写入逐字 LRC（父目录不存在时一并创建），并带回写出报告。"""
-    output_path = Path(path)
-    output_path.parent.mkdir(parents=True, exist_ok=True)
     text, report = dump_with_report(lyrics, options=SERIALIZE)
-    output_path.write_text(text, encoding="utf-8")
+    write_text_atomic(path, text)
     return report
 
 
