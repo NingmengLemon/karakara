@@ -26,9 +26,22 @@ def test_stem_classification(filename: str, expected: str | None) -> None:
     assert classify_stem(filename) == expected
 
 
+class _FakeModel:
+    def __init__(self, output_dir: Path) -> None:
+        self.output_dir = str(output_dir)
+
+    def separate(self, _source: str) -> list[str]:
+        path = Path(self.output_dir) / "track_(Vocals)_model.wav"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"fake")
+        # 上游返回相对文件名，由 backend 拼到本次的 out_dir 上。
+        return ["track_(Vocals)_model.wav"]
+
+
 class _FakeSeparator:
     def __init__(self, output_dir: Path) -> None:
         self.output_dir = str(output_dir)
+        self.model_instance = _FakeModel(output_dir)
         self.loads = 0
         self.sample_rate = 44100
 
@@ -36,10 +49,8 @@ class _FakeSeparator:
         self.loads += 1
         return model_filename
 
-    def separate(self, _source: str) -> list[str]:
-        path = Path(self.output_dir) / "track_(Vocals)_model.wav"
-        path.write_bytes(b"fake")
-        return [str(path)]
+    def separate(self, source: str) -> list[str]:
+        return self.model_instance.separate(source)
 
 
 def test_separator_is_reused_across_requests(

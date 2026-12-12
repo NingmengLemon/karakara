@@ -255,6 +255,11 @@ class AudioSeparatorBackend:
             self._separators[key] = separator
         else:
             separator.output_dir = str(out_dir)
+            # audio-separator 在 load_model 时把输出目录捕获进 model_instance；
+            # 只改最外层 output_dir 的话，实际写盘仍会回到第一次请求的目录。
+            model_instance = getattr(separator, "model_instance", None)
+            if model_instance is not None:
+                model_instance.output_dir = str(out_dir)
 
         source = prepare_float32_input(audio, dest_dir / "float32-input")
         produced = separator.separate(str(source))
