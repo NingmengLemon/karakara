@@ -19,6 +19,7 @@ _ENV_NAMES = (
     "KARAKARA_ALIGNER_TIMEOUT",
     "KARAKARA_SEPARATOR_TIMEOUT",
     "KARAKARA_LOG_LEVEL",
+    "KARAKARA_LOG_FILE",
 )
 
 
@@ -39,6 +40,7 @@ def test_defaults() -> None:
     assert settings.aligner_timeout_s == 120.0
     assert settings.separator_timeout_s == 900.0
     assert settings.aligner_url is None
+    assert settings.log_file is None
     assert settings.allowed_aligner_hosts() == {
         "127.0.0.1",
         "localhost",
@@ -80,6 +82,7 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("KARAKARA_ALIGNER_TIMEOUT", "0")
     monkeypatch.setenv("KARAKARA_SEPARATOR_TIMEOUT", "300")
     monkeypatch.setenv("KARAKARA_LOG_LEVEL", "debug")
+    monkeypatch.setenv("KARAKARA_LOG_FILE", str(tmp_path / "engine.log"))
 
     settings = Settings.from_env()
 
@@ -93,6 +96,7 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert settings.aligner_timeout_s == 0.0
     assert settings.separator_timeout_s == 300.0
     assert settings.log_level == "debug"
+    assert settings.log_file == str(tmp_path / "engine.log")
     assert settings.resolved_temp_dir() == tmp_path
 
 

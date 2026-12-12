@@ -35,7 +35,8 @@ uv --project packages/karakara-engine run python -m karakara_engine
 | `KARAKARA_JOB_TTL_S` | `1800` | 结束后产物保留秒数 |
 | `KARAKARA_ALIGNER_TIMEOUT` | `120` | 对齐 HTTP 请求超时（`<=0` 不超时） |
 | `KARAKARA_SEPARATOR_TIMEOUT` | `900` | 单次分离请求超时（`<=0` 不超时） |
-| `KARAKARA_LOG_LEVEL` | `info` | uvicorn 日志级别 |
+| `KARAKARA_LOG_LEVEL` | `info` | 诊断日志级别 |
+| `KARAKARA_LOG_FILE` | 不落文件 | 额外写一份诊断日志的路径 |
 
 ## API
 

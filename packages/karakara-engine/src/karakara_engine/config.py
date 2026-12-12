@@ -92,7 +92,8 @@ class Settings:
         max_active_jobs: queued + running 的 job 上限；超出直接 429，不无限排队。
         aligner_timeout_s: 对齐 HTTP 请求默认超时；``<= 0`` 表示不超时。
         separator_timeout_s: 单次人声分离请求默认超时；``<= 0`` 表示不超时。
-        log_level: 传给 uvicorn 的日志级别。
+        log_level: 诊断日志级别。
+        log_file: 额外写一份诊断日志的文件路径。
     """
 
     host: str = DEFAULT_HOST
@@ -106,6 +107,7 @@ class Settings:
     aligner_timeout_s: float = DEFAULT_ALIGNER_TIMEOUT_S
     separator_timeout_s: float = DEFAULT_SEPARATOR_TIMEOUT_S
     log_level: str = DEFAULT_LOG_LEVEL
+    log_file: str | None = None
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -142,6 +144,7 @@ class Settings:
                 "KARAKARA_SEPARATOR_TIMEOUT", DEFAULT_SEPARATOR_TIMEOUT_S
             ),
             log_level=_env_text("KARAKARA_LOG_LEVEL", DEFAULT_LOG_LEVEL),
+            log_file=_env_text("KARAKARA_LOG_FILE", "") or None,
         )
 
     def resolved_temp_dir(self) -> Path:

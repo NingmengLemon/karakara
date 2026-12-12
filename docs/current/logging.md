@@ -119,7 +119,7 @@ DEBUG [main] karakara_core.loss_report: wrote tmp\e2e_rc1.lrc: 37 structural not
 
 | 入口 | 谁用 |
 |---|---|
-| `setup_logging` | 主进程：CLI（`tag="main"`） |
+| `setup_logging` | 主进程：CLI（`tag="main"`）与 engine（`tag="engine"`） |
 | `setup_worker_logging` | worker 与服务：级别来自环境变量，脚本自己的 `-v` 只是兜底 |
 | `worker_env` | 父进程算给子进程的环境变量 |
 | `add_logging_arguments` / `add_log_file_argument` | 两边的 argparse 开关 |
