@@ -134,6 +134,7 @@ class TimelineWidget(QWidget):
         self.project = project
         self.history = history
         self.audio = audio
+        self.audios: dict[str, AudioData] = {}
         self.view_start_ms = 0.0
         self.view_end_ms = max(project.duration_ms(), MIN_SPAN_MS)
         self.playhead_ms = 0.0
@@ -775,8 +776,10 @@ class TimelineWidget(QWidget):
                 HEADER_W, track.y + track.height, self.width(), track.y + track.height
             )
         )
-        audio = self.audio
-        if audio is None or track.index != 0:
+        audio = self.audios.get(str(track.data.id))
+        if audio is None and track.index == 0:
+            audio = self.audio
+        if audio is None:
             painter.setPen(QPen(QColor(MUTED), 1))
             painter.setFont(QFont("Segoe UI", 9))
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "No audio loaded")

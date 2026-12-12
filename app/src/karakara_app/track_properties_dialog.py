@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFormLayout,
     QLineEdit,
     QVBoxLayout,
@@ -35,8 +36,15 @@ class TrackPropertiesDialog(QDialog):
         self.name_edit = QLineEdit(track.name)
         form.addRow(tr("Name"), self.name_edit)
 
+        self.gain_spin: QDoubleSpinBox | None = None
         self.singer_edit: QLineEdit | None = None
         self.language_combo: QComboBox | None = None
+        if kind == "audio" and isinstance(track, AudioTrack):
+            self.gain_spin = QDoubleSpinBox()
+            self.gain_spin.setRange(0.0, 2.0)
+            self.gain_spin.setSingleStep(0.1)
+            self.gain_spin.setValue(track.gain)
+            form.addRow(tr("Gain"), self.gain_spin)
         if kind == "lyric" and isinstance(track, LyricTrack):
             self.singer_edit = QLineEdit(track.singer)
             form.addRow(tr("Singer"), self.singer_edit)
@@ -53,8 +61,12 @@ class TrackPropertiesDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def values(self) -> dict[str, str]:
-        result = {"name": self.name_edit.text().strip() or self.track.name}
+    def values(self) -> dict[str, object]:
+        result: dict[str, object] = {
+            "name": self.name_edit.text().strip() or self.track.name
+        }
+        if self.gain_spin is not None:
+            result["gain"] = self.gain_spin.value()
         if self.singer_edit is not None:
             result["singer"] = self.singer_edit.text().strip()
         if self.language_combo is not None:

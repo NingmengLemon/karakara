@@ -478,15 +478,15 @@ def merge_words(left: Word, right: Word) -> Word:
 class SetTrackPropertiesCommand:
     kind: TrackKind
     track_id: str
-    old_values: dict[str, str]
-    new_values: dict[str, str]
+    old_values: dict[str, object]
+    new_values: dict[str, object]
     label: str = "编辑轨道"
 
     @property
     def is_noop(self) -> bool:
         return self.old_values == self.new_values
 
-    def _apply(self, project: Project, values: dict[str, str]) -> None:
+    def _apply(self, project: Project, values: dict[str, object]) -> None:
         track = project.find_track_any(self.kind, self.track_id)
         if track is None:
             return

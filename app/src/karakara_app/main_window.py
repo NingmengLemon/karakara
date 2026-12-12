@@ -36,7 +36,8 @@ from karakara_app.align_dialog import AlignDialog, AlignSettings
 from karakara_app.align_worker import AlignWorker
 from karakara_app.audio import (
     AudioData,
-    AudioPlayer,
+    MultiAudioPlayer,
+    PlaybackTrack,
     default_output_device,
     load_audio,
     output_devices,
@@ -121,7 +122,8 @@ class MainWindow(QMainWindow):
         self.project_path = project_path
         self.history = History()
         self.audio = audio
-        self.player = AudioPlayer()
+        self.audios: dict[str, AudioData] = {}
+        self.player = MultiAudioPlayer()
         self.timeline = TimelineWidget(self.project, self.history, audio)
         self._current_line_id: str | None = None
         self._current_word_id: str | None = None
@@ -168,6 +170,9 @@ class MainWindow(QMainWindow):
         )
         self.action_open_audio = self._action(
             "Open Audio...", shortcut="Ctrl+Shift+A", slot=self.open_audio
+        )
+        self.action_open_reference = self._action(
+            "Add Reference Audio...", slot=self.open_reference_audio
         )
         self.action_open_lyrics = self._action(
             "Open LRC...", shortcut="Ctrl+Shift+L", slot=self.open_lyrics
@@ -261,6 +266,8 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.action_redo)
 
         track_menu = self.menuBar().addMenu(tr("&Track"))
+        track_menu.addAction(self.action_open_reference)
+        track_menu.addSeparator()
         track_menu.addAction(self.action_add_lyric_track)
         track_menu.addAction(self.action_remove_lyric_track)
         track_menu.addSeparator()
@@ -526,16 +533,27 @@ class MainWindow(QMainWindow):
         word_id = item.data(Qt.ItemDataRole.UserRole)
         self.timeline.select_word(self._current_line_id, str(word_id))
 
-    def _sync_audio_mute(self) -> None:
-        if not self.project.audio_tracks:
-            return
-        track = self.project.audio_tracks[0]
-        any_solo = any(item.solo for item in self.project.audio_tracks)
-        self.player.set_muted(track.mute or (any_solo and not track.solo))
+    def _sync_audio_mix(self) -> None:
+        playback: list[PlaybackTrack] = []
+        for track in self.project.audio_tracks:
+            audio = self.audios.get(track.id)
+            if audio is None:
+                continue
+            playback.append(
+                PlaybackTrack(
+                    track_id=track.id,
+                    audio=audio,
+                    gain=track.gain,
+                    mute=track.mute,
+                    solo=track.solo,
+                    offset_ms=track.offset_ms,
+                )
+            )
+        self.player.set_tracks(playback)
 
     def _project_edited(self) -> None:
         self._lyrics_dirty = True
-        self._sync_audio_mute()
+        self._sync_audio_mix()
         self._update_title()
         self._update_inspector()
         self.timeline.update()
@@ -584,15 +602,19 @@ class MainWindow(QMainWindow):
         self.timeline.history = self.history
         self.timeline.set_project(project)
         self.audio = None
+        self.audios = {}
         self.timeline.audio = None
+        self.timeline.audios = {}
         self.player.close()
-        if project.audio_tracks and project.audio_tracks[0].path:
+        for track in project.audio_tracks:
+            if not track.path:
+                continue
             try:
-                self._load_audio_path(
-                    Path(project.audio_tracks[0].path), mark_dirty=False
-                )
+                audio = load_audio(track.path)
             except Exception as exc:  # noqa: BLE001
-                self.statusBar().showMessage(f"Audio not loaded: {exc}")
+                self.statusBar().showMessage(f"{track.name} not loaded: {exc}")
+                continue
+            self._apply_audio(audio, track_id=track.id, mark_dirty=False)
         self._refresh_all()
 
     def open_audio(self) -> None:
@@ -611,40 +633,70 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Open Audio", str(exc))
 
+    def open_reference_audio(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Add Reference Audio",
+            str(Path.cwd()),
+            "Audio (*.wav *.flac *.mp3 *.ogg);;All files (*)",
+        )
+        if not path:
+            return
+        try:
+            audio = load_audio(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Add Reference Audio", str(exc))
+            return
+        track = AudioTrack(
+            id=new_id("audio"),
+            name=Path(path).stem,
+            role="reference",
+            height=110.0,
+        )
+        self.project.audio_tracks.append(track)
+        self._apply_audio(audio, track_id=track.id, mark_dirty=True)
+        self.timeline.refresh()
+        self.timeline.fit_to_project()
+        self.statusBar().showMessage(f"Added reference audio {track.name}")
+
     def load_audio_path(self, path: str | Path, *, mark_dirty: bool = True) -> None:
         self._load_audio_path(Path(path), mark_dirty=mark_dirty)
 
-    def _load_audio_path(self, path: Path, *, mark_dirty: bool = True) -> None:
+    def _load_audio_path(
+        self, path: Path, *, track_id: str | None = None, mark_dirty: bool = True
+    ) -> None:
         audio = load_audio(path)
-        self._apply_audio(audio, mark_dirty=mark_dirty)
+        self._apply_audio(audio, track_id=track_id, mark_dirty=mark_dirty)
 
     def _apply_audio(
         self,
         audio: AudioData,
         *,
+        track_id: str | None = None,
         mark_dirty: bool = True,
     ) -> None:
         source = audio.path
-        if self.project.audio_tracks:
+        track = self.project.find_audio_track(track_id) if track_id else None
+        if track is None and self.project.audio_tracks:
             track = self.project.audio_tracks[0]
-            track.path = str(source)
-            track.name = source.stem
-            track.duration_ms = audio.duration_ms
-            track.sample_rate = audio.sample_rate
-        else:
-            self.project.audio_tracks.append(
-                AudioTrack(
-                    id=new_id("audio"),
-                    name=source.stem,
-                    path=str(source),
-                    duration_ms=audio.duration_ms,
-                    sample_rate=audio.sample_rate,
-                )
+        if track is None:
+            track = AudioTrack(
+                id=new_id("audio"),
+                name=source.stem,
+                path=str(source),
+                duration_ms=audio.duration_ms,
+                sample_rate=audio.sample_rate,
             )
-        self.audio = audio
-        self.timeline.audio = audio
-        self.player.set_audio(audio)
-        self._sync_audio_mute()
+            self.project.audio_tracks.append(track)
+        track.path = str(source)
+        track.name = source.stem
+        track.duration_ms = audio.duration_ms
+        track.sample_rate = audio.sample_rate
+        self.audios[track.id] = audio
+        self.audio = self.audios.get(self.project.audio_tracks[0].id, audio)
+        self.timeline.audio = self.audio
+        self.timeline.audios = self.audios
+        self._sync_audio_mix()
         if self.player.error:
             self.statusBar().showMessage(
                 f"Audio loaded, playback disabled: {self.player.error}"
@@ -700,7 +752,7 @@ class MainWindow(QMainWindow):
         if not dialog.exec():
             return
         new_values = dialog.values()
-        old_values = {field: str(getattr(track, field)) for field in new_values}
+        old_values = {field: getattr(track, field) for field in new_values}
         command = SetTrackPropertiesCommand(kind, track.id, old_values, new_values)
         if self.history.execute(command, self.project):
             self.timeline.refresh()

@@ -122,6 +122,9 @@ class _FakePlayer:
     def close(self) -> None:
         self.closed = True
 
+    def set_tracks(self, tracks: list[object]) -> None:
+        del tracks
+
 
 def test_close_cancel_keeps_player(qapp: QApplication, monkeypatch) -> None:  # noqa: ANN001
     project, line = _project()
