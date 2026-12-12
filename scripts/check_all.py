@@ -64,19 +64,25 @@ def _engine_project() -> Path | None:
 
 def build_steps(*, only: str | None) -> list[Step]:
     steps: list[Step] = []
+    if only == "engine" and _engine_project() is None:
+        return steps
+    if only == "workers" and not _worker_projects():
+        return steps
+
+    # lint/format 是跨环境的，任何 --only 模式都要跑；否则子集闸门会放过格式错误。
+    steps.append(
+        Step("ruff check（全仓库）", ["uv", "run", "ruff", "check", "."], ROOT)
+    )
+    steps.append(
+        Step(
+            "ruff format --check（全仓库）",
+            ["uv", "run", "ruff", "format", "--check", "."],
+            ROOT,
+        )
+    )
 
     if only not in ("workers", "engine"):
-        # 根环境：app + core + cli + runtime 的测试，以及全仓库的 lint/类型检查。
-        steps.append(
-            Step("ruff check（全仓库）", ["uv", "run", "ruff", "check", "."], ROOT)
-        )
-        steps.append(
-            Step(
-                "ruff format --check（全仓库）",
-                ["uv", "run", "ruff", "format", "--check", "."],
-                ROOT,
-            )
-        )
+        # 根环境：app + core + cli + runtime 的测试，以及全仓库的类型检查。
         steps.append(Step("ty check（根环境）", ["uv", "run", "ty", "check"], ROOT))
         steps.append(Step("pytest（根环境）", ["uv", "run", "pytest", "-q"], ROOT))
 
