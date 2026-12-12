@@ -65,6 +65,13 @@ TRACK_MAX_H = 320.0
 TRACK_BUTTON_W = 22.0
 TRACK_BUTTON_H = 18.0
 EDGE_PX = 6.0
+PLAYHEAD_HIT_PX = 8.0
+HIT_TOLERANCE_MS = 2.0
+WORD_LOD_MS_PER_PX = 40.0
+RULER_MIN_LABEL_SPACING_PX = 90.0
+WAVEFORM_MIN_STEP_MS_PER_PX = 4.0
+LINE_LABEL_MIN_WIDTH_PX = 50.0
+WORD_LABEL_MIN_WIDTH_PX = 28.0
 MIN_SPAN_MS = 1_000.0
 #: 时间轴右侧留出的编辑余量，让最后一行/最后一段音频的尾部还能继续拖长。
 VIEW_TAIL_MS = 5_000.0
@@ -368,7 +375,7 @@ class TimelineWidget(QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
         if x >= HEADER_W and (
-            y <= RULER_H or abs(x - self.ms_to_x(self.playhead_ms)) <= 8
+            y <= RULER_H or abs(x - self.ms_to_x(self.playhead_ms)) <= PLAYHEAD_HIT_PX
         ):
             self._playhead_drag = True
             self.setCursor(Qt.CursorShape.SizeHorCursor)
@@ -519,7 +526,10 @@ class TimelineWidget(QWidget):
             else:
                 self.setCursor(Qt.CursorShape.ArrowCursor)
             return
-        if abs(event.position().x() - self.ms_to_x(self.playhead_ms)) <= 8:
+        if (
+            abs(event.position().x() - self.ms_to_x(self.playhead_ms))
+            <= PLAYHEAD_HIT_PX
+        ):
             self.setCursor(Qt.CursorShape.SizeHorCursor)
             return
         hit = self._hit_test(event.position().x(), event.position().y())
@@ -731,12 +741,23 @@ class TimelineWidget(QWidget):
         lyric_track = self.project.lyric_tracks[track.index]
         time_ms = self.x_to_ms(x)
         for line in lyric_track.lines:
-            if time_ms < line.start_ms - 2 or time_ms > line.end_ms + 2:
+            if (
+                time_ms < line.start_ms - HIT_TOLERANCE_MS
+                or time_ms > line.end_ms + HIT_TOLERANCE_MS
+            ):
                 continue
             edge = self._edge_at(x, line.start_ms, line.end_ms)
-            if line.words and self._span() / max(self.width() - HEADER_W, 1.0) <= 40:
+            if (
+                line.words
+                and self._span() / max(self.width() - HEADER_W, 1.0)
+                <= WORD_LOD_MS_PER_PX
+            ):
                 for word in line.words:
-                    if word.start_ms - 2 <= time_ms <= word.end_ms + 2:
+                    if (
+                        word.start_ms - HIT_TOLERANCE_MS
+                        <= time_ms
+                        <= word.end_ms + HIT_TOLERANCE_MS
+                    ):
                         word_edge = self._edge_at(x, word.start_ms, word.end_ms)
                         return Selection(
                             "word",
@@ -784,7 +805,14 @@ class TimelineWidget(QWidget):
         span = self._span()
         ms_per_px = span / max(self.width() - HEADER_W, 1.0)
         steps = (1_000, 2_000, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000)
-        step = next((value for value in steps if value / ms_per_px >= 90), steps[-1])
+        step = next(
+            (
+                value
+                for value in steps
+                if value / ms_per_px >= RULER_MIN_LABEL_SPACING_PX
+            ),
+            steps[-1],
+        )
         first = int(self.view_start_ms // step) * step
         value = first
         while value <= self.view_end_ms:
@@ -913,7 +941,7 @@ class TimelineWidget(QWidget):
         amplitude = track.height / 2 - 12
         width = int(self.width() - HEADER_W)
         span = self._span()
-        step = 2 if span / max(width, 1) > 4 else 1
+        step = 2 if span / max(width, 1) > WAVEFORM_MIN_STEP_MS_PER_PX else 1
         offsets = np.arange(0, width, step, dtype=np.float64)
         offset_ms = float(getattr(track.data, "offset_ms", 0.0))
         times = self.view_start_ms - offset_ms + offsets / max(width, 1) * span
@@ -976,17 +1004,17 @@ class TimelineWidget(QWidget):
                 painter.setPen(QPen(QColor(SELECTED), 2))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRoundedRect(block, 3, 3)
-            if x2 - x1 > 50:
+            if x2 - x1 > LINE_LABEL_MIN_WIDTH_PX:
                 painter.setPen(QPen(QColor(TEXT), 1))
                 painter.setFont(QFont("Segoe UI", 9))
                 flags = int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
                 text_rect = block.adjusted(5, 0, -5, 0)
                 # 行级 LOD 用整块高度；词块出现后只占顶部文字条，避免压到词条。
-                if line.words and ms_per_px <= 40:
+                if line.words and ms_per_px <= WORD_LOD_MS_PER_PX:
                     text_rect.setHeight(min(34.0, block.height()))
                 flags |= int(Qt.TextFlag.TextWordWrap)
                 painter.drawText(text_rect, flags, line.text)
-            if ms_per_px <= 40:
+            if ms_per_px <= WORD_LOD_MS_PER_PX:
                 for word in line.words:
                     wx1 = self.ms_to_x(word.start_ms)
                     wx2 = max(self.ms_to_x(word.end_ms), wx1 + 1)
@@ -998,7 +1026,7 @@ class TimelineWidget(QWidget):
                         painter.setPen(QPen(QColor(SELECTED), 2))
                         painter.setBrush(Qt.BrushStyle.NoBrush)
                         painter.drawRoundedRect(word_rect, 2, 2)
-                    if word_rect.width() > 28:
+                    if word_rect.width() > WORD_LABEL_MIN_WIDTH_PX:
                         painter.setPen(QPen(QColor(DARK_TEXT), 1))
                         painter.setFont(QFont("Segoe UI", 8))
                         painter.drawText(

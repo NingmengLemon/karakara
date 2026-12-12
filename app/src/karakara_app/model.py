@@ -22,6 +22,8 @@ Source = Literal["manual", "aligner", "import"]
 LineField = Literal["start_ms", "end_ms"]
 TrackKind = Literal["audio", "lyric"]
 TrackFlag = Literal["mute", "solo"]
+MIN_SPLIT_DURATION_MS = 2.0
+MIN_SPLIT_TEXT_LENGTH = 2
 
 
 def new_id(prefix: str) -> str:
@@ -521,10 +523,10 @@ def split_word(
     second_id: str | None = None,
 ) -> tuple[Word, Word] | None:
     """把一个词在 ``split_ms`` 处拆成两个；文本按时间比例切分。"""
-    if word.end_ms - word.start_ms < 2.0:
+    if word.end_ms - word.start_ms < MIN_SPLIT_DURATION_MS:
         return None
     split_ms = max(word.start_ms + 1.0, min(split_ms, word.end_ms - 1.0))
-    if not word.text or len(word.text) < 2:
+    if not word.text or len(word.text) < MIN_SPLIT_TEXT_LENGTH:
         return None
     ratio = (split_ms - word.start_ms) / (word.end_ms - word.start_ms)
     cut = min(len(word.text) - 1, max(1, round(len(word.text) * ratio)))

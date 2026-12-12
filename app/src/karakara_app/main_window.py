@@ -97,6 +97,9 @@ from karakara_app.timeline import Selection, TimelineWidget
 from karakara_app.track_properties_dialog import TrackPropertiesDialog
 
 APP_NAME = "karakara"
+NUDGE_STEP_MS = 10.0
+PLAYBACK_TIMER_MS = 33
+MIN_WORDS_TO_MERGE = 2
 
 
 def _format_ms(value: float) -> str:
@@ -163,7 +166,7 @@ class MainWindow(QMainWindow):
             self._apply_audio(audio)
         self._refresh_all()
         self._timer = QTimer(self)
-        self._timer.setInterval(33)
+        self._timer.setInterval(PLAYBACK_TIMER_MS)
         self._timer.timeout.connect(self._tick)
         self._timer.start()
 
@@ -474,8 +477,8 @@ class MainWindow(QMainWindow):
         layout.addLayout(row)
 
         row2 = QHBoxLayout()
-        self.btn_minus = QPushButton("-10ms")
-        self.btn_plus = QPushButton("+10ms")
+        self.btn_minus = QPushButton(f"{-NUDGE_STEP_MS:.0f}ms")
+        self.btn_plus = QPushButton(f"+{NUDGE_STEP_MS:.0f}ms")
         self.btn_lock = QPushButton(tr("action.lock"))
         row2.addWidget(self.btn_minus)
         row2.addWidget(self.btn_plus)
@@ -500,8 +503,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.word_list, 1)
         self.btn_start.clicked.connect(lambda: self.set_boundary("start_ms"))
         self.btn_end.clicked.connect(lambda: self.set_boundary("end_ms"))
-        self.btn_minus.clicked.connect(lambda: self.nudge(-10.0))
-        self.btn_plus.clicked.connect(lambda: self.nudge(10.0))
+        self.btn_minus.clicked.connect(lambda: self.nudge(-NUDGE_STEP_MS))
+        self.btn_plus.clicked.connect(lambda: self.nudge(NUDGE_STEP_MS))
         self.btn_lock.clicked.connect(self.toggle_lock)
         self.btn_split.clicked.connect(self.split_selected_word)
         self.btn_merge.clicked.connect(self.merge_selected_word)
@@ -1428,7 +1431,7 @@ class MainWindow(QMainWindow):
         if line.locked or word.locked:
             self.statusBar().showMessage(tr("ui.target_locked"))
             return
-        if len(line.words) < 2:
+        if len(line.words) < MIN_WORDS_TO_MERGE:
             self.statusBar().showMessage(tr("status.line_one_word"))
             return
         left_index = index if index + 1 < len(line.words) else index - 1

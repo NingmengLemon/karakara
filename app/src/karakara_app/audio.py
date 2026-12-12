@@ -15,6 +15,8 @@ import soundfile as sf
 from numpy.typing import NDArray
 
 DEFAULT_BUCKET_MS = 10.0
+OUTPUT_CHANNELS = 2
+AUDIO_BLOCK_FRAMES = 256
 
 
 @dataclass
@@ -32,8 +34,8 @@ def load_audio(path: str | Path, *, bucket_ms: float = DEFAULT_BUCKET_MS) -> Aud
     samples, sample_rate = sf.read(source, dtype="float32", always_2d=True)
     if samples.size == 0:
         raise ValueError(f"音频没有采样: {source}")
-    if samples.shape[1] > 2:
-        samples = samples[:, :2]
+    if samples.shape[1] > OUTPUT_CHANNELS:
+        samples = samples[:, :OUTPUT_CHANNELS]
     stereo = np.asarray(samples, dtype=np.float32)
     mono = np.max(np.abs(stereo), axis=1)
     bucket = max(1, int(sample_rate * bucket_ms / 1000))
@@ -100,7 +102,7 @@ def default_output_device() -> int | None:
     default_output = sd.default.device[1]
     if default_output is not None and default_output >= 0:
         device = devices[default_output]
-        if int(device["max_output_channels"]) >= 2:
+        if int(device["max_output_channels"]) >= OUTPUT_CHANNELS:
             return int(default_output)
     for hostapi in hostapis:
         if "WASAPI" not in str(hostapi["name"]):
@@ -108,10 +110,10 @@ def default_output_device() -> int | None:
         index = hostapi.get("default_output_device")
         if index is not None and index >= 0:
             device = devices[index]
-            if int(device["max_output_channels"]) >= 2:
+            if int(device["max_output_channels"]) >= OUTPUT_CHANNELS:
                 return int(index)
     for index, device in enumerate(devices):
-        if int(device["max_output_channels"]) >= 2:
+        if int(device["max_output_channels"]) >= OUTPUT_CHANNELS:
             return index
     return None
 
@@ -140,9 +142,9 @@ def _stereo_at_rate(audio: AudioData, rate: int) -> NDArray[np.float32]:
             axis=1,
         ).astype(np.float32)
     if samples.shape[1] == 1:
-        samples = np.repeat(samples, 2, axis=1)
-    elif samples.shape[1] > 2:
-        samples = samples[:, :2]
+        samples = np.repeat(samples, OUTPUT_CHANNELS, axis=1)
+    elif samples.shape[1] > OUTPUT_CHANNELS:
+        samples = samples[:, :OUTPUT_CHANNELS]
     return np.ascontiguousarray(samples, dtype=np.float32)
 
 
@@ -266,9 +268,9 @@ class MultiAudioPlayer:
             stream = sd.OutputStream(
                 device=device,
                 samplerate=self._rate,
-                channels=2,
+                channels=OUTPUT_CHANNELS,
                 dtype="float32",
-                blocksize=256,
+                blocksize=AUDIO_BLOCK_FRAMES,
                 latency="low",
                 callback=self._callback,
                 extra_settings=extra,
