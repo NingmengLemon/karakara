@@ -128,14 +128,14 @@ class LyricsPreview(QWidget):
         painter.fillRect(QRectF(0, 0, self.width(), 28), QColor(PANEL))
         painter.setPen(QColor(MUTED))
         painter.setFont(QFont("Segoe UI", 9))
-        painter.drawText(QRectF(12, 0, self.width() - 24, 28), tr("PREVIEW"))
+        painter.drawText(QRectF(12, 0, self.width() - 24, 28), tr("ui.preview"))
 
         track = self._track()
         if track is None or not track.lines:
             painter.setPen(QColor(MUTED))
             painter.setFont(QFont("Segoe UI", 12))
             painter.drawText(
-                self.rect(), Qt.AlignmentFlag.AlignCenter, tr("No lyrics loaded")
+                self.rect(), Qt.AlignmentFlag.AlignCenter, tr("ui.no_lyrics_loaded")
             )
             return
 
@@ -163,11 +163,11 @@ class LyricsPreview(QWidget):
         if gap is not None:
             text = f"{tr('gap')} {gap / 1000.0:.2f}s"
         elif previous is None and following is not None:
-            text = tr("before first line")
+            text = tr("ui.before_first_line")
         else:
-            text = tr("after last line")
+            text = tr("ui.after_last_line")
         painter.drawText(
             QRectF(24, 70, width, 22),
-            Qt.AlignmentFlag.AlignHCenter,
+            Qt.AlignmentFlag.AlignLeft,
             text,
         )
