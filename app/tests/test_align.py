@@ -15,6 +15,7 @@ from karakara_app.model import (
     ReplaceLinesCommand,
     new_id,
 )
+from karakara_app.report_dialog import ReportDialog
 from lemony_lrc_parser import BasicLyricLine, Lyrics, LyricToken
 from lemony_lrc_parser import LyricLine as LrcLine
 
@@ -137,6 +138,27 @@ def test_align_worker_emits_result(monkeypatch) -> None:  # noqa: ANN001
     assert not failures
     assert len(results) == 1
     assert results[0].report.counts.aligned == 1
+
+
+def test_report_dialog_lists_lines(qapp) -> None:  # noqa: ANN001
+    report = RunReport(
+        counts=RunCounts(total_lines=1, alignable=1, attempted=1, aligned=1),
+        lines=(
+            LineReport(
+                index=0,
+                text="hello",
+                status="aligned",
+                start_ms=1_000,
+                end_ms=2_000,
+                units=1,
+                coverage=1.0,
+            ),
+        ),
+    )
+    dialog = ReportDialog(report)
+    assert dialog.table.rowCount() == 1
+    assert dialog.table.item(0, 1).text() == "aligned"
+    dialog.close()
 
 
 def test_align_settings_maps_to_core_options() -> None:

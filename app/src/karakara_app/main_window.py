@@ -6,7 +6,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from karakara.reports import ProgressEvent
+from karakara.reports import ProgressEvent, RunReport
 from karakara.service import AlignResult
 from lemony_lrc_parser import Lyrics
 from PySide6.QtCore import QSignalBlocker, Qt, QThread, QTimer
@@ -51,6 +51,7 @@ from karakara_app.model import (
     Word,
     new_id,
 )
+from karakara_app.report_dialog import ReportDialog
 from karakara_app.timeline import Selection, TimelineWidget
 
 APP_NAME = "karakara"
@@ -107,6 +108,7 @@ class MainWindow(QMainWindow):
         self._align_worker: AlignWorker | None = None
         self._align_progress: QProgressDialog | None = None
         self._last_align_settings = AlignSettings()
+        self.last_report: RunReport | None = None
         self._build_actions()
         self._build_ui()
         self._connect()
@@ -173,6 +175,10 @@ class MainWindow(QMainWindow):
         self.action_align = self._action(
             "Align All...", shortcut="Ctrl+Return", slot=self.open_align_dialog
         )
+        self.action_report = self._action(
+            "Show Last Report...", shortcut="Ctrl+R", slot=self.show_last_report
+        )
+        self.action_report.setEnabled(False)
 
         file_menu = self.menuBar().addMenu("&File")
         file_menu.addAction(self.action_open_project)
@@ -191,6 +197,7 @@ class MainWindow(QMainWindow):
 
         timing_menu = self.menuBar().addMenu("&Timing")
         timing_menu.addAction(self.action_align)
+        timing_menu.addAction(self.action_report)
         timing_menu.addSeparator()
         timing_menu.addAction(self.action_set_start)
         timing_menu.addAction(self.action_set_end)
@@ -218,6 +225,7 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.action_fit)
         toolbar.addSeparator()
         toolbar.addAction(self.action_align)
+        toolbar.addAction(self.action_report)
         self.addToolBar(toolbar)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
@@ -672,18 +680,30 @@ class MainWindow(QMainWindow):
             f"failed {counts.failed}; units {counts.units}, "
             f"zero-length {counts.zero_length}"
         )
+        self.last_report = result.report
+        self.action_report.setEnabled(True)
         self.statusBar().showMessage(summary)
         if counts.failed or counts.skipped or result.report.warnings:
-            QMessageBox.information(
-                self,
-                "Alignment finished",
-                summary
-                + (
-                    "\n\n" + "\n".join(result.report.warnings)
-                    if result.report.warnings
-                    else ""
-                ),
-            )
+            self.show_last_report()
+
+    def show_last_report(self) -> None:
+        if self.last_report is None:
+            self.statusBar().showMessage("No alignment report yet.")
+            return
+        dialog = ReportDialog(self.last_report, self)
+        dialog.line_selected.connect(
+            lambda row, window=dialog: self._report_line_selected(row, window)
+        )
+        dialog.exec()
+
+    def _report_line_selected(self, row: int, dialog: ReportDialog) -> None:
+        lines = self.project.ensure_lyric_track().lines
+        if 0 <= row < len(lines):
+            line = lines[row]
+            self.timeline.select_line(line.id)
+            self.timeline.set_playhead(line.start_ms)
+            self._update_inspector()
+        dialog.accept()
 
     def _on_align_failed(self, message: str) -> None:
         self._close_align_progress()
