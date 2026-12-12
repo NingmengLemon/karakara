@@ -95,6 +95,7 @@ def test_load_project_keeps_track_name(qapp: QApplication, tmp_path: Path) -> No
         "Reference",
     ]
     assert len(window.player.tracks) == 2
+    assert window.player.position_ms() == 0.0
     window.history.mark_saved()
     window.close()
 

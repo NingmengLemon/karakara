@@ -715,6 +715,7 @@ class MainWindow(QMainWindow):
                 continue
             self._apply_audio(audio, track_id=track.id, mark_dirty=False, rename=False)
         self._refresh_all()
+        self.seek(0.0)
 
     def open_audio(self) -> None:
         # 打开音频不会清掉歌词；即使歌词有未保存修改，也不该在这里打断。

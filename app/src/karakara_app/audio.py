@@ -184,15 +184,16 @@ class MultiAudioPlayer:
         new_tracks = {track.track_id: track for track in tracks}
         if not new_tracks:
             self.close()
-            self._tracks = {}
-            self._prepared = {}
-            self._rate = None
-            self._duration_frames = 0
+            with self._lock:
+                self._tracks = {}
+                self._prepared = {}
+                self._rate = None
+                self._duration_frames = 0
             return
         rate = next(iter(new_tracks.values())).audio.sample_rate
-        rate_changed = rate != self._rate
+        old_rate = self._rate
+        rate_changed = rate != old_rate
         old_tracks = self._tracks
-        self._tracks = new_tracks
         prepared: dict[str, NDArray[np.float32]] = {}
         for track_id, track in new_tracks.items():
             old = old_tracks.get(track_id)
@@ -205,15 +206,31 @@ class MultiAudioPlayer:
                 prepared[track_id] = self._prepared[track_id]
             else:
                 prepared[track_id] = _stereo_at_rate(track.audio, rate)
-        self._prepared = prepared
-        self._rate = rate
-        self._duration_frames = max(
+        duration_frames = max(
             (
                 int(track.offset_ms / 1000.0 * rate) + len(prepared[track_id])
                 for track_id, track in new_tracks.items()
             ),
             default=0,
         )
+
+        # 采样率变化后旧流不能继续按新状态跑：先停流，再在锁内一次性换状态。
+        old_stream = self._stream
+        if rate_changed and old_stream is not None:
+            self._stream = None
+            try:
+                old_stream.stop()
+                old_stream.close()
+            except Exception:  # noqa: BLE001
+                pass
+        with self._lock:
+            if rate_changed and old_rate:
+                self._frame = int(self._frame * rate / old_rate)
+            self._tracks = new_tracks
+            self._prepared = prepared
+            self._rate = rate
+            self._duration_frames = duration_frames
+            self._frame = min(self._frame, self._duration_frames)
         if rate_changed or self._stream is None:
             self._reopen()
 
@@ -276,6 +293,10 @@ class MultiAudioPlayer:
             self.available = False
             self.error = repr(exc)
             self._stream = None
+            with self._lock:
+                # 打不开设备时不能留下一个「仍在播放」的假状态；否则下次换到
+                # 可用设备时，callback 会自动从旧位置开始播。
+                self._playing = False
 
     def _callback(self, outdata, frames, time_info, status) -> None:  # noqa: ANN001
         del time_info, status
@@ -358,6 +379,7 @@ class MultiAudioPlayer:
         self._stream = None
         with self._lock:
             self._playing = False
+            self._frame = 0
         if stream is not None:
             try:
                 stream.stop()

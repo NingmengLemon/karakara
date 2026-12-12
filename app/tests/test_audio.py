@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+import pytest
 from karakara_app.audio import (
     AudioData,
     MultiAudioPlayer,
@@ -74,3 +75,48 @@ def test_stereo_at_rate_handles_mono_and_resampling() -> None:
     assert prepared.shape[1] == 2
     assert prepared.shape[0] == 8
     assert np.allclose(prepared[:, 0], prepared[:, 1])
+
+
+def test_set_tracks_rescales_position_on_rate_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    player = MultiAudioPlayer()
+    monkeypatch.setattr(player, "_reopen", lambda: None)
+    old = PlaybackTrack("a", _audio(np.zeros((100, 2)), rate=10))
+    player.set_tracks([old])
+    player._frame = 20
+
+    new = PlaybackTrack("a", _audio(np.zeros((100, 2)), rate=20))
+    player.set_tracks([new])
+
+    assert player._frame == 40
+
+
+def test_failed_reopen_does_not_leave_player_playing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    player = MultiAudioPlayer()
+    player._tracks = {"a": PlaybackTrack("a", _audio(np.zeros((100, 2)), rate=10))}
+    player._prepared = {"a": np.zeros((100, 2), dtype=np.float32)}
+    player._rate = 10
+    player._duration_frames = 100
+    player._playing = True
+    monkeypatch.setattr(player, "_device_settings", lambda: (None, False))
+    monkeypatch.setattr(
+        "karakara_app.audio.sd.OutputStream",
+        lambda **_kwargs: (_ for _ in ()).throw(RuntimeError("no device")),
+    )
+
+    player._reopen()
+
+    assert not player.available
+    assert not player.is_playing
+
+
+def test_close_resets_position() -> None:
+    player = MultiAudioPlayer()
+    player._frame = 123
+
+    player.close()
+
+    assert player.position_ms() == 0.0
