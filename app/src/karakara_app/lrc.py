@@ -105,6 +105,47 @@ def _tokens_to_words(
     return words
 
 
+def _normalise_imported_words(
+    words: list[Word],
+    *,
+    line_start: float,
+    line_end: float,
+) -> tuple[list[Word], float]:
+    """把导入的词修到可导出的形状：合并零长度、扩展行尾、夹到行内。
+
+    解析器对重复/乱序时间标签会产出 ``start == end`` 或越过行尾的 token；如果原样
+    放进工程，``validate_project`` 会让这份刚导入的 LRC 立刻无法导出或对齐。这里
+    只做**保文本**的修复：零长度词的文本并进相邻词，行尾扩到最后一个词的结束，
+    词起点夹到行起点。
+    """
+    merged: list[Word] = []
+    leading_text = ""
+    for word in words:
+        if word.end_ms <= word.start_ms:
+            if merged:
+                merged[-1].text += word.text
+                merged[-1].end_ms = max(merged[-1].end_ms, word.end_ms)
+            else:
+                leading_text += word.text
+            continue
+        if leading_text:
+            word.text = leading_text + word.text
+            leading_text = ""
+        merged.append(word)
+
+    if not merged:
+        # 整行都是零长度 token：保留行级文本，导出时不会伪造词级时间。
+        return [], max(line_end, line_start + 1.0)
+
+    for word in merged:
+        word.start_ms = max(word.start_ms, line_start)
+        word.end_ms = max(word.end_ms, word.start_ms)
+    effective_end = max(line_end, max(word.end_ms for word in merged))
+    if effective_end <= line_start:
+        effective_end = line_start + 1.0
+    return merged, effective_end
+
+
 def import_lrc(path: str | Path) -> LrcImport:
     source = Path(path)
     lyrics = loads(_read_text(source))
@@ -126,6 +167,13 @@ def import_lrc(path: str | Path) -> LrcImport:
         tokens = list(line.content)
         has_word_times = any(token.start is not None for token in tokens)
         words = _tokens_to_words(tokens, start, end)
+        if words:
+            words, end = _normalise_imported_words(
+                words, line_start=start, line_end=end
+            )
+        if end <= start:
+            end = start + 1.0
+            end_explicit = False
         if not has_word_times and len(tokens) > 1:
             result.warnings.append(f"第 {index + 1} 行有多个 token 但没有词级时间")
 

@@ -119,6 +119,26 @@ def test_export_rejects_words_outside_line() -> None:
         serialize_lrc(project)
 
 
+def test_import_repairs_zero_length_and_out_of_line_words(tmp_path: Path) -> None:
+    """导入不能被自身的导出校验拒绝：零长度与越行尾的词要在导入时修好。"""
+    cases = {
+        "overlap": "[00:01.000]a[00:01.500]b[00:03.000]c\n",
+        "zero": "[00:01.000]a[00:01.000]b[00:02.000]c\n",
+    }
+    for name, text in cases.items():
+        path = tmp_path / f"{name}.lrc"
+        path.write_text(text, encoding="utf-8")
+        imported = import_lrc(path)
+        project = Project.empty(name)
+        apply_import(project, imported)
+
+        exported = serialize_lrc(project)
+
+        parsed = loads(exported)
+        assert len(parsed) == 1
+        assert parsed[0].text == "abc"
+
+
 def test_write_lrc_keeps_backup(tmp_path: Path) -> None:
     imported = import_lrc(SAMPLE)
     project = Project.empty()
