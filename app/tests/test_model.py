@@ -50,6 +50,34 @@ def test_project_save_load_roundtrip(tmp_path: Path) -> None:
     assert loaded.lyric_tracks[0].lines[0].text == "hello"
 
 
+def test_project_save_failure_keeps_the_original_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _line = _project()
+    target = project.save(tmp_path / "project.json")
+    original = target.read_bytes()
+    project.title = "changed"
+
+    def fail_replace(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("karakara_app.model.os.replace", fail_replace)
+
+    with pytest.raises(OSError, match="disk full"):
+        project.save(target)
+
+    assert target.read_bytes() == original
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_project_load_rejects_corrupt_json(tmp_path: Path) -> None:
+    target = tmp_path / "project.json"
+    target.write_text("{", encoding="utf-8")
+
+    with pytest.raises(ValueError):
+        Project.load(target)
+
+
 def test_project_from_dict_rejects_non_project_json() -> None:
     with pytest.raises(ValueError, match="schema_version"):
         Project.from_dict({})
