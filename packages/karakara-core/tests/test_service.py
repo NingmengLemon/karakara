@@ -203,6 +203,21 @@ def test_only_lines_aligns_selected_lines_and_preserves_others() -> None:
     )
 
 
+def test_only_lines_keeps_unselected_times_when_offset_is_set() -> None:
+    audio = np.ones((2, 100), dtype=np.float32)
+    lyrics = Lyrics.loads("[00:01.00]A\n[00:02.00]B\n[00:03.00]C\n")
+    service, aligner, _separator = _service(audio, lambda text: _words((text, 0, 100)))
+
+    result = service.align(
+        "ignored.wav",
+        lyrics,
+        options=_options(only_lines=(1,), offset_ms=500.0),
+    )
+
+    assert aligner.received_texts == ["B"]
+    assert [line.start for line in result.lyrics] == [1_000, 2_500, 3_000]
+
+
 def test_only_lines_rejects_out_of_range() -> None:
     audio = np.ones((2, 100), dtype=np.float32)
     lyrics = Lyrics.loads("[00:01.00]A\n")

@@ -317,6 +317,16 @@ class KaraokeService:
                     f"only_lines 越界: {invalid}（共 {total_lines} 行）"
                 )
             selected_lines = set(options.only_lines)
+        # 只重对齐部分行时，未选中的行必须保持原来的时间；全局偏移只作用于选中的行。
+        preserved_unselected = (
+            {
+                index: _preserved_line(line)
+                for index, line in enumerate(working_lyrics)
+                if index not in selected_lines
+            }
+            if selected_lines is not None
+            else {}
+        )
         dumper = AudioDumper(options.dump_dir)
         line_reports: list[LineReport] = []
         run_warnings: list[str] = []
@@ -488,7 +498,7 @@ class KaraokeService:
             check_cancel(STAGE_ALIGNING)
             text = line.text
             if selected_lines is not None and index not in selected_lines:
-                output = _preserved_line(line)
+                output = preserved_unselected.get(index) or _preserved_line(line)
                 result.append(output)
                 finish_line(index, text, output, "preserved", "not-selected")
                 continue
