@@ -139,6 +139,31 @@ def test_import_repairs_zero_length_and_out_of_line_words(tmp_path: Path) -> Non
         assert parsed[0].text == "abc"
 
 
+def test_export_validates_only_the_target_track() -> None:
+    project = Project.empty("tracks")
+    first = project.ensure_lyric_track()
+    first.lines = [
+        LyricLine(
+            new_id("line"),
+            "bad",
+            0,
+            1_000,
+            words=[Word(new_id("word"), "bad", 0, 2_000)],
+        )
+    ]
+    second = LyricTrack(id=new_id("track"), name="Second")
+    second.lines = [LyricLine(new_id("line"), "good", 1_000, 2_000)]
+    project.lyric_tracks.append(second)
+
+    exported = serialize_lrc(project, track_id=second.id)
+
+    assert "good" in exported
+    with pytest.raises(ValueError, match="轨道 1"):
+        serialize_lrc(project, track_id=first.id)
+    with pytest.raises(ValueError, match="歌词轨不存在"):
+        serialize_lrc(project, track_id="missing")
+
+
 def test_write_lrc_keeps_backup(tmp_path: Path) -> None:
     imported = import_lrc(SAMPLE)
     project = Project.empty()

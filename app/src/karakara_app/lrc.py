@@ -201,8 +201,11 @@ def apply_import(
     track_name: str = "Lyrics",
     track_id: str | None = None,
 ) -> LyricTrack:
-    track = project.find_track(track_id) if track_id is not None else None
-    if track is None:
+    if track_id is not None:
+        track = project.find_track(track_id)
+        if track is None:
+            raise ValueError(f"歌词轨不存在: {track_id}")
+    else:
         track = project.ensure_lyric_track()
     track.name = track_name
     track.lines = imported.lines
@@ -283,9 +286,21 @@ def export_lyric_tracks(
     return written
 
 
-def validate_project(project: Project) -> None:
-    """导出前检查行/词时间；越界时拒绝写出，避免 llp 静默丢词级标签。"""
-    for track_index, track in enumerate(project.lyric_tracks):
+def validate_project(project: Project, *, track_id: str | None = None) -> None:
+    """检查行/词时间；``track_id`` 给定时只检查那一轨。
+
+    导出与对齐都是针对**一条**歌词轨的操作，不能因为另一条轨里有一个坏词就拒绝
+    当前轨。``track_id`` 为 ``None`` 时检查全部轨道（工程级自检）。
+    """
+    if track_id is None:
+        tracks = list(project.lyric_tracks)
+    else:
+        target = project.find_track(track_id)
+        if target is None:
+            raise ValueError(f"歌词轨不存在: {track_id}")
+        tracks = [target]
+    for track in tracks:
+        track_index = project.lyric_tracks.index(track)
         for line_index, line in enumerate(track.lines):
             where = f"轨道 {track_index + 1} 第 {line_index + 1} 行"
             if line.start_ms < 0 or line.end_ms <= line.start_ms:
@@ -304,10 +319,13 @@ def validate_project(project: Project) -> None:
 
 
 def project_to_lyrics(project: Project, *, track_id: str | None = None) -> Lyrics:
-    validate_project(project)
-    track = project.find_track(track_id) if track_id is not None else None
-    if track is None:
+    if track_id is not None:
+        track = project.find_track(track_id)
+        if track is None:
+            raise ValueError(f"歌词轨不存在: {track_id}")
+    else:
         track = project.ensure_lyric_track()
+    validate_project(project, track_id=track.id)
     lyrics = Lyrics(
         metadata={str(key): str(value) for key, value in project.metadata.items()}
     )
