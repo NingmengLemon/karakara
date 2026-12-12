@@ -606,6 +606,26 @@ def _merge_zero_length_tokens(
     return merged
 
 
+def _word_positions_are_sane(words: list[AlignedWord], *, segment_ms: float) -> bool:
+    """对齐器返回的边界必须非负、有序、落在本段内。
+
+    单行失败可以降级为保留原样，但不能把反向或越界的边界写进产物：行尾是按最后一个
+    单元算的，乱序会让行尾比首个单元还早，播放器随后丢掉越界的词级标签。
+    """
+    previous_start = 0.0
+    for word in words:
+        position = word.position
+        if position is None:
+            continue
+        start, end = position
+        if start < 0 or end < start or start < previous_start:
+            return False
+        if end > segment_ms + 1.0:
+            return False
+        previous_start = start
+    return True
+
+
 def _align_line(
     line: LyricLine,
     text: str,
@@ -645,6 +665,14 @@ def _align_line(
         )
     except Exception as exc:  # noqa: BLE001 - 见 docstring：逐行降级是设计行为
         logger.error(f"Error occurred while aligning line {index}: {exc}")
+        return None, ZeroLengthStats()
+
+    segment_ms = audio_piece.shape[-1] / sample_rate * 1000
+    if not _word_positions_are_sane(words, segment_ms=segment_ms):
+        logger.warning(
+            f"Line {index}: aligner returned non-monotonic or out-of-range "
+            f"positions for a {segment_ms:.0f}ms segment; preserving original"
+        )
         return None, ZeroLengthStats()
 
     stats = count_zero_length(words)
