@@ -9,7 +9,9 @@ requires-python = "==3.12.*"
 dependencies = ["karakara", "karakara-gui", "karakara-runtime"]
 
 [tool.uv.workspace]
-members = ["packages/*"]
+# 明确列出**一起开发**的三个成员，不用 `packages/*`：`packages/karakara-engine`
+# 与 `app/` 都是独立 project（各自 lock 与 .venv），不是 workspace 成员。
+members = ["packages/karakara", "packages/karakara-gui", "packages/karakara-runtime"]
 
 [tool.uv.sources]
 karakara = { workspace = true }
@@ -86,6 +88,9 @@ exclude = [
     "workers",
     # app 是独立的 PySide6 uv project，PySide6 不在根环境里；类型检查在 app 自己的环境里跑。
     "app",
+    # engine 是独立的 FastAPI uv project，fastapi/uvicorn 不在根环境里；
+    # 类型检查在 packages/karakara-engine 自己的环境里跑。
+    "packages/karakara-engine",
 ]
 
 

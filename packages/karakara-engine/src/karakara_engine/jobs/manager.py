@@ -1,0 +1,330 @@
+"""内存 job 表、并发上限、TTL 与取消。
+
+engine 是无状态的：job 表只是短生命周期的执行状态，进程重启后旧 job 可以丢，app
+需要重新提交。默认并发 1（GPU 分离/对齐会抢显存），queued + running 超过上限直接
+拒绝，不无限排队；每个 job 一个独立临时目录，结束后按 TTL 清理。
+"""
+
+from __future__ import annotations
+
+import shutil
+import tempfile
+import threading
+import uuid
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Protocol
+
+from karakara.errors import Cancelled
+from karakara.reports import ProgressCallback, ProgressEvent
+
+from karakara_engine.config import (
+    DEFAULT_CONCURRENCY,
+    DEFAULT_JOB_TTL_S,
+    DEFAULT_MAX_ACTIVE_JOBS,
+)
+from karakara_engine.errors import JobFailure, failure_from_exception
+from karakara_engine.jobs.models import (
+    TERMINAL_STATUSES,
+    AlignJobInput,
+    Job,
+    JobOutcome,
+)
+from karakara_engine.schemas import JobErrorState, JobProgress, JobState
+
+
+class JobQueueFull(RuntimeError):
+    """queued + running 的 job 已达到上限。"""
+
+
+class JobRunner(Protocol):
+    """manager 只要求 runner 同步跑完一个 job 或抛异常。"""
+
+    def run(self, job: Job, progress: ProgressCallback) -> JobOutcome: ...
+
+
+class JobManager:
+    """线程池式的最小 job manager。
+
+    ``runner.run`` 在独立线程里同步执行；进度通过回调写回 job 状态。Semaphore 控制
+    实际并发，排队中的 job 仍可被取消（线程在等待许可时会轮询取消 token）。
+    """
+
+    def __init__(
+        self,
+        *,
+        runner: JobRunner,
+        concurrency: int = DEFAULT_CONCURRENCY,
+        job_ttl_s: float = DEFAULT_JOB_TTL_S,
+        max_active_jobs: int = DEFAULT_MAX_ACTIVE_JOBS,
+        temp_dir: Path | None = None,
+    ) -> None:
+        if concurrency < 1:
+            raise ValueError("concurrency must be >= 1")
+        if max_active_jobs < 1:
+            raise ValueError("max_active_jobs must be >= 1")
+        if job_ttl_s < 0:
+            raise ValueError("job_ttl_s must be >= 0")
+        self._runner = runner
+        self._semaphore = threading.Semaphore(concurrency)
+        self._job_ttl_s = job_ttl_s
+        self._max_active_jobs = max_active_jobs
+        self._temp_dir = temp_dir or (Path(tempfile.gettempdir()) / "karakara-engine")
+        self._temp_dir.mkdir(parents=True, exist_ok=True)
+        self._jobs: dict[str, Job] = {}
+        self._lock = threading.Lock()
+
+    # -- 提交 -------------------------------------------------------------
+
+    def new_work_dir(self) -> tuple[str, Path]:
+        """生成 job_id 与独立临时目录；目录已创建。"""
+        job_id = uuid.uuid4().hex
+        work_dir = self._temp_dir / job_id
+        work_dir.mkdir(parents=True, exist_ok=False)
+        return job_id, work_dir
+
+    def ensure_capacity(self) -> None:
+        """在接收上传前先快速检查一次队列上限。
+
+        Raises:
+            JobQueueFull: queued + running 已达 ``max_active_jobs``。
+        """
+        with self._lock:
+            self._cleanup_locked()
+            self._ensure_capacity_locked()
+
+    def submit(
+        self,
+        *,
+        job_id: str,
+        work_dir: Path,
+        payload: AlignJobInput,
+        kind: str = "align",
+    ) -> JobState:
+        """登记 job 并立即返回 queued 状态；真正执行在后台线程。
+
+        Raises:
+            JobQueueFull: 并发队列已满。
+        """
+        with self._lock:
+            self._cleanup_locked()
+            self._ensure_capacity_locked()
+            job = Job(
+                job_id=job_id,
+                kind=kind,
+                payload=payload,
+                work_dir=work_dir,
+            )
+            self._jobs[job_id] = job
+            state = self._state_locked(job)
+            threading.Thread(
+                target=self._execute,
+                args=(job,),
+                name=f"karakara-job-{job_id[:8]}",
+                daemon=True,
+            ).start()
+            return state
+
+    def discard_work_dir(self, work_dir: Path) -> None:
+        """提交失败时清掉已经落盘的上传；不抛异常。"""
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+    # -- 查询 / 取消 ------------------------------------------------------
+
+    def get(self, job_id: str) -> JobState | None:
+        """返回 job 状态；不存在或已过 TTL 时 ``None``。"""
+        with self._lock:
+            self._cleanup_locked()
+            job = self._jobs.get(job_id)
+            return None if job is None else self._state_locked(job)
+
+    def get_with_revision(self, job_id: str) -> tuple[JobState, int] | None:
+        """状态 + 内部 revision；SSE 用它去重。"""
+        with self._lock:
+            self._cleanup_locked()
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            return self._state_locked(job), job.revision
+
+    def cancel(self, job_id: str) -> JobState | None:
+        """请求取消；queued job 立即转 cancelled，running job 只设 token。"""
+        with self._lock:
+            self._cleanup_locked()
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            if job.status in TERMINAL_STATUSES:
+                return self._state_locked(job)
+
+            job.cancel.cancel()
+            if job.status == "queued":
+                self._mark_cancelled_locked(job, "cancelled before start")
+            else:
+                job.message = "cancellation requested"
+                job.revision += 1
+            return self._state_locked(job)
+
+    def result(self, job_id: str) -> dict[str, object] | None:
+        """成功 job 的结果 payload；不存在/未完成时为 ``None``。"""
+        with self._lock:
+            self._cleanup_locked()
+            job = self._jobs.get(job_id)
+            return None if job is None else job.result
+
+    def artifact(self, job_id: str, name: str) -> Path | None:
+        """已登记且仍存在的 artifact 路径。"""
+        with self._lock:
+            self._cleanup_locked()
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            path = job.artifacts.get(name)
+            if path is None or not path.is_file():
+                return None
+            return path
+
+    def cleanup_expired(self, now: datetime | None = None) -> list[str]:
+        """删除超过 TTL 的已完成 job 与临时目录，返回被删的 job_id。"""
+        with self._lock:
+            return self._cleanup_locked(now)
+
+    @property
+    def active_count(self) -> int:
+        """queued + running 的 job 数（测试与运维观察用）。"""
+        with self._lock:
+            return self._active_locked()
+
+    # -- 内部 -------------------------------------------------------------
+
+    def _now(self) -> datetime:
+        return datetime.now(UTC)
+
+    def _active_locked(self) -> int:
+        return sum(
+            1 for job in self._jobs.values() if job.status not in TERMINAL_STATUSES
+        )
+
+    def _ensure_capacity_locked(self) -> None:
+        if self._active_locked() >= self._max_active_jobs:
+            raise JobQueueFull(
+                f"engine 的并发队列已满（{self._max_active_jobs} 个 queued/running job）"
+            )
+
+    def _cleanup_locked(self, now: datetime | None = None) -> list[str]:
+        current = self._now() if now is None else now
+        expired = [
+            job_id
+            for job_id, job in self._jobs.items()
+            if job.finished_at is not None
+            and (current - job.finished_at).total_seconds() >= self._job_ttl_s
+        ]
+        for job_id in expired:
+            job = self._jobs.pop(job_id)
+            shutil.rmtree(job.work_dir, ignore_errors=True)
+        return expired
+
+    def _state_locked(self, job: Job) -> JobState:
+        error = (
+            None
+            if job.error is None
+            else JobErrorState(
+                code=job.error.code,
+                message=job.error.message,
+                detail=job.error.detail,
+                remediation=job.error.remediation,
+                report=job.error.report,
+            )
+        )
+        return JobState(
+            job_id=job.job_id,
+            kind=job.kind,
+            status=job.status,
+            stage=job.stage,
+            progress=JobProgress(current=job.current, total=job.total),
+            message=job.message,
+            created_at=job.created_at,
+            finished_at=job.finished_at,
+            error=error,
+        )
+
+    def _mark_cancelled_locked(self, job: Job, message: str) -> None:
+        if job.status in TERMINAL_STATUSES:
+            return
+        job.status = "cancelled"
+        job.stage = "cancelled"
+        job.message = message
+        job.error = JobFailure(
+            code="cancelled",
+            message=message,
+            remediation="需要结果请重新提交 job。",
+        )
+        job.finished_at = self._now()
+        job.revision += 1
+
+    def _mark_failed_locked(self, job: Job, failure: JobFailure) -> None:
+        if job.status in TERMINAL_STATUSES:
+            return
+        job.status = "failed"
+        job.stage = "failed"
+        job.message = failure.message
+        job.error = failure
+        job.finished_at = self._now()
+        job.revision += 1
+
+    def _on_progress(self, job: Job, event: ProgressEvent) -> None:
+        with self._lock:
+            if job.status != "running":
+                return
+            job.stage = event.stage
+            job.current = event.current
+            job.total = event.total
+            job.message = event.message
+            job.revision += 1
+
+    def _execute(self, job: Job) -> None:
+        acquired = False
+        try:
+            while not job.cancel.is_cancelled():
+                if self._semaphore.acquire(timeout=0.05):
+                    acquired = True
+                    break
+            if job.cancel.is_cancelled():
+                with self._lock:
+                    self._mark_cancelled_locked(job, "cancelled before start")
+                return
+
+            with self._lock:
+                if job.status != "queued":
+                    return
+                job.status = "running"
+                job.stage = "starting"
+                job.message = "starting align job"
+                job.started_at = self._now()
+                job.revision += 1
+
+            try:
+                outcome = self._runner.run(
+                    job,
+                    lambda event: self._on_progress(job, event),
+                )
+            except Cancelled as exc:
+                with self._lock:
+                    self._mark_cancelled_locked(job, str(exc) or "cancelled")
+            except Exception as exc:  # noqa: BLE001 - job 边界必须兜住所有异常
+                with self._lock:
+                    self._mark_failed_locked(job, failure_from_exception(exc))
+            else:
+                with self._lock:
+                    if job.status in TERMINAL_STATUSES:
+                        return
+                    job.status = "succeeded"
+                    job.stage = "done"
+                    job.message = "align finished"
+                    job.result = outcome.result
+                    job.artifacts = outcome.artifacts
+                    job.finished_at = self._now()
+                    job.revision += 1
+        finally:
+            if acquired:
+                self._semaphore.release()

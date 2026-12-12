@@ -53,8 +53,12 @@
 - **app 只接了进程内 core，没有 engine/远程模式。** 当前可以在 app 里手动打行级轴、
   调 aligner 做分离/对齐，并查看逐行报告表格；失败报告不会保存，逐词生成仍受 core
   的“没有词级时间就报错”约束。见 [app/README.md](../../app/README.md)。
+- **engine 只有 align 相关 job API。** `separate` / `analyze` / `only_lines`、工程持久化
+  与数据库都还没有实现；取消是协作式的，分离 worker 或对齐服务卡在模型推理里时不做强杀。
+  job 表在内存里，重启或 TTL 过期后旧 job 会丢。见
+  [engine README](../../packages/karakara-engine/README.md)。
 - **没有 CI。** `ruff` / `ty` / `pytest` 都配好了，一次跑完用 `just check`（它调
-  `scripts/check_all.py`，覆盖 6 个环境共 14 步），但仓库里没有 workflow，
+  `scripts/check_all.py`，覆盖 7 个环境共 16 步），但仓库里没有 workflow，
   所以每次都得手动触发。
 - **`samples/` 下有音频二进制入库**（约 19MB），版权归各自的原始创作者所有。
 - **`audio-separator` 后端的模型清单查询要联网**：`--list-models` 需要访问

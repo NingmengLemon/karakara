@@ -1,0 +1,38 @@
+[project]
+name = "karakara-engine"
+version = "0.1.0"
+description = "karakara 的无状态 HTTP 后端：把 core 的对齐能力暴露成 job API"
+requires-python = "==3.12.*"
+dependencies = [
+    "fastapi>=0.135.3",
+    "karakara",
+    "karakara-runtime",
+    "pydantic>=2.12.4",
+    "python-multipart>=0.0.20",
+    "uvicorn>=0.35.0",
+]
+
+[project.scripts]
+karakara-engine = "karakara_engine.__main__:main"
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28",
+    "pytest>=8.4.2",
+    "ty>=0.0.80",
+]
+
+[tool.uv.sources]
+karakara = { path = "../karakara", editable = true }
+karakara-runtime = { path = "../karakara-runtime", editable = true }
+
+[tool.uv]
+# 不是 workspace 成员：engine 是 app 的后端进程，自己有 lock 与 .venv，
+# 与根环境分开升级。见 docs/current/environments.md。
+package = true
+# 与仓库根同一个理由：`uv lock` 默认按所有平台解一遍，本项目只在 Windows 上跑。
+environments = ["sys_platform == \"win32\""]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

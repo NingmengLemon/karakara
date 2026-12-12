@@ -1,0 +1,135 @@
+"""``POST /v1/align``：接收 multipart、预检选项、登记 job 后立即返回 202。"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, Form, UploadFile, status
+from karakara.utils.lrc import Lyrics, load_lyrics
+
+from karakara_engine.app.dependencies import get_job_manager
+from karakara_engine.errors import ApiError
+from karakara_engine.jobs.manager import JobManager, JobQueueFull
+from karakara_engine.jobs.models import AlignJobInput
+from karakara_engine.options import parse_align_options, validate_align_options
+from karakara_engine.schemas import JobState
+
+router = APIRouter(tags=["align"])
+
+#: 上传分块大小：不把整首音频读进内存。
+_UPLOAD_CHUNK_BYTES = 1024 * 1024
+
+#: 文件名里不允许出现的字符（Windows 的保留字符 + 控制字符）。
+_UNSAFE_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+
+
+def safe_upload_filename(filename: str | None) -> str:
+    """把客户端文件名收敛成一个安全的 basename。
+
+    只保留路径最后一段、替换保留字符、限制长度；空名退回 ``audio.bin``。扩展名
+    保留，方便下游按容器识别。目录穿越在这里不会发生：目标目录由 engine 决定。
+    """
+    name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    name = _UNSAFE_FILENAME.sub("_", name).strip(" .")
+    if not name:
+        return "audio.bin"
+    suffix = Path(name).suffix[:16]
+    stem = Path(name).stem[:80] or "audio"
+    return f"{stem}{suffix}"
+
+
+async def _save_upload(audio: UploadFile, work_dir: Path) -> Path:
+    """把上传流式写到 job 临时目录，返回落盘路径。"""
+    destination = work_dir / safe_upload_filename(audio.filename)
+    with destination.open("wb") as sink:
+        while chunk := await audio.read(_UPLOAD_CHUNK_BYTES):
+            sink.write(chunk)
+    if destination.stat().st_size == 0:
+        raise ApiError(
+            422,
+            "invalid_audio",
+            "audio 是空文件",
+            detail=str(destination.name),
+            remediation="上传一个可读的音频文件（WAV/FLAC/MP3 等）。",
+        )
+    return destination
+
+
+def _parse_lyrics(lyrics: str, work_dir: Path) -> Lyrics:
+    """把 LRC 文本落盘并交给 core 的解析器；失败时抛 422。"""
+    if not lyrics.strip():
+        raise ApiError(
+            422,
+            "invalid_lyrics",
+            "lyrics 为空",
+            remediation="传完整的行级 LRC 文本。",
+        )
+    lyrics_path = work_dir / "input.lrc"
+    lyrics_path.write_text(lyrics, encoding="utf-8")
+    try:
+        return load_lyrics(lyrics_path)
+    except Exception as exc:
+        raise ApiError(
+            422,
+            "invalid_lyrics",
+            "lyrics 不是可解析的 LRC 文本",
+            detail=f"{type(exc).__name__}: {exc}",
+            remediation="检查 LRC 的行标签与编码，确保是 UTF-8 文本。",
+        ) from exc
+
+
+@router.post(
+    "/align",
+    status_code=status.HTTP_202_ACCEPTED,
+    response_model=JobState,
+)
+async def submit_align(
+    audio: Annotated[UploadFile, File(description="源音频文件")],
+    lyrics: Annotated[str, Form(description="完整行级 LRC 文本")],
+    manager: Annotated[JobManager, Depends(get_job_manager)],
+    options: Annotated[str, Form(description="AlignOptionsModel 的 JSON")] = "{}",
+) -> JobState:
+    """提交一次对齐 job；返回 202 与 queued 状态，不阻塞到完成。"""
+    options_model = parse_align_options(options)
+    validate_align_options(options_model)
+
+    try:
+        manager.ensure_capacity()
+    except JobQueueFull as exc:
+        raise ApiError(
+            429,
+            "queue_full",
+            str(exc),
+            remediation="等正在运行的 job 结束或调大 KARAKARA_MAX_ACTIVE_JOBS。",
+        ) from exc
+
+    job_id, work_dir = manager.new_work_dir()
+    submitted = False
+    try:
+        audio_path = await _save_upload(audio, work_dir)
+        parsed_lyrics = _parse_lyrics(lyrics, work_dir)
+        payload = AlignJobInput(
+            audio_path=audio_path,
+            lyrics=parsed_lyrics,
+            options=options_model,
+        )
+        try:
+            state = manager.submit(
+                job_id=job_id,
+                work_dir=work_dir,
+                payload=payload,
+            )
+        except JobQueueFull as exc:
+            raise ApiError(
+                429,
+                "queue_full",
+                str(exc),
+                remediation="等正在运行的 job 结束或调大 KARAKARA_MAX_ACTIVE_JOBS。",
+            ) from exc
+        submitted = True
+        return state
+    finally:
+        if not submitted:
+            manager.discard_work_dir(work_dir)

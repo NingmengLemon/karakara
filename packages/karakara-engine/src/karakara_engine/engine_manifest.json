@@ -1,0 +1,19 @@
+{
+  "name": "karakara-engine",
+  "version": "0.1.0",
+  "api_version": "v1",
+  "port": 8790,
+  "capabilities": [
+    "align",
+    "jobs",
+    "sse",
+    "cancel",
+    "artifacts"
+  ],
+  "defaults": {
+    "aligner_backend": "hfa",
+    "separator_backend": "demucs",
+    "concurrency": 1,
+    "job_ttl_s": 1800
+  }
+}
