@@ -41,6 +41,7 @@ from karakara_app.model import (
     TrackKind,
     Word,
 )
+from karakara_app.preferences import Preferences
 from karakara_app.theme import (
     BG,
     BUTTON_ACTIVE,
@@ -69,15 +70,10 @@ TRACK_BUTTON_H = 18.0
 EDGE_PX = 6.0
 PLAYHEAD_HIT_PX = 8.0
 HIT_TOLERANCE_MS = 2.0
-WORD_LOD_MS_PER_PX = 40.0
 RULER_MIN_LABEL_SPACING_PX = 90.0
 WAVEFORM_MIN_STEP_MS_PER_PX = 4.0
-AUTO_PAGE_ANCHOR_RATIO = 0.35
 LINE_LABEL_MIN_WIDTH_PX = 50.0
 WORD_LABEL_MIN_WIDTH_PX = 28.0
-MIN_SPAN_MS = 100.0
-#: 时间轴右侧留出的编辑余量，让最后一行/最后一段音频的尾部还能继续拖长。
-VIEW_TAIL_MS = 5_000.0
 
 SelectionKind = Literal["line", "word"]
 Edge = Literal["start", "end", "body"]
@@ -155,8 +151,15 @@ class TimelineWidget(QWidget):
         self.history = history
         self.audio = audio
         self.audios: dict[str, AudioData] = {}
+        self.preferences = Preferences()
+        self.auto_page_anchor = self.preferences.auto_page_anchor
+        self.view_tail_ms = self.preferences.view_tail_ms
+        self.min_span_ms = self.preferences.min_span_ms
+        self.word_lod_ms_per_px = self.preferences.word_lod_ms_per_px
         self.view_start_ms = 0.0
-        self.view_end_ms = max(project.duration_ms() + VIEW_TAIL_MS, MIN_SPAN_MS)
+        self.view_end_ms = max(
+            project.duration_ms() + self.view_tail_ms, self.min_span_ms
+        )
         self.playhead_ms = 0.0
         self.selected_line_id: str | None = None
         self.selected_word_id: str | None = None
@@ -218,8 +221,18 @@ class TimelineWidget(QWidget):
         self._clamp_active_track()
         self.update()
 
+    def set_preferences(self, preferences: Preferences) -> None:
+        self.preferences = preferences
+        self.auto_page_anchor = preferences.auto_page_anchor
+        self.view_tail_ms = preferences.view_tail_ms
+        self.min_span_ms = preferences.min_span_ms
+        self.word_lod_ms_per_px = preferences.word_lod_ms_per_px
+        if self.view_end_ms - self.view_start_ms < self.min_span_ms:
+            self.view_end_ms = self.view_start_ms + self.min_span_ms
+        self.update()
+
     def _view_duration(self) -> float:
-        return max(self.project.duration_ms() + VIEW_TAIL_MS, MIN_SPAN_MS)
+        return max(self.project.duration_ms() + self.view_tail_ms, self.min_span_ms)
 
     def _clamp_active_track(self) -> None:
         """轨道增删/撤销后，按稳定 id 找回活动轨道，再校正索引。"""
@@ -246,7 +259,7 @@ class TimelineWidget(QWidget):
             self.active_track = None
 
     def _span(self) -> float:
-        return max(self.view_end_ms - self.view_start_ms, MIN_SPAN_MS)
+        return max(self.view_end_ms - self.view_start_ms, self.min_span_ms)
 
     def ms_to_x(self, time_ms: float) -> float:
         return HEADER_W + (time_ms - self.view_start_ms) / self._span() * (
@@ -279,7 +292,7 @@ class TimelineWidget(QWidget):
     def zoom_around(self, anchor_ms: float, factor: float) -> None:
         span = self._span()
         duration = self._view_duration()
-        new_span = max(MIN_SPAN_MS, min(duration, span * factor))
+        new_span = max(self.min_span_ms, min(duration, span * factor))
         anchor = max(self.view_start_ms, min(anchor_ms, self.view_end_ms))
         ratio = (anchor - self.view_start_ms) / span
         new_start = anchor - ratio * new_span
@@ -293,7 +306,7 @@ class TimelineWidget(QWidget):
         if ensure_visible and self.view_end_ms > self.view_start_ms:
             if position < self.view_start_ms or position > self.view_end_ms:
                 span = self.view_end_ms - self.view_start_ms
-                self.view_start_ms = max(0.0, position - span * AUTO_PAGE_ANCHOR_RATIO)
+                self.view_start_ms = max(0.0, position - span * self.auto_page_anchor)
                 self.view_end_ms = self.view_start_ms + span
         self.playhead_ms = position
         self.update()
@@ -561,7 +574,7 @@ class TimelineWidget(QWidget):
                 * (self._pan.view_end - self._pan.view_start)
             )
             span = self._pan.view_end - self._pan.view_start
-            duration = max(self.project.duration_ms(), MIN_SPAN_MS)
+            duration = max(self.project.duration_ms(), self.min_span_ms)
             start = max(0.0, min(self._pan.view_start - delta_ms, duration - span))
             self.view_start_ms = start
             self.view_end_ms = start + span
@@ -847,7 +860,7 @@ class TimelineWidget(QWidget):
             if (
                 line.words
                 and self._span() / max(self.width() - HEADER_W, 1.0)
-                <= WORD_LOD_MS_PER_PX
+                <= self.word_lod_ms_per_px
             ):
                 for word in line.words:
                     word_edge = self._edge_at(x, word.start_ms, word.end_ms)
@@ -1149,11 +1162,11 @@ class TimelineWidget(QWidget):
                 flags = int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
                 text_rect = block.adjusted(5, 0, -5, 0)
                 # 行级 LOD 用整块高度；词块出现后只占顶部文字条，避免压到词条。
-                if line.words and ms_per_px <= WORD_LOD_MS_PER_PX:
+                if line.words and ms_per_px <= self.word_lod_ms_per_px:
                     text_rect.setHeight(min(34.0, block.height()))
                 flags |= int(Qt.TextFlag.TextWordWrap)
                 painter.drawText(text_rect, flags, line.text)
-            if ms_per_px <= WORD_LOD_MS_PER_PX:
+            if ms_per_px <= self.word_lod_ms_per_px:
                 for word in line.words:
                     wx1 = self.ms_to_x(word.start_ms)
                     wx2 = max(self.ms_to_x(word.end_ms), wx1 + 1)

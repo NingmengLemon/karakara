@@ -16,7 +16,7 @@ from karakara_app.model import (
     Word,
     new_id,
 )
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QApplication,
@@ -240,6 +240,31 @@ def test_empty_project_closes_without_a_prompt(
     window.close()
 
     assert not asked
+
+
+def test_preferences_apply_live(qapp: QApplication, tmp_path: Path) -> None:
+    from karakara_app.preferences import Preferences
+
+    window = MainWindow(Project.empty())
+    window._settings = QSettings(
+        str(tmp_path / "prefs.ini"), QSettings.Format.IniFormat
+    )
+    preferences = Preferences(
+        auto_page_anchor=0.5,
+        nudge_step_ms=25.0,
+        view_tail_ms=2_000.0,
+        min_span_ms=50.0,
+        word_lod_ms_per_px=30.0,
+    )
+
+    window._apply_preferences(preferences)
+
+    assert window.timeline.auto_page_anchor == 0.5
+    assert window.timeline.min_span_ms == 50.0
+    assert window.btn_minus.text() == "-25ms"
+    assert window.btn_plus.text() == "+25ms"
+    window.history.mark_saved()
+    window.close()
 
 
 def test_inspector_word_buttons_explain_missing_selection(

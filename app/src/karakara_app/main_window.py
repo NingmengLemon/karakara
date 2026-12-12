@@ -81,6 +81,8 @@ from karakara_app.model import (
     split_word,
     touches_lyrics,
 )
+from karakara_app.preferences import Preferences
+from karakara_app.preferences_dialog import PreferencesDialog
 from karakara_app.preview import LyricsPreview
 from karakara_app.report_dialog import ReportDialog
 from karakara_app.theme import (
@@ -100,7 +102,6 @@ from karakara_app.timeline import Selection, TimelineWidget
 from karakara_app.track_properties_dialog import TrackPropertiesDialog
 
 APP_NAME = "karakara"
-NUDGE_STEP_MS = 10.0
 PLAYBACK_TIMER_MS = 33
 MIN_WORDS_TO_MERGE = 2
 
@@ -150,7 +151,10 @@ class MainWindow(QMainWindow):
         self.history = History()
         self.audios: dict[str, AudioData] = {}
         self.player = MultiAudioPlayer()
+        self._settings = QSettings("karakara", "karakara")
+        self.preferences = Preferences.load(self._settings)
         self.timeline = TimelineWidget(self.project, self.history, audio)
+        self.timeline.set_preferences(self.preferences)
         self._current_line_id: str | None = None
         self._current_word_id: str | None = None
         self._align_thread: QThread | None = None
@@ -160,7 +164,6 @@ class MainWindow(QMainWindow):
         self._last_align_settings = AlignSettings()
         self.last_report: RunReport | None = None
         self._lyrics_dirty = False
-        self._settings = QSettings("karakara", "karakara")
         self._action_keys: list[tuple[QAction, str]] = []
         self._language_actions: dict[str, QAction] = {}
         # audio 是派生值，唯一 owner 是 audios + project.audio_tracks。
@@ -241,6 +244,9 @@ class MainWindow(QMainWindow):
         )
         self.action_redo = self._action(
             "action.redo", shortcut="Ctrl+Shift+Z", slot=self.redo
+        )
+        self.action_preferences = self._action(
+            "action.preferences", shortcut="Ctrl+,", slot=self.open_preferences
         )
         self.action_add_lyric_track = self._action(
             "action.add_lyric_track", slot=self.add_lyric_track
@@ -348,6 +354,8 @@ class MainWindow(QMainWindow):
         edit_menu = self.edit_menu = self.menuBar().addMenu(tr("menu.edit"))
         edit_menu.addAction(self.action_undo)
         edit_menu.addAction(self.action_redo)
+        edit_menu.addSeparator()
+        edit_menu.addAction(self.action_preferences)
 
         track_menu = self.track_menu = self.menuBar().addMenu(tr("menu.track"))
         track_menu.addAction(self.action_open_reference)
@@ -456,6 +464,23 @@ class MainWindow(QMainWindow):
                 language=tr(f"language.{current_language()}"),
             )
         )
+
+    def _update_nudge_labels(self) -> None:
+        step = self.preferences.nudge_step_ms
+        self.btn_minus.setText(f"-{step:.0f}ms")
+        self.btn_plus.setText(f"+{step:.0f}ms")
+
+    def open_preferences(self) -> None:
+        dialog = PreferencesDialog(self, self.preferences)
+        if dialog.exec():
+            self._apply_preferences(dialog.preferences())
+
+    def _apply_preferences(self, preferences: Preferences) -> None:
+        self.preferences = preferences
+        preferences.save(self._settings)
+        self.timeline.set_preferences(preferences)
+        self._update_nudge_labels()
+        self.statusBar().showMessage(tr("status.preferences_saved"))
 
     def retranslate_ui(self) -> None:
         for action, key in self._action_keys:
@@ -574,9 +599,10 @@ class MainWindow(QMainWindow):
         layout.addLayout(row)
 
         row2 = QHBoxLayout()
-        self.btn_minus = QPushButton(f"{-NUDGE_STEP_MS:.0f}ms")
-        self.btn_plus = QPushButton(f"+{NUDGE_STEP_MS:.0f}ms")
+        self.btn_minus = QPushButton()
+        self.btn_plus = QPushButton()
         self.btn_lock = QPushButton(tr("action.lock"))
+        self._update_nudge_labels()
         row2.addWidget(self.btn_minus)
         row2.addWidget(self.btn_plus)
         row2.addWidget(self.btn_lock)
@@ -604,8 +630,12 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.word_list, 1)
         self.btn_start.clicked.connect(lambda: self.set_boundary("start_ms"))
         self.btn_end.clicked.connect(lambda: self.set_boundary("end_ms"))
-        self.btn_minus.clicked.connect(lambda: self.nudge(-NUDGE_STEP_MS))
-        self.btn_plus.clicked.connect(lambda: self.nudge(NUDGE_STEP_MS))
+        self.btn_minus.clicked.connect(
+            lambda: self.nudge(-self.preferences.nudge_step_ms)
+        )
+        self.btn_plus.clicked.connect(
+            lambda: self.nudge(self.preferences.nudge_step_ms)
+        )
         self.btn_lock.clicked.connect(self.toggle_lock)
         self.btn_split.clicked.connect(self.split_selected_word)
         self.btn_merge.clicked.connect(self.merge_selected_word)

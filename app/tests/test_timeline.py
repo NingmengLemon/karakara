@@ -4,7 +4,8 @@ from pathlib import Path
 
 import pytest
 from karakara_app.model import AudioTrack, History, LyricLine, Project, Word, new_id
-from karakara_app.timeline import HEADER_W, VIEW_TAIL_MS, TimelineWidget
+from karakara_app.preferences import Preferences
+from karakara_app.timeline import HEADER_W, TimelineWidget
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
@@ -147,7 +148,7 @@ def test_last_line_end_can_be_extended(qapp: QApplication) -> None:
     timeline.show()
     timeline.fit_to_project()
     qapp.processEvents()
-    assert timeline.view_end_ms == 2_000 + VIEW_TAIL_MS
+    assert timeline.view_end_ms == 2_000 + Preferences().view_tail_ms
     track = next(track for track in timeline.tracks if track.kind == "lyric")
     x = int(timeline.ms_to_x(line.end_ms))
     y = int(track.y + track.height / 2)

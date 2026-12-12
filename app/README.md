@@ -30,6 +30,8 @@ LRC、SRT 和 WebVTT，LRC 导出走与 CLI 相同的 `lemony-lrc-parser` 方言
   `Import Reference Audio...` 增加参考音频轨。双击轨道头或
   `Track -> Track Properties...` 可改名称、颜色，歌词轨可改歌手/语言，音频轨可调 gain。
   多条音频轨会在回调里混成一个输出流；歌词轨的静音/独奏控制显示。
+- `Edit -> Preferences...`（`Ctrl+,`）可调自动翻页锚点、检查器微调步长、右侧编辑余量、
+  最大缩放视窗和词块显示阈值；参数存进 `QSettings`，应用后立即生效。
 - `--lang en|zh`、`KARAKARA_APP_LANG` 或菜单里的 `Language` 选择界面语言；切换立即
   重译菜单、工具栏和检查器，字符串资源在 `app/src/karakara_app/locales/*.json`，缺翻译时回退英文。
 - 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调；无歌词
@@ -65,6 +67,8 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 - 还没有行/词多选批量编辑、吸附与循环播放；拆行暂不支持已有词级时间的行。
 - 多歌手还没有专门工作流；现在能增删/排序多条歌词轨、绑定歌手/语言、混音多条音频轨和
   加参考音频，但还没有按歌手分离 stem。
+- Demucs 还没有“分离成人声参考轨”的入口；`Import Reference Audio...` 只是导入现成文件，
+  不能把参考轨交给 aligner。aligner 目前总是在内部临时分离人声。
 - 打包、安装器、IME/DPI 回归、崩溃恢复。
 
 ## 结构
