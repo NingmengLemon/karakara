@@ -12,6 +12,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from charset_normalizer import from_bytes
 from lemony_lrc_parser import (
     BasicLyricLine,
     LyricLine,
@@ -31,6 +32,7 @@ SERIALIZE = SerializationOptions(
 )
 
 _ENCODINGS = ("utf-8-sig", "gb18030", "cp932")
+_CANDIDATE_ENCODINGS = ["utf_8", "gb18030", "cp932"]
 
 
 @dataclass
@@ -41,9 +43,15 @@ class LrcImport:
 
 
 def _read_text(path: Path) -> str:
+    raw = path.read_bytes()
+    # GB18030 几乎能解任意字节；先让 charset-normalizer 在这三种候选里选，
+    # 避免 CP932 日文被 GB18030 静默解成乱码。
+    match = from_bytes(raw, cp_isolation=_CANDIDATE_ENCODINGS).best()
+    if match is not None:
+        return str(match).lstrip("\ufeff")
     for encoding in _ENCODINGS:
         try:
-            return path.read_text(encoding=encoding)
+            return raw.decode(encoding)
         except UnicodeDecodeError:
             continue
     raise ValueError(f"无法按 UTF-8/GB18030/CP932 解码 {path}")
@@ -67,7 +75,15 @@ def import_lrc(path: str | Path) -> LrcImport:
     )
     for index, line in enumerate(parsed):
         start = float(line.start)
-        end = _line_end(parsed, index, start)
+        end_explicit = line.end is not None
+        end = (
+            float(line.end) if line.end is not None else _line_end(parsed, index, start)
+        )
+        references = [
+            "".join(token.content for token in reference)
+            for reference in line.reference_lines
+        ]
+        references = [text for text in references if text]
         tokens = list(line.content)
         has_word_times = any(token.start is not None for token in tokens)
         words: list[Word] = []
@@ -107,6 +123,9 @@ def import_lrc(path: str | Path) -> LrcImport:
                 start_ms=start,
                 end_ms=end,
                 words=words,
+                translation=references[0] if references else "",
+                references=references,
+                end_explicit=end_explicit,
                 source="import",
             )
         )
@@ -123,14 +142,35 @@ def apply_import(
     return track
 
 
+def validate_project(project: Project) -> None:
+    """导出前检查行/词时间；越界时拒绝写出，避免 llp 静默丢词级标签。"""
+    for track_index, track in enumerate(project.lyric_tracks):
+        for line_index, line in enumerate(track.lines):
+            where = f"轨道 {track_index + 1} 第 {line_index + 1} 行"
+            if line.start_ms < 0 or line.end_ms <= line.start_ms:
+                raise ValueError(f"{where} 的时间区间无效")
+            for word_index, word in enumerate(line.words, 1):
+                if word.end_ms <= word.start_ms:
+                    raise ValueError(f"{where} 第 {word_index} 个词的时间区间无效")
+                if (
+                    word.start_ms < line.start_ms - 0.5
+                    or word.end_ms > line.end_ms + 0.5
+                ):
+                    raise ValueError(
+                        f"{where} 第 {word_index} 个词超出行的 "
+                        f"[{line.start_ms:.0f}, {line.end_ms:.0f}]ms"
+                    )
+
+
 def project_to_lyrics(project: Project) -> Lyrics:
+    validate_project(project)
     track = project.ensure_lyric_track()
     lyrics = Lyrics(
         metadata={str(key): str(value) for key, value in project.metadata.items()}
     )
     for line in track.lines:
         start = round(line.start_ms)
-        end = max(start, round(line.end_ms))
+        end = round(line.end_ms) if line.end_explicit else None
         if line.words:
             tokens = [
                 LyricToken(
@@ -145,7 +185,19 @@ def project_to_lyrics(project: Project) -> Lyrics:
             content = BasicLyricLine(
                 [LyricToken(content=line.text, start=None, end=end)]
             )
-        lyrics.add_line(LyricLine(start=start, end=end, content=content))
+        references = line.references or ([line.translation] if line.translation else [])
+        reference_lines = [
+            BasicLyricLine([LyricToken(content=reference, start=None, end=None)])
+            for reference in references
+        ]
+        lyrics.add_line(
+            LyricLine(
+                start=start,
+                end=end,
+                content=content,
+                reference_lines=reference_lines,
+            )
+        )
     return lyrics
 
 

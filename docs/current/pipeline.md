@@ -115,6 +115,9 @@ CLI 只做参数解析与装配，逻辑都在包里，因此都能被直接测�
 |---|---|
 | `karakara/cli.py` | 参数表 + 单文件/批处理两种模式的编排 |
 | `karakara/core.py` | 流水线主体：预处理 → 偏移 → 逐行切段 → 对齐 → 产物 |
+| `karakara/service.py` | 服务层：`KaraokeService.align`、`AlignOptions`、`AlignResult` |
+| `karakara/reports.py` | 进度事件与逐行/整次运行报告 |
+| `karakara/errors.py`、`karakara/cancel.py` | 服务错误类型与取消协议 |
 | `karakara/backends.py` | 后端登记表（分离/对齐）、默认地址、对齐后端的语言能力 |
 | `karakara/batch.py` | 批处理：配对发现、跑一组输入、逐项回收 |
 | `karakara/loss_report.py` | 把 llp 的读写报告汇总成「这次读/写丢了什么」的日志（见 [logging.md](logging.md)） |

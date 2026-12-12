@@ -311,9 +311,9 @@ class MainWindow(QMainWindow):
             self.btn_end,
             self.btn_minus,
             self.btn_plus,
-            self.btn_lock,
         ):
             button.setEnabled(not target.locked)
+        self.btn_lock.setEnabled(True)
         if line is not None:
             self.inspector_line.setText(line.text)
         else:
@@ -403,7 +403,7 @@ class MainWindow(QMainWindow):
             self,
             "Open Audio",
             str(Path.cwd()),
-            "Audio (*.wav *.flac *.mp3 *.m4a *.ogg);;All files (*)",
+            "Audio (*.wav *.flac *.mp3 *.ogg);;All files (*)",
         )
         if not path:
             return
@@ -417,16 +417,15 @@ class MainWindow(QMainWindow):
 
     def _load_audio_path(self, path: Path, *, mark_dirty: bool = True) -> None:
         audio = load_audio(path)
-        self._apply_audio(audio, path, mark_dirty=mark_dirty)
+        self._apply_audio(audio, mark_dirty=mark_dirty)
 
     def _apply_audio(
         self,
         audio: AudioData,
-        path: Path | None = None,
         *,
         mark_dirty: bool = True,
     ) -> None:
-        source = path or audio.path
+        source = audio.path
         if self.project.audio_tracks:
             track = self.project.audio_tracks[0]
             track.path = str(source)
@@ -476,6 +475,8 @@ class MainWindow(QMainWindow):
         target = Path(path)
         track, imported = import_into_project(self.project, target)
         self.project.title = target.stem
+        self.history = History()
+        self.timeline.history = self.history
         self.timeline.set_project(self.project)
         self.history.dirty = True
         self._refresh_all()
@@ -506,8 +507,17 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return False
-        self.project_path = Path(path)
-        return self.save_project()
+        target = Path(path)
+        try:
+            self.project.save(target)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Save Project", str(exc))
+            return False
+        self.project_path = target
+        self.history.mark_saved()
+        self._update_title()
+        self.statusBar().showMessage(f"Saved {target.name}")
+        return True
 
     def export_lrc(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
@@ -568,7 +578,9 @@ class MainWindow(QMainWindow):
         else:
             new_ms = max(new_ms, item.start_ms + 1.0)
         if word is None:
-            command = SetLineBoundaryCommand(line.id, field, old_ms, new_ms)
+            command = SetLineBoundaryCommand(
+                line.id, field, old_ms, new_ms, line.end_explicit
+            )
         else:
             command = SetWordBoundaryCommand(line.id, word.id, field, old_ms, new_ms)
         if self.history.execute(command, self.project):
@@ -623,8 +635,8 @@ class MainWindow(QMainWindow):
 
     # -------------------------------------------------------------------- close
     def closeEvent(self, event: QCloseEvent) -> None:
-        self.player.close()
         if not self.history.dirty:
+            self.player.close()
             event.accept()
             return
         answer = QMessageBox.question(
@@ -637,10 +649,12 @@ class MainWindow(QMainWindow):
         )
         if answer == QMessageBox.StandardButton.Save:
             if self.save_project():
+                self.player.close()
                 event.accept()
             else:
                 event.ignore()
         elif answer == QMessageBox.StandardButton.Discard:
+            self.player.close()
             event.accept()
         else:
             event.ignore()

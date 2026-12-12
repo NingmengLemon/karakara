@@ -57,6 +57,20 @@ def test_history_noop_is_ignored() -> None:
     assert not history.dirty
 
 
+def test_line_end_edit_marks_end_explicit() -> None:
+    project, line = _project()
+    line.end_explicit = False
+    history = History()
+    command = SetLineBoundaryCommand(
+        line.id, "end_ms", line.end_ms, 5_500, old_end_explicit=False
+    )
+    assert history.execute(command, project)
+    assert line.end_explicit
+    history.undo(project)
+    assert not line.end_explicit
+    assert line.end_ms == 5_000
+
+
 def test_shift_and_lock_commands() -> None:
     project, line = _project()
     history = History()

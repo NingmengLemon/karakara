@@ -97,7 +97,7 @@ class AudioPlayer:
         try:
             device, wasapi = _select_output()
             extra = sd.WasapiSettings(exclusive=False) if wasapi else None
-            self._stream = sd.OutputStream(
+            stream = sd.OutputStream(
                 device=device,
                 samplerate=audio.sample_rate,
                 channels=audio.samples.shape[1],
@@ -107,7 +107,12 @@ class AudioPlayer:
                 callback=self._callback,
                 extra_settings=extra,
             )
-            self._stream.start()
+            try:
+                stream.start()
+            except Exception:
+                stream.close()
+                raise
+            self._stream = stream
             self.available = True
             self.error = ""
         except Exception as exc:  # noqa: BLE001

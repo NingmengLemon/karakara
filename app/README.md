@@ -26,7 +26,8 @@ uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 ## 还没有
 
 - 接 aligner/engine；没有分离、对齐、逐行报告。
-- 逐词切分/合并、逐词手动打轴；导入的逐字 LRC 可以显示和微调，但不能新建词。
+- 不能新建行或粘贴文本，空工程必须先导入 LRC；不能新建词。
+- 逐词切分/合并、逐词手动打轴；导入的逐字 LRC 可以显示和微调。
 - 多歌手/多参考音轨的实际 UI；模型里已经留了轨道列表。
 - 打包、安装器、IME/DPI 回归、崩溃恢复。
 

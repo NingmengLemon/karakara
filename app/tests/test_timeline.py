@@ -4,6 +4,8 @@ from pathlib import Path
 
 from karakara_app.model import AudioTrack, History, LyricLine, Project, Word, new_id
 from karakara_app.timeline import HEADER_W, TimelineWidget
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
 
@@ -51,6 +53,36 @@ def test_selection_and_paint(qapp: QApplication, tmp_path: Path) -> None:
     assert image.width() == 1_200
     assert image.height() == 600
     assert image.save(str(tmp_path / "timeline.png"))
+
+
+def test_locked_word_cannot_be_dragged(qapp: QApplication) -> None:
+    project, line = _project()
+    word = line.words[0]
+    word.locked = True
+    history = History()
+    timeline = TimelineWidget(project, history)
+    timeline.resize(1_000, 600)
+    timeline.show()
+    qapp.processEvents()
+    track = next(track for track in timeline.tracks if track.kind == "lyric")
+    x = int(timeline.ms_to_x(word.start_ms))
+    y = int(track.y + track.height / 2)
+    QTest.mousePress(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(x, y),
+    )
+    QTest.mouseMove(timeline, QPoint(x + 80, y))
+    QTest.mouseRelease(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(x + 80, y),
+    )
+    qapp.processEvents()
+    assert word.start_ms == 2_000
+    assert not history.can_undo
 
 
 def test_zoom_bounds(qapp: QApplication) -> None:

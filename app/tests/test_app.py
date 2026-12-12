@@ -4,7 +4,7 @@ from pathlib import Path
 
 from karakara_app.main_window import MainWindow, apply_dark_theme
 from karakara_app.model import LyricLine, Project, new_id
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 
 def _project() -> tuple[Project, LyricLine]:
@@ -33,6 +33,36 @@ def test_main_window_smoke_and_edit(qapp: QApplication) -> None:
     assert line.start_ms == 2_000
     image = window.grab()
     assert image.width() == 1_200
+    window.history.mark_saved()
+    window.close()
+
+
+class _FakePlayer:
+    def __init__(self) -> None:
+        self.closed = False
+
+    @property
+    def is_playing(self) -> bool:
+        return False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_close_cancel_keeps_player(qapp: QApplication, monkeypatch) -> None:  # noqa: ANN001
+    project, line = _project()
+    window = MainWindow(project)
+    window.player = _FakePlayer()  # type: ignore[assignment]
+    window.timeline.select_line(line.id)
+    window.timeline.set_playhead(2_000)
+    window.set_boundary("start_ms")
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *args, **kwargs: QMessageBox.StandardButton.Cancel,
+    )
+    window.close()
+    assert not window.player.closed
     window.history.mark_saved()
     window.close()
 

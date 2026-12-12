@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from karakara_app.lrc import apply_import, import_lrc, serialize_lrc, write_lrc
-from karakara_app.model import Project
+from karakara_app.model import LyricLine, Project, Word, new_id
 from lemony_lrc_parser import loads
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "samples" / "whisper_a_secret_to_me.lrc"
+ASHEN = ROOT / "samples" / "ashen.lrc"
 
 
 def test_import_sample_line_and_byword() -> None:
@@ -35,6 +37,40 @@ def test_roundtrip_keeps_byword_times() -> None:
         round(token.start if token.start is not None else byword.start)
         for token in byword.content
     ] == [round(word.start_ms) for word in imported.lines[13].words]
+
+
+def test_encoding_detection_keeps_cp932_and_gb18030(tmp_path: Path) -> None:
+    for encoding, text in (("cp932", "こんにちは世界"), ("gb18030", "你好世界")):
+        path = tmp_path / f"{encoding}.lrc"
+        path.write_bytes(f"[00:01.000]{text}\n".encode(encoding))
+        imported = import_lrc(path)
+        assert imported.lines[0].text == text
+
+
+def test_preserves_translations_and_missing_line_end() -> None:
+    imported = import_lrc(ASHEN)
+    assert len(imported.lines) == 49
+    assert sum(bool(line.references) for line in imported.lines) == 47
+    assert not any(line.end_explicit for line in imported.lines)
+    project = Project.empty()
+    apply_import(project, imported)
+    text = serialize_lrc(project)
+    assert len(text.splitlines()) == 144
+    assert "[00:23.250]我们不愿沦为凡俗" in text
+
+
+def test_export_rejects_words_outside_line() -> None:
+    project = Project.empty()
+    line = project.ensure_lyric_track().lines
+    target = LyricLine(new_id("line"), "hello world", 2_000, 6_000)
+    target.words = [
+        Word(new_id("word"), "hello", 2_000, 4_000),
+        Word(new_id("word"), "world", 4_000, 6_000),
+    ]
+    line.append(target)
+    target.start_ms = 5_000
+    with pytest.raises(ValueError, match="超出"):
+        serialize_lrc(project)
 
 
 def test_write_lrc_keeps_backup(tmp_path: Path) -> None:

@@ -67,6 +67,8 @@ class LyricLine:
     end_ms: float
     words: list[Word] = field(default_factory=list)
     translation: str = ""
+    references: list[str] = field(default_factory=list)
+    end_explicit: bool = True
     locked: bool = False
     source: Source = "manual"
 
@@ -81,6 +83,8 @@ class LyricLine:
             "start_ms": self.start_ms,
             "end_ms": self.end_ms,
             "translation": self.translation,
+            "references": list(self.references),
+            "end_explicit": self.end_explicit,
             "locked": self.locked,
             "source": self.source,
             "words": [word.to_dict() for word in self.words],
@@ -95,6 +99,8 @@ class LyricLine:
             end_ms=float(data.get("end_ms", 0.0)),
             words=[Word.from_dict(word) for word in data.get("words", [])],
             translation=str(data.get("translation", "")),
+            references=[str(value) for value in data.get("references", [])],
+            end_explicit=bool(data.get("end_explicit", True)),
             locked=bool(data.get("locked", False)),
             source=data.get("source", "manual"),
         )
@@ -297,21 +303,28 @@ class SetLineBoundaryCommand:
     field: LineField
     old_ms: float
     new_ms: float
+    old_end_explicit: bool = True
     label: str = "调整行边界"
 
     @property
     def is_noop(self) -> bool:
+        if self.field == "end_ms" and not self.old_end_explicit:
+            return False
         return self.old_ms == self.new_ms
 
     def apply(self, project: Project) -> None:
         found = project.find_line(self.line_id)
         if found is not None:
             setattr(found[1], self.field, self.new_ms)
+            if self.field == "end_ms":
+                found[1].end_explicit = True
 
     def undo(self, project: Project) -> None:
         found = project.find_line(self.line_id)
         if found is not None:
             setattr(found[1], self.field, self.old_ms)
+            if self.field == "end_ms":
+                found[1].end_explicit = self.old_end_explicit
 
 
 @dataclass

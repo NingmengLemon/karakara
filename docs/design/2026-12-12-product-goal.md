@@ -1,6 +1,6 @@
 # 产品目标：多轨歌词打轴工作站
 
-- 状态：设计稿，未实现
+- 状态：设计稿；app 骨架已落地，完整产品未实现
 - 日期：2026-12-12
 - 关联：结构拆分见 [2026-12-08-engine-app-refactor.md](2026-12-08-engine-app-refactor.md)；当前行为见 [../current/pipeline.md](../current/pipeline.md)、[../current/aligner.md](../current/aligner.md)、[../current/limits.md](../current/limits.md)
 - 一句话：把 karakara 做成以多轨时间轴为核心的歌词打轴工作站，产出完善的逐字歌词；aligner 是可选加速器，手动打轴是一等路径。

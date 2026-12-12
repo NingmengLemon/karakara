@@ -87,6 +87,7 @@ class _Drag:
     old_ms: float
     line_id: str
     word_id: str | None
+    old_end_explicit: bool = True
 
 
 @dataclass
@@ -278,22 +279,20 @@ class TimelineWidget(QWidget):
             if hit.edge in ("start", "end"):
                 line = self.selected_line()
                 word = self.selected_word()
-                if (line is not None and not line.locked) or (
-                    word is not None and not word.locked
-                ):
-                    target = word if word is not None else line
-                    if target is not None:
-                        old_ms = (
-                            target.start_ms if hit.edge == "start" else target.end_ms
-                        )
-                        self._drag = _Drag(
-                            selection=hit,
-                            edge=hit.edge,
-                            press_x=x,
-                            old_ms=old_ms,
-                            line_id=hit.line_id,
-                            word_id=hit.word_id,
-                        )
+                target = word if word is not None else line
+                if target is not None and not target.locked:
+                    old_ms = target.start_ms if hit.edge == "start" else target.end_ms
+                    self._drag = _Drag(
+                        selection=hit,
+                        edge=hit.edge,
+                        press_x=x,
+                        old_ms=old_ms,
+                        line_id=hit.line_id,
+                        word_id=hit.word_id,
+                        old_end_explicit=line.end_explicit
+                        if line is not None
+                        else True,
+                    )
         else:
             self.seek_requested.emit(max(0.0, self.x_to_ms(x)))
         return None
@@ -326,6 +325,7 @@ class TimelineWidget(QWidget):
                         target.start_ms = min(new_ms, max(0.0, target.end_ms - 1.0))
                     else:
                         target.end_ms = max(new_ms, target.start_ms + 1.0)
+                        target.end_explicit = True
                 self.update()
             return
         if self._pan is not None:
@@ -374,6 +374,7 @@ class TimelineWidget(QWidget):
                         field="start_ms" if drag.edge == "start" else "end_ms",
                         old_ms=drag.old_ms,
                         new_ms=new_ms,
+                        old_end_explicit=drag.old_end_explicit,
                     )
                 )
                 if self.history.record(command):
@@ -454,6 +455,7 @@ class TimelineWidget(QWidget):
                 field=field,
                 old_ms=old_ms,
                 new_ms=new_ms,
+                old_end_explicit=line.end_explicit if line is not None else True,
             )
         )
         if self.history.execute(command, self.project):
