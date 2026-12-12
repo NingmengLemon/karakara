@@ -433,6 +433,25 @@ def test_default_granularity_is_hfa_char(monkeypatch: pytest.MonkeyPatch) -> Non
     assert main_module.resolve_ja_granularity(seen[0]) == "char"
 
 
+def test_main_rejects_unsafe_separator_model(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    with pytest.raises(SystemExit) as info:
+        main_module.main(
+            [
+                "--lyrics",
+                "a.lrc",
+                "--audio",
+                "a.flac",
+                "--separator-model",
+                "hf://attacker/evil",
+            ]
+        )
+
+    assert info.value.code == 2
+    assert "非法分离模型名" in capsys.readouterr().err
+
+
 def test_run_single_forwards_the_granularity_to_the_pipeline(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

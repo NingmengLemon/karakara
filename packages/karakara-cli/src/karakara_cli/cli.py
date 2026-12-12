@@ -25,6 +25,7 @@ from karakara_core.backends import (
     UnsupportedAlignerGranularity,
     UnsupportedAlignerLanguage,
 )
+from karakara_core.errors import InvalidOptions
 from karakara_core.preprocess import AudioPreprocessConfig
 from karakara_core.separator import SubprocessStemSeparator
 from karakara_core.service import AlignOptions, KaraokeService
@@ -471,6 +472,10 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     # 日志必须在 parse_args **之后**配置：级别与文件都是参数。
     setup_logging(args.log_level, log_file=args.log_file)
+    try:
+        backends.validate_separator_model(args.separator_model)
+    except InvalidOptions as exc:
+        parser.error(str(exc))
     # 语言与粒度能力都在**开跑之前**检查：不受支持的值若留到服务端才报 400，
     # 人声分离（几十秒）已经白跑完了。
     try:

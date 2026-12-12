@@ -24,7 +24,9 @@ from karakara_core.backends import (
     ensure_aligner_language,
     resolve_aligner_url,
     resolve_timeout,
+    validate_separator_model,
 )
+from karakara_core.errors import InvalidOptions
 from karakara_runtime.paths import REPO_ROOT as _ROOT
 
 
@@ -139,6 +141,45 @@ def test_script_default_host_matches_the_registry(backend: str) -> None:
     assert host in url, (
         f"{entry.project} 的默认监听地址({host})没出现在登记表地址里({url})"
     )
+
+
+# --------------------------------------------------------------------------
+# 分离模型名
+# --------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        None,
+        "",
+        "UVR_Demucs_Model_1",
+        "htdemucs_ft",
+        "model_bs_roformer_ep_317_sdr_12.9755.ckpt",
+        "UVR-MDX-NET Inst HQ 3.onnx",
+    ],
+)
+def test_separator_model_accepts_safe_filenames(model: str | None) -> None:
+    validate_separator_model(model)  # 不抛就是通过
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "hf://attacker/evil",
+        "../model",
+        "dir/model",
+        "C:\\models\\model.ckpt",
+        "model..name",
+        ".hidden",
+        " model",
+        "model ",
+        "a" * 129,
+    ],
+)
+def test_separator_model_rejects_paths_and_schemes(model: str) -> None:
+    with pytest.raises(InvalidOptions):
+        validate_separator_model(model)
 
 
 # --------------------------------------------------------------------------

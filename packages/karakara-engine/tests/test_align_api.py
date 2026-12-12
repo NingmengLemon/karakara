@@ -9,8 +9,10 @@ from datetime import UTC, datetime, timedelta
 from threading import Event, Timer
 
 import pytest
+from fastapi.testclient import TestClient
 from karakara_core.errors import InvalidOptions, NoWordTimingError
 from karakara_core.reports import ProgressEvent, RunReport
+from karakara_engine.app.application import create_app
 from karakara_engine.app.routers.align import safe_upload_filename
 from support import AUDIO_BYTES, ApiHelper, FakeBehavior
 
@@ -109,6 +111,8 @@ def test_result_is_409_until_the_job_finishes(api: ApiHelper) -> None:
         '{"aligner_backend": "nope"}',
         '{"separator_backend": "nope"}',
         '{"aligner_backend": "hfa", "language": "ko"}',
+        '{"separator_model": "hf://attacker/evil"}',
+        '{"separator_model": "../evil.ckpt"}',
         '{"aligner_backend": "hfa", "ja_granularity": "syllable"}',
         '{"min_vocal_activity": -1}',
         '{"only_lines": []}',
@@ -401,3 +405,13 @@ def test_empty_audio_is_rejected(api: ApiHelper) -> None:
 
     assert response.status_code == 422
     assert response.json()["code"] == "invalid_audio"
+
+
+def test_request_body_limit_is_enforced_before_form_parsing() -> None:
+    """请求体上限必须早于 multipart 解析生效，避免先落盘再 413。"""
+    app = create_app(max_body_size=1024)
+
+    with TestClient(app) as client:
+        response = client.post("/v1/align", content=b"x" * 2048)
+
+    assert response.status_code == 413

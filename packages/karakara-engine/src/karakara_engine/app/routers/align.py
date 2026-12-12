@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 from karakara_core.utils.lrc import Lyrics, load_lyrics
 
 from karakara_engine.app.dependencies import get_job_manager
+from karakara_engine.config import MAX_UPLOAD_BYTES
 from karakara_engine.errors import ApiError
 from karakara_engine.jobs.manager import JobManager, JobQueueFull
 from karakara_engine.jobs.models import AlignJobInput
@@ -20,8 +21,9 @@ router = APIRouter(tags=["align"])
 
 #: 上传分块大小：不把整首音频读进内存。
 _UPLOAD_CHUNK_BYTES = 1024 * 1024
-#: 单个音频的上限；超过时返回 413，避免磁盘被一个请求打满。
-_MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+#: 单个音频的上限；超过时返回 413，避免磁盘被一个请求打满。请求体总上限在
+#: :mod:`karakara_engine.app.application` 里更早生效，覆盖 multipart 开销。
+_MAX_UPLOAD_BYTES = MAX_UPLOAD_BYTES
 
 #: 文件名里不允许出现的字符（Windows 的保留字符 + 控制字符）。
 _UNSAFE_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')

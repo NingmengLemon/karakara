@@ -24,6 +24,15 @@ DEFAULT_ALIGNER_TIMEOUT_S = 120.0
 DEFAULT_SEPARATOR_TIMEOUT_S = 900.0
 DEFAULT_LOG_LEVEL = "info"
 
+#: 单个音频文件的上传上限；超过时 endpoint 返回 413。
+MAX_UPLOAD_BYTES = 512 * 1024 * 1024
+#: HTTP 请求体的总上限，给 multipart 边界与 lyrics/options 字段留出余量。
+MAX_REQUEST_BODY_BYTES = MAX_UPLOAD_BYTES + 8 * 1024 * 1024
+#: `/v1/align` 只接受一个文件（audio）与两个文本字段（lyrics/options）。
+MAX_FORM_FILES = 1
+MAX_FORM_FIELDS = 2
+MAX_FORM_PART_BYTES = 8 * 1024 * 1024
+
 
 def _env_text(name: str, default: str) -> str:
     raw = os.environ.get(name)

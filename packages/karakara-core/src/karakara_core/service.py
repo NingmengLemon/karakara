@@ -22,6 +22,7 @@ from lemony_lrc_parser import LyricLine, Lyrics
 
 from karakara_core.aligner.abc import AbstractAligner, LangCode
 from karakara_core.aligner.postprocess import DEGENERATE_RATIO_WARN, ZeroLengthStats
+from karakara_core.backends import validate_separator_model
 from karakara_core.cancel import CancelToken
 from karakara_core.core import (
     ExistingBywordPolicy,
@@ -291,6 +292,7 @@ class KaraokeService:
                 发生在哪个阶段、已经处理了哪些行。
         """
         options = options if options is not None else AlignOptions()
+        validate_separator_model(options.separator_model)
         if options.min_vocal_activity < 0:
             raise InvalidOptions("min_vocal_activity must be non-negative")
         if options.existing_byword_policy not in ("realign", "preserve"):

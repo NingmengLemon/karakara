@@ -133,6 +133,21 @@ def _service(
 # --------------------------------------------------------------------------
 
 
+def test_unsafe_separator_model_is_rejected_before_separation() -> None:
+    audio = np.ones((2, 10), dtype=np.float32)
+    service, aligner, separator = _service(audio, lambda _text: [])
+
+    with pytest.raises(InvalidOptions, match="非法分离模型名"):
+        service.align(
+            "ignored.wav",
+            Lyrics.loads("[00:00.00]hello"),
+            options=_options(separator_model="hf://attacker/evil"),
+        )
+
+    assert separator.calls == []
+    assert aligner.received_texts == []
+
+
 def test_align_options_defaults_match_the_existing_pipeline() -> None:
     options = AlignOptions()
 

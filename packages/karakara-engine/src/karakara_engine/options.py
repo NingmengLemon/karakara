@@ -17,7 +17,9 @@ from karakara_core.backends import (
     ensure_aligner_granularity,
     ensure_aligner_language,
     resolve_granularity,
+    validate_separator_model,
 )
+from karakara_core.errors import InvalidOptions
 from karakara_core.service import AlignOptions
 from karakara_core.trim import TailTrimConfig
 from pydantic import ValidationError
@@ -103,6 +105,16 @@ def validate_align_options(options: AlignOptionsModel) -> None:
             detail=f"已登记: {', '.join(sorted(SEPARATOR_BACKENDS))}",
             remediation="把 separator_backend 改成已登记的后端名。",
         )
+    try:
+        validate_separator_model(options.separator_model)
+    except InvalidOptions as exc:
+        raise ApiError(
+            422,
+            "invalid_options",
+            str(exc),
+            detail=f"separator_model={options.separator_model!r}",
+            remediation="只传模型文件名；不要传路径、URL 或 hf:// 形式。",
+        ) from exc
     if options.language != "auto":
         try:
             ensure_aligner_language(options.aligner_backend, options.language)

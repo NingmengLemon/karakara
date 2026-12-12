@@ -17,11 +17,13 @@ JSON 的 stdin/stdout 协议，对齐是 HTTP ``/align``），所以"换后端"�
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from karakara_runtime.paths import uv_project_command
 
+from .errors import InvalidOptions
 from .separator import SubprocessStemSeparator
 
 
@@ -96,6 +98,32 @@ ALIGNER_BACKENDS: dict[str, AlignerBackend] = {
 
 DEFAULT_SEPARATOR_BACKEND = "demucs"
 DEFAULT_ALIGNER_BACKEND = "hfa"
+
+#: 分离模型名只允许模型文件名，不允许路径、URL scheme 或目录穿越。demucs 会把
+#: ``hf://...`` 当作 HuggingFace 仓库并从 safetensors metadata 反序列化模型类；
+#: 这不是文件名，不能从 HTTP 或工程配置直接放行。
+_SEPARATOR_MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,127}\Z")
+
+
+def validate_separator_model(model: str | None) -> None:
+    """校验分离模型名；``None`` / 空串表示用后端默认模型。
+
+    只接受单个模型文件名（字母、数字、点、下划线、空格、连字符，首字符为字母或
+    数字，最长 128 字符）。路径分隔符、``..``、URL scheme 与其它字符一律拒绝，
+    避免把 ``hf://`` 或本地路径交给 demucs 的模型加载器。
+
+    Raises:
+        InvalidOptions: 模型名不是安全的单文件名。
+    """
+    if model is None or model == "":
+        return
+    if model != model.strip() or ".." in model:
+        raise InvalidOptions(f"非法分离模型名: {model!r}")
+    if not _SEPARATOR_MODEL_RE.fullmatch(model):
+        raise InvalidOptions(
+            f"非法分离模型名: {model!r}；只允许模型文件名，不能包含路径、"
+            f"URL scheme 或其它特殊字符"
+        )
 
 
 class UnsupportedAlignerLanguage(ValueError):
@@ -233,6 +261,7 @@ def build_separator(
     project，用 ``uv --project <目录> run python -m <模块>`` 拉起。
     """
     if command is None:
+        validate_separator_model(model)
         entry = SEPARATOR_BACKENDS[backend]
         command = worker_command(entry.project, entry.module)
     return SubprocessStemSeparator(
