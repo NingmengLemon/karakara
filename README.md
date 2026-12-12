@@ -71,7 +71,7 @@ uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 
 它已经有工程/轨道模型、时间轴、波形、播放、手动行级打轴、撤销/重做、LRC 导入导出、
 工程 JSON，以及 `Timing -> Align All...` 的进程内分离/对齐。engine、逐行报告 UI、
-逐词编辑和多轨还在后面；Align 需要外部先起对齐服务与分离 worker。
+逐词编辑和多轨还在后面；Align 需要先起对齐服务，分离 worker 由 core 自动拉起。
 
 ## CLI 常用开关
 

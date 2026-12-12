@@ -25,7 +25,11 @@ uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 - 保存/载入工程 JSON，导出逐字/行级 LRC。
 - 自动保存还没有；关闭有未保存改动会提示。
 
-Align 需要外部先起对齐服务（默认 hfa `127.0.0.1:8788`）和分离 worker，命令见仓库 README。
+Align 需要先起对齐服务（默认 hfa）；分离 worker 由 core 按后端自动拉起：
+
+```bash
+uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
+```
 
 ## 还没有
 
