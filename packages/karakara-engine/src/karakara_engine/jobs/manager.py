@@ -7,6 +7,7 @@ engine 是无状态的：job 表只是短生命周期的执行状态，进程重
 
 from __future__ import annotations
 
+import logging
 import shutil
 import tempfile
 import threading
@@ -31,6 +32,8 @@ from karakara_engine.jobs.models import (
     JobOutcome,
 )
 from karakara_engine.schemas import JobErrorState, JobProgress, JobState
+
+logger = logging.getLogger(__name__)
 
 
 class JobQueueFull(RuntimeError):
@@ -248,13 +251,15 @@ class JobManager:
             error=error,
         )
 
-    def _mark_cancelled_locked(self, job: Job, message: str) -> None:
+    def _mark_cancelled_locked(
+        self, job: Job, message: str, failure: JobFailure | None = None
+    ) -> None:
         if job.status in TERMINAL_STATUSES:
             return
         job.status = "cancelled"
         job.stage = "cancelled"
         job.message = message
-        job.error = JobFailure(
+        job.error = failure or JobFailure(
             code="cancelled",
             message=message,
             remediation="需要结果请重新提交 job。",
@@ -310,10 +315,22 @@ class JobManager:
                 )
             except Cancelled as exc:
                 with self._lock:
-                    self._mark_cancelled_locked(job, str(exc) or "cancelled")
-            except Exception as exc:  # noqa: BLE001 - job 边界必须兜住所有异常
+                    failure = failure_from_exception(exc)
+                    self._mark_cancelled_locked(
+                        job, failure.message or "cancelled", failure
+                    )
+            except Exception as exc:
+                logger.exception("job %s failed", job.job_id)
                 with self._lock:
-                    self._mark_failed_locked(job, failure_from_exception(exc))
+                    if job.cancel.is_cancelled():
+                        failure = failure_from_exception(
+                            Cancelled(str(exc), stage=job.stage)
+                        )
+                        self._mark_cancelled_locked(
+                            job, failure.message or "cancelled", failure
+                        )
+                    else:
+                        self._mark_failed_locked(job, failure_from_exception(exc))
             else:
                 with self._lock:
                     if job.status in TERMINAL_STATUSES:

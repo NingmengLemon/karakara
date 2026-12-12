@@ -65,6 +65,8 @@ uv --project packages/karakara-engine run python -m karakara_engine
 ## 当前边界
 
 - 只实现 align job；`separate` / `analyze` / `only_lines` 与工程持久化尚未实现。
+- 单次音频上传上限 512MiB，超过返回 `413 audio_too_large`；上传落在 job 的
+  `audio/` 子目录，LRC 落在 job 根目录，避免同名覆盖。
 - 取消是协作式的：core 在阶段/行之间检查 token；分离 worker 或对齐服务卡在模型推理里时
   本轮不做强杀。
 - job 表在内存里，重启后旧 job 丢失；产物按 TTL 清理，app 需要自己保存结果。

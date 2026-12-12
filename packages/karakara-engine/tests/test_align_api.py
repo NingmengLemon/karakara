@@ -11,6 +11,7 @@ from threading import Event, Timer
 import pytest
 from karakara.errors import InvalidOptions, NoWordTimingError
 from karakara.reports import ProgressEvent, RunReport
+from karakara_engine.app.routers.align import safe_upload_filename
 from support import AUDIO_BYTES, ApiHelper, FakeBehavior
 
 #: job 状态的固定字段集合。
@@ -173,7 +174,8 @@ def test_upload_filename_is_sanitized(api: ApiHelper) -> None:
 
     audio = api.factory.services[0].calls[0].audio
     assert audio.name == "evil.wav"
-    assert audio.parent.name == job["job_id"]
+    assert audio.parent.name == "audio"
+    assert audio.parent.parent.name == job["job_id"]
     assert audio.read_bytes() == AUDIO_BYTES
 
 
@@ -350,6 +352,13 @@ def test_expired_jobs_are_removed(api: ApiHelper) -> None:
     response = api.client.get(f"/v1/jobs/{job['job_id']}")
     assert response.status_code == 404
     assert response.json()["code"] == "job_not_found"
+
+
+def test_upload_filename_rejects_windows_device_names() -> None:
+    assert safe_upload_filename("CON.wav") == "audio_CON.wav"
+    assert safe_upload_filename("nul") == "audio_nul"
+    assert safe_upload_filename("../evil.wav") == "evil.wav"
+    assert safe_upload_filename("input.lrc") == "input.lrc"
 
 
 @pytest.mark.parametrize(

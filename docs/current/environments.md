@@ -161,8 +161,8 @@ pypinyin / regex / requests / soundfile / typing-extensions / zhconv
 ```
 
 图形的包另外要 `numpy`、`lemony-lrc-parser`（都已在上面的闭包里）与可选的 `sounddevice`。
-开发工具（`ruff` / `ty` / `pytest`）在虚拟根的 dev 依赖组里，四个 worker project、app 与
-engine 也各自带了一份（这样每个环境能自己跑 pytest 与 ty）。
+开发工具（`ruff` / `ty` / `pytest`）在虚拟根的 dev 依赖组里；`ruff` 由根环境统一跑全仓库，
+四个 worker project、app 与 engine 各自带 `ty` 与 `pytest`（这样每个环境能自己跑类型检查与测试）。
 
 一次跑完所有环境的检查：
 

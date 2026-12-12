@@ -93,10 +93,13 @@ def failure_from_exception(exc: BaseException) -> JobFailure:
             remediation="修正 options 字段后重新提交；可用字段见 /openapi.json。",
         )
     if isinstance(exc, Cancelled):
+        detail = f"stage={exc.stage}" if exc.stage else None
         return JobFailure(
             code="cancelled",
             message=str(exc),
+            detail=detail,
             remediation="需要结果请重新提交 job。",
+            report=report_as_dict(exc.report),
         )
     if isinstance(exc, StemSeparationError):
         return JobFailure(

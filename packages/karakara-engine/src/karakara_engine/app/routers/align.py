@@ -20,16 +20,27 @@ router = APIRouter(tags=["align"])
 
 #: 上传分块大小：不把整首音频读进内存。
 _UPLOAD_CHUNK_BYTES = 1024 * 1024
+#: 单个音频的上限；超过时返回 413，避免磁盘被一个请求打满。
+_MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 
 #: 文件名里不允许出现的字符（Windows 的保留字符 + 控制字符）。
 _UNSAFE_FILENAME = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_RESERVED_NAMES = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
 
 
 def safe_upload_filename(filename: str | None) -> str:
     """把客户端文件名收敛成一个安全的 basename。
 
-    只保留路径最后一段、替换保留字符、限制长度；空名退回 ``audio.bin``。扩展名
-    保留，方便下游按容器识别。目录穿越在这里不会发生：目标目录由 engine 决定。
+    只保留路径最后一段、替换保留字符、拒绝 Windows 设备名、限制长度；空名退回
+    ``audio.bin``。扩展名保留，方便下游按容器识别。目录穿越在这里不会发生：目标
+    目录由 engine 决定。
     """
     name = (filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
     name = _UNSAFE_FILENAME.sub("_", name).strip(" .")
@@ -37,14 +48,30 @@ def safe_upload_filename(filename: str | None) -> str:
         return "audio.bin"
     suffix = Path(name).suffix[:16]
     stem = Path(name).stem[:80] or "audio"
+    if stem.upper() in _RESERVED_NAMES:
+        stem = f"audio_{stem}"
     return f"{stem}{suffix}"
 
 
 async def _save_upload(audio: UploadFile, work_dir: Path) -> Path:
     """把上传流式写到 job 临时目录，返回落盘路径。"""
-    destination = work_dir / safe_upload_filename(audio.filename)
+    audio_dir = work_dir / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    destination = audio_dir / safe_upload_filename(audio.filename)
+    total = 0
     with destination.open("wb") as sink:
         while chunk := await audio.read(_UPLOAD_CHUNK_BYTES):
+            total += len(chunk)
+            if total > _MAX_UPLOAD_BYTES:
+                sink.close()
+                destination.unlink(missing_ok=True)
+                raise ApiError(
+                    413,
+                    "audio_too_large",
+                    "audio 超过 engine 的上传上限",
+                    detail=f"limit={_MAX_UPLOAD_BYTES} bytes",
+                    remediation="压缩音频或拆分后再提交。",
+                )
             sink.write(chunk)
     if destination.stat().st_size == 0:
         raise ApiError(
