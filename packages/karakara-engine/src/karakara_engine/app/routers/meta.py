@@ -6,7 +6,8 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 
-from karakara_engine.app.dependencies import get_manifest
+from karakara_engine.app.dependencies import get_manifest, get_settings
+from karakara_engine.config import Settings
 from karakara_engine.schemas import (
     EngineManifestResponse,
     HealthResponse,
@@ -39,6 +40,11 @@ def version(
 @router.get("/engine_manifest", response_model=EngineManifestResponse)
 def engine_manifest(
     manifest: Annotated[EngineManifestResponse, Depends(get_manifest)],
+    settings: Annotated[Settings, Depends(get_settings)],
 ) -> EngineManifestResponse:
-    """名称、版本、API 版本、端口、能力与默认值。"""
-    return manifest
+    """名称、版本、API 版本、端口、能力与默认值；端口/并发按当前配置覆盖。"""
+    defaults = dict(manifest.defaults)
+    defaults.update(
+        {"concurrency": settings.concurrency, "job_ttl_s": settings.job_ttl_s}
+    )
+    return manifest.model_copy(update={"port": settings.port, "defaults": defaults})

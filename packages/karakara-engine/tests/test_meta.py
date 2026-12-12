@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from importlib.metadata import version
+from pathlib import Path
 
 from karakara_engine import __version__
 from karakara_engine.engine_manifest import load_engine_manifest
-from support import ApiHelper
+from support import ApiHelper, FakeServiceFactory, create_api
 
 
 def test_health(api: ApiHelper) -> None:
@@ -37,6 +38,22 @@ def test_engine_manifest_matches_file(api: ApiHelper) -> None:
     assert body["port"] == 8790
     assert "align" in body["capabilities"]
     assert body["defaults"]["aligner_backend"] == "hfa"
+
+
+def test_engine_manifest_reports_runtime_settings(tmp_path: Path) -> None:
+    client, _api = create_api(
+        tmp_path,
+        FakeServiceFactory(),
+        port=9001,
+        concurrency=3,
+        job_ttl_s=60,
+    )
+    with client:
+        body = client.get("/v1/engine_manifest").json()
+
+    assert body["port"] == 9001
+    assert body["defaults"]["concurrency"] == 3
+    assert body["defaults"]["job_ttl_s"] == 60
 
 
 def test_manifest_version_matches_package_metadata() -> None:
