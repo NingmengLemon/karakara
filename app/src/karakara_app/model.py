@@ -279,22 +279,34 @@ class Project:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
-        version = int(data.get("schema_version", 0))
-        if version > SCHEMA_VERSION:
+        if not isinstance(data, dict):
+            raise ValueError("工程文件顶层必须是 JSON 对象")
+        if "schema_version" not in data:
+            raise ValueError("工程文件缺少 schema_version")
+        version = data["schema_version"]
+        if isinstance(version, bool) or not isinstance(version, int):
+            raise ValueError("schema_version 必须是整数")
+        if version != SCHEMA_VERSION:
             raise ValueError(
-                f"工程 schema v{version} 比 app 支持的 v{SCHEMA_VERSION} 新"
+                f"工程 schema v{version} 不受支持；当前只支持 v{SCHEMA_VERSION}"
             )
+        if not isinstance(data.get("title"), str):
+            raise ValueError("工程文件缺少字符串 title")
+        for key in ("audio_tracks", "lyric_tracks"):
+            if not isinstance(data.get(key), list):
+                raise ValueError(f"工程文件缺少列表字段 {key}")
+        metadata = data.get("metadata", {})
+        if not isinstance(metadata, dict):
+            raise ValueError("工程文件的 metadata 必须是对象")
         return cls(
             schema_version=SCHEMA_VERSION,
-            title=str(data.get("title", "untitled")),
-            metadata={
-                str(key): str(value) for key, value in data.get("metadata", {}).items()
-            },
+            title=data["title"],
+            metadata={str(key): str(value) for key, value in metadata.items()},
             audio_tracks=[
-                AudioTrack.from_dict(track) for track in data.get("audio_tracks", [])
+                AudioTrack.from_dict(track) for track in data["audio_tracks"]
             ],
             lyric_tracks=[
-                LyricTrack.from_dict(track) for track in data.get("lyric_tracks", [])
+                LyricTrack.from_dict(track) for track in data["lyric_tracks"]
             ],
         )
 
@@ -399,7 +411,9 @@ class SetLineBoundaryCommand:
         found = project.find_line(self.line_id)
         if found is not None:
             line = found[1]
-            setattr(line, self.field, _clamp_line_boundary(line, self.field, self.new_ms))
+            setattr(
+                line, self.field, _clamp_line_boundary(line, self.field, self.new_ms)
+            )
             if self.field == "end_ms":
                 line.end_explicit = True
 
@@ -428,9 +442,7 @@ class SetWordBoundaryCommand:
         found = project.find_word(self.line_id, self.word_id)
         line = project.find_line(self.line_id)
         if found is not None and line is not None:
-            value = _clamp_word_boundary(
-                line[1], found[1], self.field, self.new_ms
-            )
+            value = _clamp_word_boundary(line[1], found[1], self.field, self.new_ms)
             setattr(found[1], self.field, value)
 
     def undo(self, project: Project) -> None:

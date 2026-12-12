@@ -3,6 +3,7 @@ from __future__ import annotations
 from itertools import pairwise
 from pathlib import Path
 
+import pytest
 from karakara_app.model import (
     AudioTrack,
     History,
@@ -47,6 +48,21 @@ def test_project_save_load_roundtrip(tmp_path: Path) -> None:
     assert loaded.audio_tracks[0].duration_ms == 60_000
     assert loaded.lyric_tracks[0].lines[0].start_ms == line.start_ms
     assert loaded.lyric_tracks[0].lines[0].text == "hello"
+
+
+def test_project_from_dict_rejects_non_project_json() -> None:
+    with pytest.raises(ValueError, match="schema_version"):
+        Project.from_dict({})
+
+    payload = _project()[0].to_dict()
+    payload["schema_version"] = 2
+    with pytest.raises(ValueError, match="不受支持"):
+        Project.from_dict(payload)
+
+    payload = _project()[0].to_dict()
+    del payload["title"]
+    with pytest.raises(ValueError, match="title"):
+        Project.from_dict(payload)
 
 
 def test_history_undo_redo() -> None:

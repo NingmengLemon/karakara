@@ -642,12 +642,19 @@ class MainWindow(QMainWindow):
             if track.id in self.audios or not track.path:
                 continue
             try:
-                self.audios[track.id] = load_audio(track.path)
+                self.audios[track.id] = load_audio(self._audio_file_path(track.path))
             except Exception as exc:  # noqa: BLE001
                 self.statusBar().showMessage(f"{track.name} not loaded: {exc}")
         self.timeline.audio = self.audio
         self.timeline.audios = self.audios
         self._sync_audio_mix()
+
+    def _audio_file_path(self, stored_path: str) -> Path:
+        """工程里的音频路径：相对路径按工程文件所在目录解析。"""
+        path = Path(stored_path)
+        if path.is_absolute() or self.project_path is None:
+            return path
+        return self.project_path.parent / path
 
     def _project_edited(self) -> None:
         if touches_lyrics(self.history.last_command):
@@ -696,7 +703,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Open Project", str(exc))
             return
         self.project = project
-        self.project_path = path
+        self.project_path = project.path
         self.history = History()
         self._lyrics_dirty = False
         self.timeline.history = self.history
@@ -709,11 +716,17 @@ class MainWindow(QMainWindow):
             if not track.path:
                 continue
             try:
-                audio = load_audio(track.path)
+                audio = load_audio(self._audio_file_path(track.path))
             except Exception as exc:  # noqa: BLE001
                 self.statusBar().showMessage(f"{track.name} not loaded: {exc}")
                 continue
-            self._apply_audio(audio, track_id=track.id, mark_dirty=False, rename=False)
+            self._apply_audio(
+                audio,
+                track_id=track.id,
+                mark_dirty=False,
+                rename=False,
+                persist_metadata=False,
+            )
         self._refresh_all()
         self.seek(0.0)
 
@@ -776,6 +789,7 @@ class MainWindow(QMainWindow):
         track_id: str | None = None,
         mark_dirty: bool = True,
         rename: bool = True,
+        persist_metadata: bool = True,
     ) -> None:
         source = audio.path
         track = self.project.find_audio_track(track_id) if track_id else None
@@ -790,11 +804,12 @@ class MainWindow(QMainWindow):
                 sample_rate=audio.sample_rate,
             )
             self.project.audio_tracks.append(track)
-        track.path = str(source)
+        if persist_metadata:
+            track.path = str(source)
+            track.duration_ms = audio.duration_ms
+            track.sample_rate = audio.sample_rate
         if rename:
             track.name = source.stem
-        track.duration_ms = audio.duration_ms
-        track.sample_rate = audio.sample_rate
         self.audios[track.id] = audio
         self.timeline.audio = self.audio
         self.timeline.audios = self.audios
@@ -1232,8 +1247,10 @@ class MainWindow(QMainWindow):
             new_ms = min(new_ms, max(0.0, item.end_ms - 1.0))
         else:
             new_ms = max(new_ms, item.start_ms + 1.0)
-        if word is None and field == "start_ms" and self._line_start_taken(
-            line, new_ms
+        if (
+            word is None
+            and field == "start_ms"
+            and self._line_start_taken(line, new_ms)
         ):
             self.statusBar().showMessage("Another line already starts here.")
             return

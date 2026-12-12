@@ -3,7 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, cast
 
+import numpy as np
 import pytest
+import soundfile as sf
 from karakara_app.lrc import serialize_lrc
 from karakara_app.main_window import MainWindow, apply_dark_theme
 from karakara_app.model import (
@@ -94,8 +96,35 @@ def test_load_project_keeps_track_name(qapp: QApplication, tmp_path: Path) -> No
         "Custom One",
         "Reference",
     ]
+    assert window.project.audio_tracks[0].path == str(sample_audio)
     assert len(window.player.tracks) == 2
     assert window.player.position_ms() == 0.0
+    window.history.mark_saved()
+    window.close()
+
+
+def test_load_project_resolves_relative_audio_path(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    audio_path = tmp_path / "audio.wav"
+    sf.write(str(audio_path), np.zeros(100, dtype=np.float32), 100)
+    project = Project.empty("relative")
+    project.audio_tracks.append(
+        AudioTrack(
+            id=new_id("audio"),
+            name="Relative",
+            path="audio.wav",
+            duration_ms=1_000,
+            sample_rate=100,
+        )
+    )
+    target = project.save(tmp_path / "project.json")
+
+    window = MainWindow(Project.empty())
+    window.load_project_path(target)
+
+    assert window.project.audio_tracks[0].path == "audio.wav"
+    assert len(window.player.tracks) == 1
     window.history.mark_saved()
     window.close()
 
