@@ -6,6 +6,9 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from karakara_engine import __version__
@@ -52,6 +55,15 @@ def create_app(
         temp_dir=resolved_settings.resolved_temp_dir(),
     )
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
+        try:
+            yield
+        finally:
+            close = getattr(factory, "close", None)
+            if callable(close):
+                close()
+
     app = FastAPI(
         title="karakara-engine",
         version=__version__,
@@ -62,6 +74,7 @@ def create_app(
             "max_fields": MAX_FORM_FIELDS,
             "max_part_size": MAX_FORM_PART_BYTES,
         },
+        lifespan=lifespan,
     )
     app.state.settings = resolved_settings
     app.state.manifest = manifest

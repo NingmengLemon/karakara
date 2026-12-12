@@ -6,6 +6,7 @@ runner 只关心"一次 job 怎么跑完"，不碰 job 状态机；异常与取�
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -19,6 +20,7 @@ from karakara_core.backends import (
 )
 from karakara_core.cancel import CancelToken
 from karakara_core.reports import ProgressCallback
+from karakara_core.separator import SubprocessStemSeparator
 from karakara_core.service import AlignOptions, AlignResult, KaraokeService
 from karakara_core.utils.lrc import Lyrics
 
@@ -52,16 +54,71 @@ def _noop() -> None:
 class ServiceHandle:
     """一次 job 用的 core 服务及释放回调。
 
-    ``KaraokeService`` 自己不持有可关闭的客户端；HTTP 对齐客户端与分离 worker 由
-    工厂创建，因此由工厂提供 ``close``。
+    ``KaraokeService`` 自己不持有可关闭的客户端；HTTP 对齐客户端由工厂创建，
+    因此由工厂提供 ``close``。分离 worker 是跨 job 复用的，生命周期由工厂统一管理。
     """
 
     service: AlignServiceProtocol
     close: Callable[[], None] = field(default_factory=lambda: _noop)
 
 
-#: 每次 job 都新装一套 core 服务；测试注入假工厂。
+#: engine 的服务工厂；测试注入假工厂。
 ServiceFactory = Callable[[AlignOptionsModel], ServiceHandle]
+
+
+class _DefaultServiceFactory:
+    """按 job 复用 HttpAligner，按后端/模型/设备复用分离 worker。"""
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._lock = threading.Lock()
+        self._separators: dict[tuple[str, str, str], SubprocessStemSeparator] = {}
+
+    def _separator(self, options: AlignOptionsModel) -> SubprocessStemSeparator:
+        key = (
+            options.separator_backend,
+            options.separator_model or "",
+            options.separator_device or "",
+        )
+        with self._lock:
+            separator = self._separators.get(key)
+            if separator is None:
+                separator = build_separator(
+                    options.separator_backend,
+                    model=options.separator_model,
+                    device=options.separator_device,
+                    request_timeout=resolve_timeout(self._settings.separator_timeout_s),
+                )
+                self._separators[key] = separator
+            return separator
+
+    def __call__(self, options: AlignOptionsModel) -> ServiceHandle:
+        timeout = (
+            options.aligner_timeout
+            if options.aligner_timeout is not None
+            else self._settings.aligner_timeout_s
+        )
+        aligner = HttpAligner(
+            base_url=resolve_aligner_url(
+                options.aligner_backend,
+                options.aligner_url or self._settings.aligner_url,
+            ),
+            timeout=resolve_timeout(timeout),
+        )
+        try:
+            separator = self._separator(options)
+        except Exception:
+            aligner.close()
+            raise
+        service = KaraokeService(aligner=aligner, separator=separator)
+        return ServiceHandle(service=service, close=aligner.close)
+
+    def close(self) -> None:
+        with self._lock:
+            separators = list(self._separators.values())
+            self._separators.clear()
+        for separator in separators:
+            separator.close()
 
 
 def build_default_service_factory(settings: Settings) -> ServiceFactory:
@@ -69,39 +126,7 @@ def build_default_service_factory(settings: Settings) -> ServiceFactory:
 
     工厂在 job 线程里才被调用：选项已经过预检，不会为一个非法请求白拉起 worker。
     """
-
-    def factory(options: AlignOptionsModel) -> ServiceHandle:
-        timeout = (
-            options.aligner_timeout
-            if options.aligner_timeout is not None
-            else settings.aligner_timeout_s
-        )
-        aligner = HttpAligner(
-            base_url=resolve_aligner_url(
-                options.aligner_backend,
-                options.aligner_url or settings.aligner_url,
-            ),
-            timeout=resolve_timeout(timeout),
-        )
-        try:
-            separator = build_separator(
-                options.separator_backend,
-                model=options.separator_model,
-                device=options.separator_device,
-                request_timeout=resolve_timeout(settings.separator_timeout_s),
-            )
-        except Exception:
-            aligner.close()
-            raise
-        service = KaraokeService(aligner=aligner, separator=separator)
-
-        def close() -> None:
-            separator.close()
-            aligner.close()
-
-        return ServiceHandle(service=service, close=close)
-
-    return factory
+    return _DefaultServiceFactory(settings)
 
 
 class AlignJobRunner:

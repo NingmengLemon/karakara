@@ -1,0 +1,77 @@
+from __future__ import annotations
+
+import pytest
+from karakara_engine.config import Settings
+from karakara_engine.jobs import runner
+from karakara_engine.schemas import AlignOptionsModel
+
+
+class _FakeSeparator:
+    def __init__(self) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _FakeAligner:
+    def __init__(self, **_kwargs: object) -> None:
+        self.closed = False
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def test_default_factory_reuses_separators_and_closes_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[_FakeSeparator] = []
+
+    def fake_build_separator(*_args: object, **_kwargs: object) -> _FakeSeparator:
+        separator = _FakeSeparator()
+        created.append(separator)
+        return separator
+
+    monkeypatch.setattr(runner, "build_separator", fake_build_separator)
+    monkeypatch.setattr(runner, "HttpAligner", _FakeAligner)
+    factory = runner.build_default_service_factory(Settings())
+    options = AlignOptionsModel()
+
+    first = factory(options)
+    first.close()
+    second = factory(options)
+    second.close()
+
+    assert len(created) == 1
+    assert not created[0].closed
+
+    close = getattr(factory, "close", None)
+    assert callable(close)
+    close()
+    assert created[0].closed
+
+
+def test_default_factory_uses_a_separator_per_model(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    created: list[_FakeSeparator] = []
+
+    def fake_build_separator(*_args: object, **_kwargs: object) -> _FakeSeparator:
+        separator = _FakeSeparator()
+        created.append(separator)
+        return separator
+
+    monkeypatch.setattr(runner, "build_separator", fake_build_separator)
+    monkeypatch.setattr(runner, "HttpAligner", _FakeAligner)
+    factory = runner.build_default_service_factory(Settings())
+
+    first = factory(AlignOptionsModel(separator_model="one.onnx"))
+    second = factory(AlignOptionsModel(separator_model="two.onnx"))
+    first.close()
+    second.close()
+
+    assert len(created) == 2
+    close = getattr(factory, "close", None)
+    assert callable(close)
+    close()
+    assert all(separator.closed for separator in created)
