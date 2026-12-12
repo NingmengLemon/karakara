@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from karakara_app.i18n import tr
+
 
 def _format_ms(value: float | None) -> str:
     if value is None:
@@ -27,15 +29,21 @@ class ReportDialog(QDialog):
     def __init__(self, report: RunReport, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.report = report
-        self.setWindowTitle("Alignment Report")
+        self.setWindowTitle(tr("report.title"))
         self.resize(1_000, 560)
         layout = QVBoxLayout(self)
         counts = report.counts
         summary = QLabel(
-            f"aligned {counts.aligned}/{counts.total_lines}  "
-            f"preserved {counts.preserved}  skipped {counts.skipped}  "
-            f"failed {counts.failed}  units {counts.units}  "
-            f"zero-length {counts.zero_length}"
+            tr(
+                "status.alignment_summary",
+                aligned=counts.aligned,
+                total=counts.total_lines,
+                preserved=counts.preserved,
+                skipped=counts.skipped,
+                failed=counts.failed,
+                units=counts.units,
+                zero=counts.zero_length,
+            )
         )
         layout.addWidget(summary)
         if report.warnings:
@@ -47,17 +55,17 @@ class ReportDialog(QDialog):
         table = QTableWidget(len(report.lines), 11, self)
         table.setHorizontalHeaderLabels(
             [
-                "#",
-                "status",
-                "units",
-                "zero",
-                "coverage",
-                "start",
-                "end",
-                "trimmed",
-                "reason",
-                "warnings",
-                "text",
+                tr("report.col.index"),
+                tr("report.col.status"),
+                tr("report.col.units"),
+                tr("report.col.zero"),
+                tr("report.col.coverage"),
+                tr("report.col.start"),
+                tr("report.col.end"),
+                tr("report.col.trimmed"),
+                tr("report.col.reason"),
+                tr("report.col.warnings"),
+                tr("report.col.text"),
             ]
         )
         table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
@@ -67,13 +75,13 @@ class ReportDialog(QDialog):
         for row, line in enumerate(report.lines):
             values = [
                 str(line.index + 1),
-                line.status,
+                tr(f"report.status.{line.status}"),
                 str(line.units),
                 str(line.zero_length),
                 f"{line.coverage * 100:.1f}%" if line.coverage is not None else "",
                 _format_ms(line.start_ms),
                 _format_ms(line.end_ms),
-                "yes" if line.trimmed else "",
+                tr("report.yes") if line.trimmed else "",
                 line.reason or "",
                 "; ".join(line.warnings),
                 line.text,

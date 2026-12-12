@@ -43,7 +43,7 @@ from karakara_app.audio import (
     output_device_key,
     output_devices,
 )
-from karakara_app.i18n import tr
+from karakara_app.i18n import current_language, set_language, tr
 from karakara_app.lrc import (
     PLACEHOLDER_LINE_MS,
     export_lyric_tracks,
@@ -160,6 +160,8 @@ class MainWindow(QMainWindow):
         self.last_report: RunReport | None = None
         self._lyrics_dirty = False
         self._settings = QSettings("karakara", "karakara")
+        self._action_keys: list[tuple[QAction, str]] = []
+        self._language_actions: dict[str, QAction] = {}
         # audio 是派生值，唯一 owner 是 audios + project.audio_tracks。
         self._build_actions()
         self._build_ui()
@@ -193,6 +195,7 @@ class MainWindow(QMainWindow):
         checkable: bool = False,
     ) -> QAction:
         action = QAction(tr(key), self)
+        self._action_keys.append((action, key))
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
         if checkable:
@@ -328,7 +331,7 @@ class MainWindow(QMainWindow):
         )
         self.action_report.setEnabled(False)
 
-        file_menu = self.menuBar().addMenu(tr("menu.file"))
+        file_menu = self.file_menu = self.menuBar().addMenu(tr("menu.file"))
         file_menu.addAction(self.action_open_project)
         file_menu.addAction(self.action_open_audio)
         file_menu.addAction(self.action_open_lyrics)
@@ -341,11 +344,11 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.action_quit)
 
-        edit_menu = self.menuBar().addMenu(tr("menu.edit"))
+        edit_menu = self.edit_menu = self.menuBar().addMenu(tr("menu.edit"))
         edit_menu.addAction(self.action_undo)
         edit_menu.addAction(self.action_redo)
 
-        track_menu = self.menuBar().addMenu(tr("menu.track"))
+        track_menu = self.track_menu = self.menuBar().addMenu(tr("menu.track"))
         track_menu.addAction(self.action_open_reference)
         track_menu.addSeparator()
         track_menu.addAction(self.action_add_lyric_track)
@@ -356,7 +359,7 @@ class MainWindow(QMainWindow):
         track_menu.addSeparator()
         track_menu.addAction(self.action_track_properties)
 
-        timing_menu = self.menuBar().addMenu(tr("menu.timing"))
+        timing_menu = self.timing_menu = self.menuBar().addMenu(tr("menu.timing"))
         timing_menu.addAction(self.action_align)
         timing_menu.addAction(self.action_align_selected)
         timing_menu.addAction(self.action_report)
@@ -370,15 +373,25 @@ class MainWindow(QMainWindow):
         timing_menu.addAction(self.action_merge_line)
         timing_menu.addAction(self.action_delete_line)
         timing_menu.addAction(self.action_edit_line)
-        word_menu = timing_menu.addMenu(tr("menu.word"))
+        word_menu = self.word_menu = timing_menu.addMenu(tr("menu.word"))
         word_menu.addAction(self.action_split_line_words)
         word_menu.addAction(self.action_split_word)
         word_menu.addAction(self.action_merge_word)
         word_menu.addAction(self.action_delete_word)
         word_menu.addAction(self.action_edit_word)
 
-        view_menu = self.menuBar().addMenu(tr("menu.view"))
+        view_menu = self.view_menu = self.menuBar().addMenu(tr("menu.view"))
         view_menu.addAction(self.action_fit)
+
+        self.language_menu = self.menuBar().addMenu(tr("menu.language"))
+        for code, key in (("en", "language.english"), ("zh", "language.chinese")):
+            action = self._action(key, checkable=True)
+            action.setChecked(current_language() == code)
+            action.triggered.connect(
+                lambda _checked, language=code: self.set_ui_language(language)
+            )
+            self._language_actions[code] = action
+            self.language_menu.addAction(action)
 
     def _set_start(self) -> None:
         self.set_boundary("start_ms")
@@ -387,7 +400,7 @@ class MainWindow(QMainWindow):
         self.set_boundary("end_ms")
 
     def _build_ui(self) -> None:
-        toolbar = QToolBar(tr("ui.transport"), self)
+        toolbar = self.toolbar = QToolBar(tr("ui.transport"), self)
         toolbar.setMovable(False)
         toolbar.addAction(self.action_play)
         toolbar.addAction(self.action_stop)
@@ -396,7 +409,8 @@ class MainWindow(QMainWindow):
         self.time_label.setMinimumWidth(190)
         toolbar.addWidget(self.time_label)
         toolbar.addSeparator()
-        toolbar.addWidget(QLabel(tr("ui.output")))
+        self.output_label = QLabel(tr("ui.output"))
+        toolbar.addWidget(self.output_label)
         self.output_combo = QComboBox()
         self.output_combo.setMinimumWidth(220)
         self.output_combo.setToolTip("Audio output device")
@@ -430,12 +444,59 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage(tr("ui.hint_start"))
 
+    def set_ui_language(self, language: str) -> None:
+        set_language(language)
+        for code, action in self._language_actions.items():
+            action.setChecked(code == current_language())
+        self.retranslate_ui()
+        self.statusBar().showMessage(
+            tr(
+                "status.language_switched",
+                language=tr(f"language.{current_language()}"),
+            )
+        )
+
+    def retranslate_ui(self) -> None:
+        for action, key in self._action_keys:
+            if action is self.action_play:
+                action.setText(
+                    tr("action.pause") if self.player.is_playing else tr("action.play")
+                )
+            else:
+                action.setText(tr(key))
+        for menu, key in (
+            (self.file_menu, "menu.file"),
+            (self.edit_menu, "menu.edit"),
+            (self.track_menu, "menu.track"),
+            (self.timing_menu, "menu.timing"),
+            (self.word_menu, "menu.word"),
+            (self.view_menu, "menu.view"),
+            (self.language_menu, "menu.language"),
+        ):
+            menu.setTitle(tr(key))
+        self.toolbar.setWindowTitle(tr("ui.transport"))
+        self.output_label.setText(tr("ui.output"))
+        self.inspector_title.setText(tr("ui.inspector"))
+        self.words_title.setText(tr("ui.words"))
+        self.btn_start.setText(tr("action.set_start"))
+        self.btn_end.setText(tr("action.set_end"))
+        self.btn_lock.setText(tr("action.lock"))
+        self.btn_split.setText(tr("action.split"))
+        self.btn_merge.setText(tr("action.merge"))
+        self.btn_delete.setText(tr("action.delete"))
+        self.btn_edit.setText(tr("action.edit_text"))
+        self._update_inspector()
+        self._update_preview()
+        self.timeline.update()
+
     def _populate_output_devices(self) -> None:
         try:
             devices = output_devices()
         except Exception as exc:  # noqa: BLE001
             devices = []
-            self.statusBar().showMessage(f"Audio devices unavailable: {exc}")
+            self.statusBar().showMessage(
+                tr("status.audio_devices_unavailable", error=exc)
+            )
         saved_key = self._settings.value("audio/output_device_key", "")
         default_index = default_output_device()
         self.output_combo.blockSignals(True)
@@ -456,7 +517,7 @@ class MainWindow(QMainWindow):
             self.output_combo.setCurrentIndex(position)
             self.player.set_device(int(self.output_combo.currentData()))
         else:
-            self.output_combo.addItem("No output device", None)
+            self.output_combo.addItem(tr("status.no_output_device"), None)
             self.output_combo.setEnabled(False)
             self.player.set_device(None)
         self.output_combo.blockSignals(False)
@@ -478,17 +539,19 @@ class MainWindow(QMainWindow):
         self.player.set_device(device)
         if self.player.error:
             self.statusBar().showMessage(
-                f"Output device unavailable: {self.player.error}"
+                tr("status.output_device_unavailable", error=self.player.error)
             )
         elif self.audio is not None:
-            self.statusBar().showMessage(f"Output: {self.output_combo.currentText()}")
+            self.statusBar().showMessage(
+                tr("status.output", name=self.output_combo.currentText())
+            )
 
     def _build_inspector(self) -> QWidget:
         panel = QWidget(self)
         panel.setMinimumWidth(280)
         panel.setMaximumWidth(360)
         layout = QVBoxLayout(panel)
-        title = QLabel(tr("ui.inspector"))
+        title = self.inspector_title = QLabel(tr("ui.inspector"))
         title.setStyleSheet("font-weight: 600; font-size: 14px;")
         layout.addWidget(title)
         self.inspector_line = QLabel(tr("ui.no_line_selected"))
@@ -525,7 +588,7 @@ class MainWindow(QMainWindow):
         self.btn_edit = QPushButton(tr("action.edit_text"))
         layout.addWidget(self.btn_edit)
 
-        words_title = QLabel(tr("ui.words"))
+        words_title = self.words_title = QLabel(tr("ui.words"))
         words_title.setStyleSheet(f"color: {MUTED}; margin-top: 8px;")
         layout.addWidget(words_title)
         self.word_list = QListWidget()
@@ -689,7 +752,9 @@ class MainWindow(QMainWindow):
             try:
                 self.audios[track.id] = load_audio(self._audio_file_path(track.path))
             except Exception as exc:  # noqa: BLE001
-                self.statusBar().showMessage(f"{track.name} not loaded: {exc}")
+                self.statusBar().showMessage(
+                    tr("status.track_not_loaded", name=track.name, error=exc)
+                )
         self.timeline.audio = self.audio
         self.timeline.audios = self.audios
         self._sync_audio_mix()
@@ -770,7 +835,9 @@ class MainWindow(QMainWindow):
             try:
                 audio = load_audio(self._audio_file_path(track.path))
             except Exception as exc:  # noqa: BLE001
-                self.statusBar().showMessage(f"{track.name} not loaded: {exc}")
+                self.statusBar().showMessage(
+                    tr("status.track_not_loaded", name=track.name, error=exc)
+                )
                 continue
             self._apply_audio(
                 audio,
@@ -823,7 +890,9 @@ class MainWindow(QMainWindow):
         self._apply_audio(audio, track_id=track.id, mark_dirty=True)
         self.timeline.refresh()
         self.timeline.fit_to_project()
-        self.statusBar().showMessage(f"Added reference audio {track.name}")
+        self.statusBar().showMessage(
+            tr("status.added_reference_audio", name=track.name)
+        )
 
     def load_audio_path(self, path: str | Path, *, mark_dirty: bool = True) -> None:
         self._load_audio_path(Path(path), mark_dirty=mark_dirty)
@@ -868,10 +937,10 @@ class MainWindow(QMainWindow):
         self._sync_audio_mix()
         if self.player.error:
             self.statusBar().showMessage(
-                f"Audio loaded, playback disabled: {self.player.error}"
+                tr("status.audio_loaded_playback_disabled", error=self.player.error)
             )
         else:
-            self.statusBar().showMessage(f"Loaded {source.name}")
+            self.statusBar().showMessage(tr("status.loaded_file", name=source.name))
         self.timeline.refresh()
         self.timeline.fit_to_project()
         if mark_dirty:
@@ -942,7 +1011,7 @@ class MainWindow(QMainWindow):
         if self.history.execute(command, self.project):
             self.timeline.refresh()
             self._project_edited()
-            self.statusBar().showMessage(f"Updated {track.name}")
+            self.statusBar().showMessage(tr("status.updated_track", name=track.name))
 
     def add_lyric_track(self) -> None:
         index = len(self.project.lyric_tracks)
@@ -956,7 +1025,7 @@ class MainWindow(QMainWindow):
             self.timeline.refresh()
             self.timeline.select_track("lyric", index)
             self._project_edited()
-            self.statusBar().showMessage(f"Added {track.name}")
+            self.statusBar().showMessage(tr("status.added_track", name=track.name))
 
     def remove_active_track(self) -> None:
         target = self.timeline.active_track or ("lyric", 0)
@@ -974,7 +1043,9 @@ class MainWindow(QMainWindow):
                 self.timeline.refresh()
                 self.timeline.select_track("lyric", 0)
                 self._project_edited()
-                self.statusBar().showMessage(f"Removed {track.name}")
+                self.statusBar().showMessage(
+                    tr("status.removed_track", name=track.name)
+                )
             return
         self.remove_active_lyric_track()
 
@@ -991,7 +1062,7 @@ class MainWindow(QMainWindow):
                 "lyric", min(index, len(self.project.lyric_tracks) - 1)
             )
             self._project_edited()
-            self.statusBar().showMessage(f"Removed {track.name}")
+            self.statusBar().showMessage(tr("status.removed_track", name=track.name))
 
     def move_active_track(self, delta: int) -> None:
         target = self.timeline.active_track
@@ -1030,10 +1101,18 @@ class MainWindow(QMainWindow):
         self.timeline.set_project(self.project)
         self.history.mark_dirty()
         self._refresh_all()
-        message = f"Loaded {len(track.lines)} lines"
         if imported.warnings:
-            message += f"; {len(imported.warnings)} warnings"
-        self.statusBar().showMessage(message)
+            self.statusBar().showMessage(
+                tr(
+                    "status.loaded_lines_warnings",
+                    count=len(track.lines),
+                    warnings=len(imported.warnings),
+                )
+            )
+        else:
+            self.statusBar().showMessage(
+                tr("status.loaded_lines", count=len(track.lines))
+            )
 
     def save_project(self) -> bool:
         if self.project_path is None:
@@ -1046,7 +1125,9 @@ class MainWindow(QMainWindow):
         self.history.mark_saved()
         self._lyrics_dirty = False
         self._update_title()
-        self.statusBar().showMessage(f"Saved {self.project_path.name}")
+        self.statusBar().showMessage(
+            tr("status.saved_file", name=self.project_path.name)
+        )
         return True
 
     def save_project_as(self) -> bool:
@@ -1068,7 +1149,7 @@ class MainWindow(QMainWindow):
         self.history.mark_saved()
         self._lyrics_dirty = False
         self._update_title()
-        self.statusBar().showMessage(f"Saved {target.name}")
+        self.statusBar().showMessage(tr("status.saved_file", name=target.name))
         return True
 
     def export_lrc(self) -> None:
@@ -1086,7 +1167,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, tr("dialog.export_lrc"), str(exc))
             return
-        self.statusBar().showMessage(f"Exported {Path(path).name}")
+        self.statusBar().showMessage(tr("status.exported_file", name=Path(path).name))
 
     def export_all_lrc(self) -> None:
         directory = QFileDialog.getExistingDirectory(
@@ -1099,7 +1180,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, tr("dialog.export_all"), str(exc))
             return
-        self.statusBar().showMessage(f"Exported {len(written)} lyric track files")
+        self.statusBar().showMessage(tr("status.exported_tracks", count=len(written)))
 
     # ---------------------------------------------------------------- transport
     def toggle_play(self) -> None:
@@ -1107,7 +1188,9 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr("ui.import_audio_first"))
             return
         if not self.player.available:
-            self.statusBar().showMessage(f"Playback unavailable: {self.player.error}")
+            self.statusBar().showMessage(
+                tr("status.playback_unavailable", error=self.player.error)
+            )
             return
         playing = self.player.toggle()
         self.action_play.setText(tr("action.pause") if playing else tr("action.play"))
@@ -1249,17 +1332,23 @@ class MainWindow(QMainWindow):
             track = self.project.ensure_lyric_track()
         old_lines = list(track.lines)
         new_lines = lines_from_lyrics(result.lyrics, old_lines)
-        command = ReplaceLinesCommand(track.id, old_lines, new_lines)
+        command = ReplaceLinesCommand(
+            track.id, old_lines, new_lines, "command.apply_alignment"
+        )
         if self.history.execute(command, self.project):
             self.timeline.refresh()
             self._project_edited()
             self._update_inspector()
         counts = result.report.counts
-        summary = (
-            f"aligned {counts.aligned}/{counts.total_lines}, "
-            f"preserved {counts.preserved}, skipped {counts.skipped}, "
-            f"failed {counts.failed}; units {counts.units}, "
-            f"zero-length {counts.zero_length}"
+        summary = tr(
+            "status.alignment_summary",
+            aligned=counts.aligned,
+            total=counts.total_lines,
+            preserved=counts.preserved,
+            skipped=counts.skipped,
+            failed=counts.failed,
+            units=counts.units,
+            zero=counts.zero_length,
         )
         self.last_report = result.report
         self.action_report.setEnabled(True)
@@ -1301,7 +1390,7 @@ class MainWindow(QMainWindow):
 
     def _on_align_cancelled(self, message: str) -> None:
         self._close_align_progress()
-        self.statusBar().showMessage(f"Alignment cancelled: {message}")
+        self.statusBar().showMessage(tr("status.alignment_cancelled", message=message))
 
     def _on_align_thread_finished(self) -> None:
         self._close_align_progress()
@@ -1341,10 +1430,19 @@ class MainWindow(QMainWindow):
         select_id: str | None,
         status_key: str,
     ) -> None:
+        command_labels = {
+            "status.pasted_lyrics": "command.paste_lyrics",
+            "status.added_line": "command.add_line",
+            "status.split_line": "command.split_line",
+            "status.merged_line": "command.merge_lines",
+            "status.deleted_line": "command.delete_line",
+            "status.edited_line": "command.edit_line",
+        }
         command = ReplaceLinesCommand(
             track.id,
             copy.deepcopy(track.lines),
             copy.deepcopy(new_lines),
+            command_labels.get(status_key, "command.replace_lines"),
         )
         if self.history.execute(command, self.project):
             self.timeline.refresh()
@@ -1632,12 +1730,14 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr("status.line_no_text"))
             return
         command = ReplaceWordsCommand(
-            line.id, copy.deepcopy(line.words), words, "按文本拆行"
+            line.id, copy.deepcopy(line.words), words, "command.split_line_words"
         )
         if self.history.execute(command, self.project):
             self._project_edited()
             self.timeline.select_word(line.id, words[0].id)
-            self.statusBar().showMessage(f"Split line into {len(words)} words")
+            self.statusBar().showMessage(
+                tr("status.split_line_words", count=len(words))
+            )
 
     def split_selected_word(self) -> None:
         context = self._selected_word_context()
@@ -1655,7 +1755,9 @@ class MainWindow(QMainWindow):
         old_words = copy.deepcopy(line.words)
         new_words = list(line.words)
         new_words[index : index + 1] = [parts[0], parts[1]]
-        command = ReplaceWordsCommand(line.id, old_words, new_words, "拆分词")
+        command = ReplaceWordsCommand(
+            line.id, old_words, new_words, "command.split_word"
+        )
         if self.history.execute(command, self.project):
             self._project_edited()
             self.timeline.select_word(line.id, parts[1].id)
@@ -1683,7 +1785,9 @@ class MainWindow(QMainWindow):
         old_words = copy.deepcopy(line.words)
         new_words = list(line.words)
         new_words[left_index : right_index + 1] = [merged]
-        command = ReplaceWordsCommand(line.id, old_words, new_words, "合并词")
+        command = ReplaceWordsCommand(
+            line.id, old_words, new_words, "command.merge_word"
+        )
         if self.history.execute(command, self.project):
             self._project_edited()
             self.timeline.select_word(line.id, merged.id)
@@ -1701,7 +1805,9 @@ class MainWindow(QMainWindow):
         old_words = copy.deepcopy(line.words)
         new_words = list(line.words)
         new_words.pop(index)
-        command = ReplaceWordsCommand(line.id, old_words, new_words, "删除词")
+        command = ReplaceWordsCommand(
+            line.id, old_words, new_words, "command.delete_word"
+        )
         if not self.history.execute(command, self.project):
             return
         self._project_edited()
@@ -1710,9 +1816,7 @@ class MainWindow(QMainWindow):
             self.timeline.select_word(line.id, target.id)
         else:
             self.timeline.select_line(line.id)
-            self.statusBar().showMessage(
-                "Deleted the last word; line is now line-level."
-            )
+            self.statusBar().showMessage(tr("status.deleted_last_word"))
             return
         self.statusBar().showMessage(tr("status.deleted_word"))
 
@@ -1735,7 +1839,9 @@ class MainWindow(QMainWindow):
             replace(item, text=text) if item.id == word.id else item
             for item in line.words
         ]
-        command = ReplaceWordsCommand(line.id, old_words, new_words, "编辑词文本")
+        command = ReplaceWordsCommand(
+            line.id, old_words, new_words, "command.edit_word_text"
+        )
         if self.history.execute(command, self.project):
             self._project_edited()
             self.timeline.select_word(line.id, word.id)
@@ -1750,7 +1856,7 @@ class MainWindow(QMainWindow):
             self._ensure_audios()
             self.timeline.refresh()
             self._project_edited()
-            self.statusBar().showMessage(f"Undo: {label}")
+            self.statusBar().showMessage(tr("status.undo", label=tr(label)))
 
     def redo(self) -> None:
         command = self.history.next_redo()
@@ -1761,7 +1867,7 @@ class MainWindow(QMainWindow):
             self._ensure_audios()
             self.timeline.refresh()
             self._project_edited()
-            self.statusBar().showMessage(f"Redo: {label}")
+            self.statusBar().showMessage(tr("status.redo", label=tr(label)))
 
     # -------------------------------------------------------------------- close
     def closeEvent(self, event: QCloseEvent) -> None:

@@ -565,7 +565,7 @@ class TimelineWidget(QWidget):
                     ):
                         target.start_ms = drag.old_ms
                         self.update()
-                        self.status_message.emit("Another line already starts here.")
+                        self.status_message.emit(tr("status.duplicate_line_start"))
                         return
                 command = (
                     SetWordBoundaryCommand(
@@ -586,7 +586,7 @@ class TimelineWidget(QWidget):
                 )
                 if self.history.execute(command, self.project):
                     self.project_edited.emit()
-                    self.status_message.emit(command.label)
+                    self.status_message.emit(tr(command.label))
             return
         if self._pan is not None:
             self._pan = None
@@ -597,18 +597,32 @@ class TimelineWidget(QWidget):
     def _toggle_track_flag(self, track: TrackView, field: TrackFlag) -> None:
         data = track.data
         old_value = bool(getattr(data, field))
+        if field == "mute" and track.kind == "lyric":
+            label = (
+                "command.hide_lyric_track"
+                if not old_value
+                else "command.show_lyric_track"
+            )
+        elif field == "mute":
+            label = (
+                "command.mute_audio_track"
+                if not old_value
+                else "command.unmute_audio_track"
+            )
+        else:
+            label = "command.solo_track" if not old_value else "command.unsolo_track"
         command = SetTrackFlagCommand(
             track.kind,
             str(data.id),
             field,
             old_value,
             not old_value,
-            f"切换轨道 {field}",
+            label,
         )
         if self.history.execute(command, self.project):
             self.update()
             self.project_edited.emit()
-            self.status_message.emit(command.label)
+            self.status_message.emit(tr(command.label))
 
     def _finish_track_resize(self) -> None:
         resize = self._track_resize
@@ -627,7 +641,7 @@ class TimelineWidget(QWidget):
             self._rebuild_tracks()
             self.update()
             self.project_edited.emit()
-            self.status_message.emit(command.label)
+            self.status_message.emit(tr(command.label))
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = event.angleDelta().y()
@@ -711,7 +725,7 @@ class TimelineWidget(QWidget):
         if self.history.execute(command, self.project):
             self.update()
             self.project_edited.emit()
-            self.status_message.emit(command.label)
+            self.status_message.emit(tr(command.label))
 
     def _select_relative_line(self, delta: int) -> None:
         lines = self.project.iter_lines()

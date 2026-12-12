@@ -408,7 +408,7 @@ class SetLineBoundaryCommand:
     old_ms: float
     new_ms: float
     old_end_explicit: bool = True
-    label: str = "调整行边界"
+    label: str = "command.set_line_boundary"
 
     @property
     def is_noop(self) -> bool:
@@ -443,7 +443,7 @@ class SetWordBoundaryCommand:
     field: LineField
     old_ms: float
     new_ms: float
-    label: str = "调整词边界"
+    label: str = "command.set_word_boundary"
 
     @property
     def is_noop(self) -> bool:
@@ -570,7 +570,7 @@ class SetTrackPropertiesCommand:
     track_id: str
     old_values: dict[str, object]
     new_values: dict[str, object]
-    label: str = "编辑轨道"
+    label: str = "command.set_track_properties"
 
     @property
     def is_noop(self) -> bool:
@@ -595,7 +595,7 @@ class SetTrackPropertiesCommand:
 class AddLyricTrackCommand:
     track: LyricTrack
     index: int
-    label: str = "添加歌词轨"
+    label: str = "command.add_lyric_track"
 
     def apply(self, project: Project) -> None:
         project.lyric_tracks.insert(self.index, self.track)
@@ -610,7 +610,7 @@ class AddLyricTrackCommand:
 class RemoveLyricTrackCommand:
     track: LyricTrack
     index: int
-    label: str = "删除歌词轨"
+    label: str = "command.remove_lyric_track"
 
     def apply(self, project: Project) -> None:
         if self.track in project.lyric_tracks:
@@ -624,7 +624,7 @@ class RemoveLyricTrackCommand:
 class AddAudioTrackCommand:
     track: AudioTrack
     index: int
-    label: str = "添加音频轨"
+    label: str = "command.add_audio_track"
 
     def apply(self, project: Project) -> None:
         project.audio_tracks.insert(self.index, self.track)
@@ -638,7 +638,7 @@ class AddAudioTrackCommand:
 class RemoveAudioTrackCommand:
     track: AudioTrack
     index: int
-    label: str = "删除音频轨"
+    label: str = "command.remove_audio_track"
 
     def apply(self, project: Project) -> None:
         if self.track in project.audio_tracks:
@@ -653,7 +653,7 @@ class MoveTrackCommand:
     kind: TrackKind
     old_index: int
     new_index: int
-    label: str = "移动轨道"
+    label: str = "command.move_track"
 
     @property
     def is_noop(self) -> bool:
@@ -687,7 +687,7 @@ class ReplaceWordsCommand:
     line_id: str
     old_words: list[Word]
     new_words: list[Word]
-    label: str = "编辑词"
+    label: str = "command.edit_words"
 
     @property
     def is_noop(self) -> bool:
@@ -710,7 +710,7 @@ class SetLockedCommand:
     word_id: str | None
     old_locked: bool
     new_locked: bool
-    label: str = "切换锁定"
+    label: str = "command.toggle_lock"
 
     @property
     def is_noop(self) -> bool:
@@ -741,7 +741,7 @@ class SetTrackFlagCommand:
     field: TrackFlag
     old_value: bool
     new_value: bool
-    label: str = "切换轨道开关"
+    label: str = "command.toggle_track_flag"
 
     @property
     def is_noop(self) -> bool:
@@ -764,7 +764,7 @@ class SetTrackHeightCommand:
     track_id: str
     old_height: float
     new_height: float
-    label: str = "调整轨道高度"
+    label: str = "command.set_track_height"
 
     @property
     def is_noop(self) -> bool:
@@ -788,7 +788,7 @@ class ShiftLineCommand:
     old_end_ms: float
     new_start_ms: float
     new_end_ms: float
-    label: str = "平移行"
+    label: str = "command.shift_line"
 
     @property
     def is_noop(self) -> bool:
@@ -836,7 +836,7 @@ class ShiftWordCommand:
     old_end_ms: float
     new_start_ms: float
     new_end_ms: float
-    label: str = "平移词"
+    label: str = "command.shift_word"
 
     @property
     def is_noop(self) -> bool:
@@ -867,7 +867,7 @@ class ReplaceLinesCommand:
     track_id: str
     old_lines: list[LyricLine]
     new_lines: list[LyricLine]
-    label: str = "应用对齐结果"
+    label: str = "command.replace_lines"
 
     def apply(self, project: Project) -> None:
         track = project.find_track(self.track_id)

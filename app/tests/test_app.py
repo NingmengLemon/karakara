@@ -216,6 +216,45 @@ def test_undo_track_add_refreshes_timeline(qapp: QApplication) -> None:
     window.close()
 
 
+def test_track_flag_status_uses_the_selected_language(qapp: QApplication) -> None:
+    from karakara_app.i18n import set_language
+
+    project, _line = _project()
+    window = MainWindow(project)
+    lyric = next(view for view in window.timeline.tracks if view.kind == "lyric")
+    try:
+        window.set_ui_language("en")
+        window.timeline._toggle_track_flag(lyric, "mute")
+        assert window.statusBar().currentMessage() == "Hide lyric track"
+
+        window.set_ui_language("zh")
+        window.timeline._toggle_track_flag(lyric, "mute")
+        assert window.statusBar().currentMessage() == "显示歌词轨"
+    finally:
+        set_language("en")
+        window.history.mark_saved()
+        window.close()
+
+
+def test_language_switch_retranslates_the_window(qapp: QApplication) -> None:
+    from karakara_app.i18n import set_language
+
+    project, _line = _project()
+    window = MainWindow(project)
+    try:
+        window.set_ui_language("zh")
+        assert window.file_menu.title() == "文件(&F)"
+        assert window.action_open_audio.text() == "导入音频..."
+        assert window.language_menu.actions()[1].isChecked()
+        window.set_ui_language("en")
+        assert window.file_menu.title() == "&File"
+        assert window.action_open_audio.text() == "Import Audio..."
+    finally:
+        set_language("en")
+        window.history.mark_saved()
+        window.close()
+
+
 def test_paste_lyrics_creates_placeholder_lines(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:

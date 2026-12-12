@@ -27,8 +27,8 @@ LRC、SRT 和 WebVTT，LRC 导出走与 CLI 相同的 `lemony-lrc-parser` 方言
   `Import Reference Audio...` 增加参考音频轨。双击轨道头或
   `Track -> Track Properties...` 可改名称、颜色，歌词轨可改歌手/语言，音频轨可调 gain。
   多条音频轨会在回调里混成一个输出流；歌词轨的静音/独奏控制显示。
-- `--lang en|zh` 或 `KARAKARA_APP_LANG` 选择界面语言；字符串资源在
-  `app/src/karakara_app/locales/*.json`，缺翻译时回退英文。
+- `--lang en|zh`、`KARAKARA_APP_LANG` 或菜单里的 `Language` 选择界面语言；切换立即
+  重译菜单、工具栏和检查器，字符串资源在 `app/src/karakara_app/locales/*.json`，缺翻译时回退英文。
 - 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调；无歌词
   时间时可以先粘贴纯文本或用 `Add Line...` 建行。
 - 行级 LRC 生成第一批词：选中没有词级的行，`Split Line into Words` 按空白/CJK 字符切分，
