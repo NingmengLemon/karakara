@@ -72,7 +72,7 @@ def build_steps(*, only: str | None) -> list[Step]:
     steps: list[Step] = []
 
     if only not in ("workers", "app", "engine"):
-        # 根环境：core + cli + 图形 + runtime 的测试，以及全仓库的 lint/类型检查。
+        # 根环境：core + cli + runtime 的测试，以及全仓库的 lint/类型检查。
         steps.append(
             Step("ruff check（全仓库）", ["uv", "run", "ruff", "check", "."], ROOT)
         )

@@ -6,7 +6,7 @@
   `current/` / `records/` / `archive/` 三层，一次性移动了七八个文件。这类重构靠人眼核对
   链接必然漏（`grep` 只能找到写死的路径，找不到指向已删除文件的链接），所以做成闸门。
 * 三层结构本身不能退回平铺。
-* 现状文档里不能出现**已经搬走的入口路径**。起因：2026-09-25 把 CLI 与图形工具搬进
+* 现状文档里不能出现**已经搬走的入口路径**。起因：2026-09-25 把 CLI 搬进
   `packages/`，命令从 `uv run main.py` 变成 `uv run karakara`。这类「文档还在教旧命令」
   的问题不会让任何测试变红，只会让人照着做然后失败。
 * **说明文字里点名的仓库文件必须真的存在**。上一条只能拦几个写死的入口，而搬家会让
@@ -30,7 +30,6 @@ _SKIP_PREFIXES = ("http://", "https://", "mailto:", "#")
 #: 归档与记录是历史，不扫（它们本来就该保留当时的路径与命令）。
 _MOVED_ENTRIES = {
     r"(?<![A-Za-z0-9_])main\.py": "uv run karakara",
-    "scripts/offset_gui.py": "uv run --group gui karakara-gui",
     # worker 从 PEP 723 单文件脚本变成独立 uv project，启动方式跟着换了。
     "uv run --script": "uv --project workers/<名字> run python -m <模块>",
     "scripts/separator_worker": "workers/separator-demucs 或 workers/separator-audio-separator",
@@ -134,9 +133,9 @@ def test_current_docs_do_not_teach_the_old_entry_points(stale: str) -> None:
     assert not offenders, "\n".join(offenders)
 
 
-@pytest.mark.parametrize("stale", ["main.py", "scripts/offset_gui.py"])
+@pytest.mark.parametrize("stale", ["main.py"])
 def test_moved_entry_point_files_are_gone(stale: str) -> None:
-    """文件本身也没了：CLI 在 `karakara_cli/cli.py`，图形工具在 `karakara_gui/cli.py`。"""
+    """文件本身也没了：CLI 在 `karakara_cli/cli.py`。"""
     assert not (ROOT / stale).exists()
 
     assert not (ROOT / "src").exists(), "旧布局的 src/ 不该还在"

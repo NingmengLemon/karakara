@@ -4,7 +4,7 @@
 - 日期：2026-12-08
 - 决策：`core + engine + cli + app` 四块；engine 无状态；工程由 app 持有；app 技术栈待定（PySide6 / 纯 WebUI / Tauri）；CLI 只保留行级歌词逐字化
 - 产品目标：[2026-12-12-product-goal.md](2026-12-12-product-goal.md)
-- 关联：当前行为见 [../current/pipeline.md](../current/pipeline.md)、[../current/aligner.md](../current/aligner.md)、[../current/logging.md](../current/logging.md)、[../current/offset-gui.md](../current/offset-gui.md)；本文只描述准备怎么改
+- 关联：当前行为见 [../current/pipeline.md](../current/pipeline.md)、[../current/aligner.md](../current/aligner.md)、[../current/logging.md](../current/logging.md)、[../current/offset.md](../current/offset.md)；本文只描述准备怎么改
 - 前情：全库审查在 2026-12-07 做了一轮，P0「没有词级时间仍算成功」已在 2026-12-08 修复；本文不重复审查结论
 
 ## 1. 背景与目标
@@ -62,7 +62,7 @@ docs/
   archive/             # 历史
 ```
 
-workspace 现在有四个成员：core、cli、gui、runtime；`packages/karakara-gui` 仍是临时的偏移工具。`karakara` 命令名保留，Python import 名是 `karakara_cli` / `karakara_core` / `karakara_engine` / `karakara_runtime`。
+workspace 现在有三个成员：core、cli、runtime；旧 `karakara-gui` 已删除。`karakara` 命令名保留，Python import 名是 `karakara_cli` / `karakara_core` / `karakara_engine` / `karakara_runtime`。
 
 app 是主产品，但独立构建：是否进 uv workspace、是否分仓，取决于技术栈与发布方式，在阶段 6 再评估。
 
@@ -89,7 +89,7 @@ workers -> runtime
 
 core 不 import FastAPI、pydantic、uvicorn、argparse、tkinter，也不 import engine/cli/app。架构闸门在 `packages/karakara-core/tests/test_architecture.py`，用 AST 检查这些边界，防止以后回流。
 
-core 的依赖也要顺手收缩：`pydantic`、`pypinyin`、`zhconv`、`regex`、`eval-type-backport` 不属于 core 的运行时依赖；`soundfile` 只在测试/worker/GUI 用。engine 需要 pydantic，worker 需要各自的重依赖，各自声明。
+core 的依赖也要顺手收缩：`pydantic`、`pypinyin`、`zhconv`、`regex`、`eval-type-backport` 不属于 core 的运行时依赖；`soundfile` 只在测试/worker 用。engine 需要 pydantic，worker 需要各自的重依赖，各自声明。
 
 ## 5. core：纯后端
 
@@ -316,7 +316,7 @@ karakara version
 - `batch` 的目录发现、配对、逐项错误、`--strict-pairs`、`--fail-fast` 保留；批处理不要求 engine。
 - `doctor` 检查模型/submodule、worker 命令、配置路径；不要求 engine 在跑。`version` 输出 CLI 与 core 的版本。
 - 删除 `interactive.py` 与 tkinter；无参数时只打印帮助。文件选择、工程、时间轴编辑都交给 app。
-- 旧 `karakara-gui` 在 app 可用前保留为临时偏移工具；app 可用后删除。
+- 旧 `karakara-gui` 已删除；app 里的手动微调取代它的偏移对照用途。
 
 ## 8. app：主产品与工程持有者
 
@@ -443,7 +443,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 ### 阶段 2：拆 `karakara-core` 与 `karakara-cli`（包拆分已完成）
 
 - 新建 `packages/karakara-core` 与 `packages/karakara-cli`，移动代码；workspace 从三个成员
-  扩到四个（core、cli、gui、runtime），console script 由 `karakara-cli` 提供。
+  扩到三个（core、cli、runtime），console script 由 `karakara-cli` 提供。
 - CLI 收缩为 `align`/`batch`/`doctor`/`version`、删除 `interactive.py` **尚未做**：这一步只
   移动代码，命令集、参数与交互模式原样保留，留到后续阶段再收缩。
 - 架构闸门：`packages/karakara-core/tests/test_architecture.py` 检查 core 不 import
@@ -473,7 +473,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - aligner 先行：逐字初稿、逐行报告、应用/撤销。
 - 粗打后逐字化：完整 LRC + `only_lines` 只列选中未锁定行，保留锁定行与未选中行。
 - 分离结果缓存；重对齐不重复分离。
-- 删除旧 `karakara-gui`。
+- 旧 `karakara-gui` 已删除。
 
 ### 阶段 6：格式、多轨与打磨
 

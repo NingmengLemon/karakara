@@ -25,7 +25,7 @@
   [aligner.md](aligner.md)；评估过程见
   [records/2026-09-23-line-tail-trimming.md](../records/2026-09-23-line-tail-trimming.md)）。
 - **自动偏移估计不可靠，因此默认关闭。** 两条判据各自都会错且错在不同的歌上，所以它默认
-  不动时间轴；要偏移请用 `--offset` 手动给或走图形工具，`--estimate-offset` 是显式承担
+  不动时间轴；要偏移请用 `--offset` 手动给，或在 app 里逐行微调，`--estimate-offset` 是显式承担
   误判风险的选择。见 [offset.md](offset.md)。
 - **LRC 与音频版本不匹配时无解。** 歌词与音频属于不同剪辑时任何全局常量偏移都不成立，
   这类输入**需要人工发现**（`--offset` 或先看 `--dump-dir` 的产物）。
@@ -59,9 +59,8 @@
   等返回或超时，不能中断远端推理。
   job 表在内存里，重启或 TTL 过期后旧 job 会丢。见
   [engine README](../../packages/karakara-engine/README.md)。
-- **CLI 命令集还没收缩，`karakara-gui` 仍保留。** 入口是 `karakara` 或
-  `python -m karakara_cli`；CLI 仍保留完整的参数表与交互模式，
-  `karakara-gui` 仍是当前唯一的偏移对照工具。目标形态见
+- **CLI 命令集还没收缩。** 入口是 `karakara` 或 `python -m karakara_cli`；CLI 仍保留
+  完整的参数表与交互模式。旧 `karakara-gui` 已删除，当前唯一桌面端是 `app/`。目标形态见
   [拆分稿](../design/2026-12-08-engine-app-refactor.md)。
 - **没有 CI。** `ruff` / `ty` / `pytest` 都配好了，一次跑完用 `just check`（它调
   `scripts/check_all.py`，覆盖 7 个环境共 16 步），但仓库里没有 workflow，

@@ -15,14 +15,13 @@
 - `--log-level` / `-v` / `--log-file` **只影响诊断流**，不会让进度行变多或变少。
 - 逐项的失败（`FAILED <文件>: <原因>`）走诊断流，不走界面流。它是排查依据，
   本来就该和级别、文件一起被控制；`--log-level debug` 时还会带上完整回溯。
-- 用 `2>` 把诊断流重定向到文件也可以。`--log-file` 多出来的是：不用记住这件事、
-  以及图形界面下没有终端可看（`karakara-gui` 的 stderr 平时根本不可见）。
+- 用 `2>` 把诊断流重定向到文件也可以。`--log-file` 多出来的是：不用记住这件事，
+  以及长任务关掉终端后日志还能留下。
 
 ## 开关
 
-两个主入口（`karakara`、`karakara-gui`）共用 `add_logging_arguments` 的同一份定义，
-所以选项集合一致；四个 worker / 服务只加 `--log-file` 与 `-v`，级别主要由父进程通过
-环境变量传入。
+CLI（`karakara`）用 `add_logging_arguments` 的公共定义；四个 worker / 服务只加
+`--log-file` 与 `-v`，级别主要由父进程通过环境变量传入。
 
 | 开关 | 作用 |
 |---|---|
@@ -50,7 +49,6 @@
 | 标签 | 谁 |
 |---|---|
 | `main` | `karakara-cli`（`karakara_cli.cli`） |
-| `gui` | `karakara-gui`（`karakara_gui.cli`） |
 | `demucs` / `audio-sep` | 两个分离 worker |
 | `hfa` / `qwen3` | 两个对齐服务 |
 
@@ -121,7 +119,7 @@ DEBUG [main] karakara_core.loss_report: wrote tmp\e2e_rc1.lrc: 37 structural not
 
 | 入口 | 谁用 |
 |---|---|
-| `setup_logging` | 主进程：核心 CLI（`tag="main"`）与图形工具（`tag="gui"`） |
+| `setup_logging` | 主进程：CLI（`tag="main"`） |
 | `setup_worker_logging` | worker 与服务：级别来自环境变量，脚本自己的 `-v` 只是兜底 |
 | `worker_env` | 父进程算给子进程的环境变量 |
 | `add_logging_arguments` / `add_log_file_argument` | 两边的 argparse 开关 |

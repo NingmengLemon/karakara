@@ -101,7 +101,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help=(
             "手动指定全局时间偏移（ms）。正值=LRC偏早需延迟, 负值=LRC偏晚需提前。"
-            "默认不偏移；这是拿到正确偏移的推荐方式（也可用 karakara-gui 对着波形调）"
+            "默认不偏移；这是拿到正确偏移的推荐方式（可在 app 里逐行微调）"
         ),
     )
     offset_group.add_argument(
@@ -290,7 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="批处理时遇到第一个失败任务立即停止",
     )
     # 日志开关在包本体里定义（`karakara_runtime.logging.add_logging_arguments`），
-    # 图形工具用的是同一份，免得两个入口的开关集合慢慢漂开。
+    # worker 与服务复用同一份 `--log-file` / `-v` 语义。
     add_logging_arguments(parser)
     return parser
 

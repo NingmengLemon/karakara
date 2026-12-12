@@ -1,4 +1,4 @@
-"""诊断日志的配置入口（核心、图形工具、四个 worker 共用这一份）。
+"""诊断日志的配置入口（CLI 与四个 worker 共用这一份）。
 
 两条通道刻意分开，别混：
 
@@ -12,7 +12,7 @@
 
 两个入口，各对应一类进程：
 
-* :func:`setup_logging`：主进程（核心 CLI、图形工具）。级别由命令行给。
+* :func:`setup_logging`：主进程（CLI）。级别由命令行给。
 * :func:`setup_worker_logging`：worker 与服务。级别由**父进程通过环境变量**传进来
   （:func:`worker_env` 产出），脚本自己的 ``-v`` 只是兜底。
 

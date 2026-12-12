@@ -26,7 +26,6 @@ FORBIDDEN = {
     "karakara_app",
     "karakara_cli",
     "karakara_engine",
-    "karakara_gui",
     "pydantic",
     "starlette",
     "tkinter",

@@ -291,8 +291,7 @@ def _apply_offset(
 
     自动估计**默认关闭**是刻意的：实测它误判偏多（两条能量判据各自都会错、且错在不同的
     歌上，见 :func:`~karakara_core.offset.validate_estimated_offset` 的表格），而错一次的代价
-    是把整首歌的切段推离人声。要偏移请用 ``--offset`` 手动指定，或者用图形工具
-    （``karakara-gui``）对着波形调。
+    是把整首歌的切段推离人声。要偏移请用 ``--offset`` 手动指定，或者在 app 里逐行微调。
 
     另两处刻意的行为：
 
@@ -325,7 +324,7 @@ def _apply_offset(
     else:
         logger.info(
             "自动偏移估计未启用（默认关闭，误判偏多）；按不偏移处理。"
-            "要偏移请用 --offset 手动指定，或用 karakara-gui 对着波形调，"
+            "要偏移请用 --offset 手动指定，或在 app 里逐行微调，"
             "也可以显式加 --estimate-offset 让它自己估（不保证准）"
         )
 
@@ -714,7 +713,7 @@ def gen_kara(
 
     ``offset_ms`` 是**手动**全局偏移（``None`` 表示不偏移）；``estimate_offset`` 才是
     要求自动估计。两者互斥，同时给会报错。自动估计默认关闭：实测它误判偏多，要偏移应当
-    用 ``offset_ms`` 手动指定或走图形工具（``karakara-gui``）。
+    用 ``offset_ms`` 手动指定或在 app 里逐行微调。
 
     ``target_lang`` 用于**跳过**语言不符的行（例如夹在日文歌词里的中文翻译行）；
     ``aligner_language`` 决定**送给对齐器**的语言，``"auto"`` 时按整首歌的

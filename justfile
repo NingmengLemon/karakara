@@ -4,7 +4,6 @@
 # 那条命令）：
 #
 #     just run -l song.lrc -a song.flac
-#     just gui song.lrc --audio song.flac
 #
 # 这里只是把 README 与 docs/current/ 里的那些命令原样记下来，不引入新逻辑：
 # 「为什么是这条命令」看文档，「有哪些开关」看 `just run --help`。
@@ -21,7 +20,7 @@ default:
 
 # ── 环境 ────────────────────────────────────────────────────────────────────
 
-# 把四个工作区成员装进根 .venv（app、engine 与四个 worker 的环境由 uv 按需准备，各自一个 .venv）
+# 把三个工作区成员装进根 .venv（app、engine 与四个 worker 的环境由 uv 按需准备，各自一个 .venv）
 sync:
     uv sync
 
@@ -34,10 +33,6 @@ lock project:
 # CLI：just run -l song.lrc -a song.flac -o song.kara.lrc
 run *args:
     uv run karakara "$@"
-
-# 图形工具（对波形调偏移、原地写回）：just gui song.lrc --audio song.flac
-gui *args:
-    uv run --group gui karakara-gui "$@"
 
 # 起 hfa 对齐服务（默认后端，127.0.0.1:8788）
 aligner *args:
@@ -66,7 +61,7 @@ worker project module *args:
 check:
     uv run python scripts/check_all.py
 
-# 只跑包侧（core + cli + 图形 + runtime）：改文档或核心时的快速循环
+# 只跑包侧（core + cli + runtime）：改文档或核心时的快速循环
 check-pkg:
     uv run python scripts/check_all.py --only packages
 

@@ -28,11 +28,11 @@ CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
 
 ## 跑起来
 
-下面是 CLI 与临时偏移 GUI 的用法；app 骨架的用法见下文。
+下面是 CLI 的用法；app 骨架的用法见下文。
 
 需要 `uv`、一块能跑 Demucs 的机器（CPU 也行，慢），以及对齐服务要用的模型。
-仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好四个包
-（core / cli / gui / runtime；四个 worker 各有自己的环境，由 uv 按需准备）。
+仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好三个包
+（core / cli / runtime；四个 worker 各有自己的环境，由 uv 按需准备）。
 
 ```bash
 # ① 起对齐服务（默认后端 hfa → 127.0.0.1:8788）
@@ -54,14 +54,8 @@ uv --project workers/separator-demucs run python -m karakara_sep_demucs --info
 uv --project workers/separator-audio-separator run python -m karakara_sep_audio_separator --list-models
 ```
 
-时间轴整体偏了（自动估计不可靠、需要人工判断），用临时 GUI 对照波形调偏移并写回歌词。
-它只做全局偏移，不是目标中的打轴 app：
-
-```bash
-uv run --group gui karakara-gui song.lrc --audio song.flac
-```
-
-`uv run karakara --help` 是 CLI 完整的开关清单。
+时间轴整体偏了（自动估计不可靠、需要人工判断），用 `--offset` 手动给全局偏移；app 里
+也可以先对照波形逐行微调。`uv run karakara --help` 是 CLI 完整的开关清单。
 
 新的 app 骨架是独立的 uv project，不占根 workspace：
 
@@ -96,12 +90,12 @@ core/engine 自动拉起。
 
 ## 现在到哪了
 
-- **当前有 CLI、临时偏移 GUI 和 PySide6 app 骨架。** app 已能手动打行级轴、导入导出 LRC、进程内调 core 做分离/对齐，并查看逐行报告；engine HTTP 是可选的，逐词编辑还没做。
+- **当前有 CLI 和 PySide6 app 骨架。** app 已能手动打行级轴、逐词编辑、导入导出 LRC、进程内调 core 做分离/对齐，并查看逐行报告；engine HTTP 是可选的。
 - **默认对齐后端是 HubertFA**（为歌声训练，10ms 帧）。日文实测零长度单元 1.9%、行区间覆盖率
   88.8%；代价是日文路径会丢促音、汉字读音靠猜。可选的 `qwen3` 后端量化在 80ms、零长度单元
   22.5%（最高一首 41.8%）。
 - **全局偏移默认不动。** 自动估计实测误判偏多（两条能量判据各自都会错、且错在不同的歌上），
-  所以要偏移请用 `--offset` 手动给或走图形工具；`--estimate-offset` 是显式承担误判风险的选择。
+  所以要偏移请用 `--offset` 手动给；`--estimate-offset` 是显式承担误判风险的选择。
 - **歌词错一个字会「从错处往后全毁」**，而且产物上看不出异常。
 - **LRC 与音频版本不匹配的输入无解**，需要人工发现。
 
@@ -120,7 +114,6 @@ core/engine 自动拉起。
 | 输出分成哪几条通道、日志怎么调详略 | [docs/current/logging.md](docs/current/logging.md) |
 | 对齐契约、两个后端、零长度单元怎么处理 | [docs/current/aligner.md](docs/current/aligner.md) |
 | 时间轴偏了怎么办 | [docs/current/offset.md](docs/current/offset.md) |
-| 用图形工具调偏移、写回歌词 | [docs/current/offset-gui.md](docs/current/offset-gui.md) |
 | 某行字幕被当署名吃掉了 | [docs/current/metadata-filter.md](docs/current/metadata-filter.md) |
 | 环境装不上、GPU 没生效 | [docs/current/environments.md](docs/current/environments.md) |
 | 哪些坑还在 | [docs/current/limits.md](docs/current/limits.md) |
@@ -132,7 +125,7 @@ core/engine 自动拉起。
 常用命令记在仓库根的 [justfile](justfile) 里（`just` 列出全部）：
 
 ```bash
-just sync                      # 把四个工作区成员装进根 .venv（editable）
+just sync                      # 把三个工作区成员装进根 .venv（editable）
 just check                     # 全部环境：ruff 全仓库 + 每个环境各自的 ty 与 pytest
 just lint                      # 或者分开跑
 just typecheck
@@ -141,14 +134,13 @@ just test -q tests/test_docs.py
 
 不想装 `just` 就直接照抄它里面的命令，两边是一回事。
 
-仓库没有 CI，这几件事都是手动跑。workspace 有四个包：core、cli、gui、runtime，
+仓库没有 CI，这几件事都是手动跑。workspace 有三个包：core、cli、runtime，
 另有独立的 app 与 engine 工程；测试跟着包/工程走：
 
 | 位置 | 内容 |
 |---|---|
 | `packages/karakara-core/` | 纯后端（导入名 `karakara_core`）：流水线、服务、报告、后端客户端 |
 | `packages/karakara-cli/` | CLI（导入名 `karakara_cli`，命令名 `karakara`）：参数、批处理、交互模式 |
-| `packages/karakara-gui/` | 临时图形工具：只调全局偏移（`uv run --group gui karakara-gui`） |
 | `packages/karakara-runtime/` | 核心与 worker 共用的底座：仓库定位、日志配置、行协议 |
 | `app/` | PySide6 打轴 app 骨架（`uv run --project app karakara-app`） |
 | `packages/karakara-engine/` | 无状态 align job HTTP 后端（`uv --project packages/karakara-engine run karakara-engine`） |
@@ -157,7 +149,7 @@ just test -q tests/test_docs.py
 | `tests/` | 仓库级检查：文档链接、入口一致性、worker project 的结构闸门 |
 | `scripts/`、`third_party/`、`models/`、`samples/`、`docs/` | 开发脚本、上游代码、模型、样本、文档 |
 
-上表是现状：workspace 成员是 core / cli / gui / runtime 四个包，app 与 engine 各有
+上表是现状：workspace 成员是 core / cli / runtime 三个包，app 与 engine 各有
 独立的 uv project；CLI 入口是 `karakara` 或 `python -m karakara_cli`。目标结构与
 剩余阶段见 [docs/design/2026-12-08-engine-app-refactor.md](docs/design/2026-12-08-engine-app-refactor.md)。
 
