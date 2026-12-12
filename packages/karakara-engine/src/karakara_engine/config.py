@@ -13,6 +13,7 @@ import os
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 #: 默认只绑定本机回环地址，避开对齐服务的 8787/8788。
 DEFAULT_HOST = "127.0.0.1"
@@ -84,6 +85,8 @@ class Settings:
         port: uvicorn 端口；默认 8790。
         temp_dir: job 临时目录的根；``None`` 用系统临时目录下的 ``karakara-engine``。
         aligner_url: 默认对齐服务地址；选项里的 ``aligner_url`` 优先。
+        aligner_allowed_hosts: 选项里的 ``aligner_url`` 允许的 host；空集合表示
+            只允许回环地址与 ``aligner_url`` 自己的 host。
         concurrency: 同时执行的 job 数；默认 1（GPU 分离/对齐会抢显存）。
         job_ttl_s: job 结束后临时产物保留秒数；默认 1800。
         max_active_jobs: queued + running 的 job 上限；超出直接 429，不无限排队。
@@ -96,6 +99,7 @@ class Settings:
     port: int = DEFAULT_PORT
     temp_dir: Path | None = None
     aligner_url: str | None = None
+    aligner_allowed_hosts: frozenset[str] = frozenset()
     concurrency: int = DEFAULT_CONCURRENCY
     job_ttl_s: float = DEFAULT_JOB_TTL_S
     max_active_jobs: int = DEFAULT_MAX_ACTIVE_JOBS
@@ -117,6 +121,13 @@ class Settings:
             ),
             temp_dir=Path(temp_raw) if temp_raw else None,
             aligner_url=_env_text("KARAKARA_ALIGNER_URL", "") or None,
+            aligner_allowed_hosts=frozenset(
+                part.strip().lower()
+                for part in os.environ.get("KARAKARA_ALIGNER_ALLOWED_HOSTS", "").split(
+                    ","
+                )
+                if part.strip()
+            ),
             concurrency=_env_int(
                 "KARAKARA_CONCURRENCY", DEFAULT_CONCURRENCY, minimum=1
             ),
@@ -138,3 +149,13 @@ class Settings:
         if self.temp_dir is not None:
             return self.temp_dir
         return Path(tempfile.gettempdir()) / "karakara-engine"
+
+    def allowed_aligner_hosts(self) -> frozenset[str]:
+        """允许的 aligner host；回环地址始终允许，另加配置的 host。"""
+        hosts = {"127.0.0.1", "localhost", "::1"}
+        hosts.update(self.aligner_allowed_hosts)
+        if self.aligner_url:
+            hostname = urlsplit(self.aligner_url).hostname
+            if hostname:
+                hosts.add(hostname.lower())
+        return frozenset(hosts)

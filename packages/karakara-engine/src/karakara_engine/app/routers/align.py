@@ -9,12 +9,16 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, Form, UploadFile, status
 from karakara_core.utils.lrc import Lyrics, load_lyrics
 
-from karakara_engine.app.dependencies import get_job_manager
-from karakara_engine.config import MAX_UPLOAD_BYTES
+from karakara_engine.app.dependencies import get_job_manager, get_settings
+from karakara_engine.config import MAX_UPLOAD_BYTES, Settings
 from karakara_engine.errors import ApiError
 from karakara_engine.jobs.manager import JobManager, JobQueueFull
 from karakara_engine.jobs.models import AlignJobInput
-from karakara_engine.options import parse_align_options, validate_align_options
+from karakara_engine.options import (
+    parse_align_options,
+    validate_align_options,
+    validate_aligner_url,
+)
 from karakara_engine.schemas import JobState
 
 router = APIRouter(tags=["align"])
@@ -118,11 +122,13 @@ async def submit_align(
     audio: Annotated[UploadFile, File(description="源音频文件")],
     lyrics: Annotated[str, Form(description="完整行级 LRC 文本")],
     manager: Annotated[JobManager, Depends(get_job_manager)],
+    settings: Annotated[Settings, Depends(get_settings)],
     options: Annotated[str, Form(description="AlignOptionsModel 的 JSON")] = "{}",
 ) -> JobState:
     """提交一次对齐 job；返回 202 与 queued 状态，不阻塞到完成。"""
     options_model = parse_align_options(options)
     validate_align_options(options_model)
+    validate_aligner_url(options_model.aligner_url, settings)
 
     try:
         manager.ensure_capacity()

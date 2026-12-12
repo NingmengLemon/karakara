@@ -29,6 +29,7 @@ uv --project packages/karakara-engine run python -m karakara_engine
 | `KARAKARA_ENGINE_PORT` | `8790` | 端口 |
 | `KARAKARA_TEMP_DIR` | 系统临时目录下的 `karakara-engine` | job 临时目录根 |
 | `KARAKARA_ALIGNER_URL` | 按后端默认值 | 默认对齐服务地址 |
+| `KARAKARA_ALIGNER_ALLOWED_HOSTS` | 回环地址 + `KARAKARA_ALIGNER_URL` 的 host | 允许客户端用 `options.aligner_url` 覆盖的 host（逗号分隔） |
 | `KARAKARA_CONCURRENCY` | `1` | 同时执行的 job 数 |
 | `KARAKARA_MAX_ACTIVE_JOBS` | `16` | queued + running 上限，超出 429 |
 | `KARAKARA_JOB_TTL_S` | `1800` | 结束后产物保留秒数 |
@@ -56,7 +57,8 @@ uv --project packages/karakara-engine run python -m karakara_engine
 `separator_device` / `language` / `target_lang` / `only_lines` / `ja_granularity` / `offset_ms` /
 `estimate_offset` / `min_vocal_activity` / `existing_byword_policy` /
 `refine_collapsed_words` / `trim_line_tail`。`metadata_filter` 暂不支持，engine 固定传
-`None`。
+`None`。`aligner_url` 只允许 http/https、不能带凭据，host 必须在
+`KARAKARA_ALIGNER_ALLOWED_HOSTS`、回环地址或 `KARAKARA_ALIGNER_URL` 的 host 里。
 
 所有非 2xx 响应使用同一形状：
 `{"code", "message", "detail", "remediation"}`；失败 job 的 `error` 还可能在 core 异常

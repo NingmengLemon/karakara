@@ -12,6 +12,7 @@ _ENV_NAMES = (
     "KARAKARA_ENGINE_PORT",
     "KARAKARA_TEMP_DIR",
     "KARAKARA_ALIGNER_URL",
+    "KARAKARA_ALIGNER_ALLOWED_HOSTS",
     "KARAKARA_CONCURRENCY",
     "KARAKARA_JOB_TTL_S",
     "KARAKARA_MAX_ACTIVE_JOBS",
@@ -38,7 +39,34 @@ def test_defaults() -> None:
     assert settings.aligner_timeout_s == 120.0
     assert settings.separator_timeout_s == 900.0
     assert settings.aligner_url is None
+    assert settings.allowed_aligner_hosts() == {
+        "127.0.0.1",
+        "localhost",
+        "::1",
+    }
     assert settings.resolved_temp_dir().name == "karakara-engine"
+
+
+def test_configured_aligner_host_is_allowed() -> None:
+    settings = Settings(aligner_url="http://other-host:9000")
+
+    assert "other-host" in settings.allowed_aligner_hosts()
+
+
+def test_explicit_allowed_hosts_extend_the_loopback_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("KARAKARA_ALIGNER_ALLOWED_HOSTS", "aligner.lan, 10.0.0.5")
+
+    settings = Settings.from_env()
+
+    assert settings.allowed_aligner_hosts() == {
+        "127.0.0.1",
+        "localhost",
+        "::1",
+        "aligner.lan",
+        "10.0.0.5",
+    }
 
 
 def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
