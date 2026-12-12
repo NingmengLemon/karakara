@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pytest
 from karakara_cli import cli as main_module
+from karakara_cli.batch import BatchJob
 from karakara_core import backends
 from karakara_core.backends import ALIGNER_BACKENDS, SEPARATOR_BACKENDS
 from karakara_runtime.paths import REPO_ROOT as _ROOT
@@ -450,6 +451,50 @@ def test_main_rejects_unsafe_separator_model(
 
     assert info.value.code == 2
     assert "非法分离模型名" in capsys.readouterr().err
+
+
+def test_run_batch_returns_nonzero_when_no_pairs_are_found(
+    tmp_path: Path,
+) -> None:
+    assert main_module.run_batch(_batch_args(tmp_path)) == 1
+
+
+def test_run_single_defaults_output_without_prompting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    jobs: list[BatchJob] = []
+
+    def fake_process_job(job: BatchJob, **_kwargs: object) -> None:
+        jobs.append(job)
+
+    def fail_input(*_args: object, **_kwargs: object) -> str:
+        raise AssertionError("run_single must not prompt when -l/-a are given")
+
+    monkeypatch.setattr(main_module, "process_job", fake_process_job)
+    monkeypatch.setattr(main_module, "build_aligner", lambda _args: _Closable())
+    monkeypatch.setattr(main_module, "build_separator", lambda _args: _Closable())
+    monkeypatch.setattr("builtins.input", fail_input)
+
+    main_module.run_single(
+        _batch_args(Path("."), lyrics="a.lrc", audio="a.flac", output=None)
+    )
+
+    assert len(jobs) == 1
+    assert jobs[0].output_path == Path("a.kara.lrc")
+
+
+def test_run_single_rejects_overwriting_the_input_lrc(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(main_module, "build_aligner", lambda _args: _Closable())
+    monkeypatch.setattr(main_module, "build_separator", lambda _args: _Closable())
+
+    code = main_module.run_single(
+        _batch_args(Path("."), lyrics="a.lrc", audio="a.flac", output="a.lrc")
+    )
+
+    assert code == 1
+    assert "must differ" in capsys.readouterr().out
 
 
 def test_run_single_forwards_the_granularity_to_the_pipeline(

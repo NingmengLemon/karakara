@@ -40,7 +40,7 @@ from karakara_cli.batch import (
     process_job,
     release_item_resources,
 )
-from karakara_cli.interactive import ask_for_input_file, ask_for_output_path
+from karakara_cli.interactive import ask_for_input_file
 
 logger = getLogger(__name__)
 
@@ -395,7 +395,10 @@ def run_batch(args: argparse.Namespace) -> int:
             print(f"  ... and {len(discovery.skipped) - 10} more")
     if not jobs:
         print(f"No matching LRC/audio pairs found under: {input_dir}")
-        return 0
+        print(
+            f"Batch finished: 0 succeeded, 0 failed, {len(discovery.skipped)} skipped"
+        )
+        return 1
 
     options = build_align_options(args)
     aligner = build_aligner(args)
@@ -445,12 +448,10 @@ def run_single(args: argparse.Namespace) -> int:
     )
     output_src = args.output
     if not output_src:
-        output_src = input("output: ").strip() or ask_for_output_path(
-            Path(lyrics_src).with_suffix(".kara.lrc")
-        )
-    if not output_src:
-        print("No output file specified. Exiting...")
-        return 0
+        output_src = str(Path(lyrics_src).with_suffix(".kara.lrc"))
+    if Path(output_src).resolve() == Path(lyrics_src).resolve():
+        print("Output path must differ from the input LRC.")
+        return 1
 
     job = BatchJob(Path(lyrics_src), Path(audio_src), Path(output_src))
     options = build_align_options(args)
