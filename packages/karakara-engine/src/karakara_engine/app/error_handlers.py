@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.status import HTTP_404_NOT_FOUND, HTTP_413_CONTENT_TOO_LARGE
 
 from karakara_engine.errors import ApiError
 
@@ -71,15 +72,15 @@ async def _validation_error_handler(request: Request, exc: Exception) -> JSONRes
 async def _http_error_handler(request: Request, exc: Exception) -> JSONResponse:
     if not isinstance(exc, StarletteHTTPException):
         return _internal_error(request, exc)
-    if exc.status_code == 413:
+    if exc.status_code == HTTP_413_CONTENT_TOO_LARGE:
         return _error_response(
-            413,
+            HTTP_413_CONTENT_TOO_LARGE,
             code="payload_too_large",
             message="请求体超过 engine 的大小上限",
             detail=None,
             remediation="缩小音频/歌词文件，或调大上传上限后再提交。",
         )
-    code = "not_found" if exc.status_code == 404 else "http_error"
+    code = "not_found" if exc.status_code == HTTP_404_NOT_FOUND else "http_error"
     message = exc.detail if isinstance(exc.detail, str) else str(exc.detail)
     return _error_response(exc.status_code, code=code, message=message)
 
