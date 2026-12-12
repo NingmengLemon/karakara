@@ -68,6 +68,16 @@ def _load_inference() -> Any:
     return inference
 
 
+def _get_inference() -> Any:
+    """惰性加载模型；并发首请求只允许一个线程真正加载。"""
+    if _inference is not None:
+        return _inference
+    with _INFERENCE_LOCK:
+        if _inference is None:
+            return _load_inference()
+        return _inference
+
+
 def align_one(
     audio_bytes: bytes,
     text: str,
@@ -84,7 +94,7 @@ def align_one(
     if not chunks:
         logger.debug("g2p 没有产出任何单元，跳过: language=%s text=%r", language, text)
         return []
-    inference = _load_inference()
+    inference = _get_inference()
     work = Path(tempfile.mkdtemp(prefix="hfa-align-"))
     started = time.perf_counter()
     try:
