@@ -9,8 +9,8 @@ CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
 > **Kara**oke & [**KARA**KARA](https://moegirl.icu/KARAKARA)。
 
 当前有一个 PySide6 app 骨架：工程、时间轴、波形、播放、手动行级打轴、LRC 导入导出、
-进程内调用 core 做分离/对齐、逐行报告表格和可选的 engine HTTP 模式已经可用；逐词编辑
-和多轨还在做。CLI 仍是完整的自动逐字化入口。产品目标、
+进程内调用 core 做分离/对齐、逐行报告表格、逐词编辑和基础多轨（增删歌词轨、静音/独奏、
+轨道高度）已经可用；多歌手/参考混音和打包还在做。CLI 仍是完整的自动逐字化入口。产品目标、
 三条人工打轴路径与 CLI 范围见 [产品目标](docs/design/2026-12-12-product-goal.md)，结构拆分见
 [engine/app 拆分](docs/design/2026-12-08-engine-app-refactor.md)。
 
@@ -65,8 +65,8 @@ uv run karakara-app --audio song.flac --lyrics song.lrc
 
 它已经有工程/轨道模型、时间轴、波形、播放、手动行级打轴、撤销/重做、LRC 导入导出、
 工程 JSON、`Timing -> Align All...` 的进程内分离/对齐、逐行报告表格，以及可选的
-engine HTTP 模式。逐词编辑和多轨还在后面；Align 需要先起对齐服务，分离 worker 由
-core/engine 自动拉起。
+engine HTTP 模式、逐词编辑和基础多轨控制。多歌手/参考音轨混音还在后面；Align 需要
+先起对齐服务，分离 worker 由 core/engine 自动拉起。
 
 ## CLI 常用开关
 

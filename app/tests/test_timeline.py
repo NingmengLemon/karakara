@@ -99,6 +99,25 @@ def test_zoom_bounds(qapp: QApplication) -> None:
     assert timeline.view_end_ms - timeline.view_start_ms >= 1_000.0
 
 
+def test_track_height_and_mute_controls(qapp: QApplication) -> None:
+    project, _line = _project()
+    lyric_track = project.ensure_lyric_track()
+    lyric_track.height = 220.0
+    history = History()
+    timeline = TimelineWidget(project, history)
+    timeline.resize(1_000, 600)
+    view = next(track for track in timeline.tracks if track.kind == "lyric")
+    assert view.height == 220.0
+
+    timeline._toggle_track_flag(view, "mute")
+    assert lyric_track.mute
+    history.undo(project)
+    assert not lyric_track.mute
+
+    timeline.select_track("lyric", 0)
+    assert timeline.active_track == ("lyric", 0)
+
+
 def _wheel_event(modifiers: Qt.KeyboardModifier) -> QWheelEvent:
     position = QPointF(500, 300)
     return QWheelEvent(

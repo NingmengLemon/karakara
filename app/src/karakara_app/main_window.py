@@ -49,10 +49,13 @@ from karakara_app.lrc import (
     write_lrc,
 )
 from karakara_app.model import (
+    AddLyricTrackCommand,
     AudioTrack,
     History,
     LyricLine,
+    LyricTrack,
     Project,
+    RemoveLyricTrackCommand,
     ReplaceLinesCommand,
     ReplaceWordsCommand,
     SetLineBoundaryCommand,
@@ -122,6 +125,7 @@ class MainWindow(QMainWindow):
         self._align_thread: QThread | None = None
         self._align_worker: AlignWorker | None = None
         self._align_progress: QProgressDialog | None = None
+        self._align_track_id: str | None = None
         self._last_align_settings = AlignSettings()
         self.last_report: RunReport | None = None
         self._lyrics_dirty = False
@@ -177,6 +181,12 @@ class MainWindow(QMainWindow):
         self.action_quit = self._action("Quit", shortcut="Ctrl+Q", slot=self.close)
         self.action_undo = self._action("Undo", shortcut="Ctrl+Z", slot=self.undo)
         self.action_redo = self._action("Redo", shortcut="Ctrl+Shift+Z", slot=self.redo)
+        self.action_add_lyric_track = self._action(
+            "Add Lyric Track", slot=self.add_lyric_track
+        )
+        self.action_remove_lyric_track = self._action(
+            "Remove Lyric Track", slot=self.remove_active_lyric_track
+        )
         self.action_play = self._action("Play", shortcut="Space", slot=self.toggle_play)
         self.action_stop = self._action("Stop", slot=self.stop)
         self.action_fit = self._action(
@@ -241,6 +251,10 @@ class MainWindow(QMainWindow):
         edit_menu = self.menuBar().addMenu(tr("&Edit"))
         edit_menu.addAction(self.action_undo)
         edit_menu.addAction(self.action_redo)
+
+        track_menu = self.menuBar().addMenu(tr("&Track"))
+        track_menu.addAction(self.action_add_lyric_track)
+        track_menu.addAction(self.action_remove_lyric_track)
 
         timing_menu = self.menuBar().addMenu(tr("&Timing"))
         timing_menu.addAction(self.action_align)
@@ -501,8 +515,16 @@ class MainWindow(QMainWindow):
         word_id = item.data(Qt.ItemDataRole.UserRole)
         self.timeline.select_word(self._current_line_id, str(word_id))
 
+    def _sync_audio_mute(self) -> None:
+        if not self.project.audio_tracks:
+            return
+        track = self.project.audio_tracks[0]
+        any_solo = any(item.solo for item in self.project.audio_tracks)
+        self.player.set_muted(track.mute or (any_solo and not track.solo))
+
     def _project_edited(self) -> None:
         self._lyrics_dirty = True
+        self._sync_audio_mute()
         self._update_title()
         self._update_inspector()
         self.timeline.update()
@@ -611,6 +633,7 @@ class MainWindow(QMainWindow):
         self.audio = audio
         self.timeline.audio = audio
         self.player.set_audio(audio)
+        self._sync_audio_mute()
         if self.player.error:
             self.statusBar().showMessage(
                 f"Audio loaded, playback disabled: {self.player.error}"
@@ -637,9 +660,53 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Open LRC", str(exc))
 
+    def _active_lyric_track(self) -> tuple[int, LyricTrack]:
+        active = self.timeline.active_track
+        if active is not None and active[0] == "lyric":
+            index = active[1]
+            if 0 <= index < len(self.project.lyric_tracks):
+                return index, self.project.lyric_tracks[index]
+        track = self.project.ensure_lyric_track()
+        return self.project.lyric_tracks.index(track), track
+
+    def add_lyric_track(self) -> None:
+        index = len(self.project.lyric_tracks)
+        track = LyricTrack(
+            id=new_id("track"),
+            name=f"Lyrics {index + 1}",
+            height=180.0,
+        )
+        command = AddLyricTrackCommand(track, index)
+        if self.history.execute(command, self.project):
+            self.timeline.refresh()
+            self.timeline.select_track("lyric", index)
+            self._project_edited()
+            self.statusBar().showMessage(f"Added {track.name}")
+
+    def remove_active_lyric_track(self) -> None:
+        if len(self.project.lyric_tracks) <= 1:
+            self.statusBar().showMessage("Keep at least one lyric track.")
+            return
+        index, track = self._active_lyric_track()
+        command = RemoveLyricTrackCommand(track, index)
+        if self.history.execute(command, self.project):
+            self.timeline.clear_selection()
+            self.timeline.refresh()
+            self.timeline.select_track(
+                "lyric", min(index, len(self.project.lyric_tracks) - 1)
+            )
+            self._project_edited()
+            self.statusBar().showMessage(f"Removed {track.name}")
+
     def load_lyrics_path(self, path: str | Path) -> None:
         target = Path(path)
-        track, imported = import_into_project(self.project, target)
+        _index, active_track = self._active_lyric_track()
+        track, imported = import_into_project(
+            self.project,
+            target,
+            track_id=active_track.id,
+            track_name=active_track.name,
+        )
         self.project.title = target.stem
         self.history = History()
         self._lyrics_dirty = True
@@ -757,8 +824,10 @@ class MainWindow(QMainWindow):
         if only_lines is not None:
             settings = replace(settings, only_lines=only_lines)
         self._last_align_settings = settings
+        _index, track = self._active_lyric_track()
+        self._align_track_id = track.id
         try:
-            lyrics = project_to_lyrics(self.project)
+            lyrics = project_to_lyrics(self.project, track_id=track.id)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Align", str(exc))
             return
@@ -821,7 +890,9 @@ class MainWindow(QMainWindow):
 
     def _on_align_finished(self, result: AlignResult) -> None:
         self._close_align_progress()
-        track = self.project.ensure_lyric_track()
+        track = self.project.find_track(self._align_track_id or "")
+        if track is None:
+            track = self.project.ensure_lyric_track()
         old_lines = list(track.lines)
         new_lines = lines_from_lyrics(result.lyrics, old_lines)
         command = ReplaceLinesCommand(track.id, old_lines, new_lines)

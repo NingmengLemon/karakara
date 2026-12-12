@@ -25,12 +25,17 @@ from PySide6.QtWidgets import QWidget
 
 from karakara_app.audio import AudioData
 from karakara_app.model import (
+    AudioTrack,
     History,
     LyricLine,
     LyricTrack,
     Project,
     SetLineBoundaryCommand,
+    SetTrackFlagCommand,
+    SetTrackHeightCommand,
     SetWordBoundaryCommand,
+    TrackFlag,
+    TrackKind,
     Word,
 )
 
@@ -39,6 +44,10 @@ RULER_H = 30.0
 AUDIO_TRACK_H = 110.0
 LYRIC_TRACK_H = 180.0
 TRACK_GAP = 4.0
+TRACK_MIN_H = 80.0
+TRACK_MAX_H = 320.0
+TRACK_BUTTON_W = 22.0
+TRACK_BUTTON_H = 18.0
 EDGE_PX = 6.0
 MIN_SPAN_MS = 1_000.0
 
@@ -67,7 +76,7 @@ class TrackView:
     height: float
     name: str
     color: str
-    data: object
+    data: AudioTrack | LyricTrack
 
 
 @dataclass(frozen=True)
@@ -97,12 +106,21 @@ class _Pan:
     view_end: float
 
 
+@dataclass
+class _TrackResize:
+    kind: TrackKind
+    track_id: str
+    press_y: float
+    old_height: float
+
+
 class TimelineWidget(QWidget):
     selection_changed = Signal(object)
     seek_requested = Signal(float)
     play_toggle_requested = Signal()
     project_edited = Signal()
     status_message = Signal(str)
+    track_selected = Signal(object)
 
     def __init__(
         self,
@@ -123,28 +141,32 @@ class TimelineWidget(QWidget):
         self._tracks: list[TrackView] = []
         self._drag: _Drag | None = None
         self._pan: _Pan | None = None
+        self._track_resize: _TrackResize | None = None
+        self.active_track: tuple[TrackKind, int] | None = None
         self.setMinimumHeight(360)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._rebuild_tracks()
+        if self.project.lyric_tracks:
+            self.active_track = ("lyric", 0)
 
     # ---------------------------------------------------------------- geometry
     def _rebuild_tracks(self) -> None:
         tracks: list[TrackView] = []
         y = RULER_H + 4.0
         for index, track in enumerate(self.project.audio_tracks):
+            height = max(TRACK_MIN_H, min(TRACK_MAX_H, float(track.height)))
             tracks.append(
-                TrackView(
-                    "audio", index, y, AUDIO_TRACK_H, track.name, AUDIO_COLOR, track
-                )
+                TrackView("audio", index, y, height, track.name, AUDIO_COLOR, track)
             )
-            y += AUDIO_TRACK_H + TRACK_GAP
+            y += height + TRACK_GAP
         for index, track in enumerate(self.project.lyric_tracks):
             color = WORD_COLORS[index % len(WORD_COLORS)]
+            height = max(TRACK_MIN_H, min(TRACK_MAX_H, float(track.height)))
             tracks.append(
-                TrackView("lyric", index, y, LYRIC_TRACK_H, track.name, color, track)
+                TrackView("lyric", index, y, height, track.name, color, track)
             )
-            y += LYRIC_TRACK_H + TRACK_GAP
+            y += height + TRACK_GAP
         self._tracks = tracks
         self.setMinimumHeight(int(max(360, y + 8.0)))
 
@@ -157,6 +179,7 @@ class TimelineWidget(QWidget):
         self.selected_line_id = None
         self.selected_word_id = None
         self.playhead_ms = 0.0
+        self.active_track = ("lyric", 0) if project.lyric_tracks else None
         self._rebuild_tracks()
         self.fit_to_project()
         self._emit_selection()
@@ -269,6 +292,22 @@ class TimelineWidget(QWidget):
     def mousePressEvent(self, event: QMouseEvent) -> None:
         x = event.position().x()
         y = event.position().y()
+        if event.button() == Qt.MouseButton.LeftButton and x < HEADER_W:
+            header = self._track_header_hit(x, y)
+            if header is not None:
+                action, track = header
+                self.select_track(track.kind, track.index)
+                if action in ("mute", "solo"):
+                    self._toggle_track_flag(track, action)
+                elif action == "resize":
+                    self._track_resize = _TrackResize(
+                        kind=track.kind,
+                        track_id=str(track.data.id),
+                        press_y=y,
+                        old_height=float(track.data.height),
+                    )
+                    self.setCursor(Qt.CursorShape.SizeVerCursor)
+                return
         if (
             event.button() == Qt.MouseButton.MiddleButton
             or event.button() == Qt.MouseButton.RightButton
@@ -280,6 +319,10 @@ class TimelineWidget(QWidget):
             return super().mousePressEvent(event)
         hit = self._hit_test(x, y)
         if isinstance(hit, Selection):
+            found = self.project.find_line(hit.line_id)
+            if found is not None:
+                track_index = self.project.lyric_tracks.index(found[0])
+                self.select_track("lyric", track_index)
             self.selected_line_id = hit.line_id
             self.selected_word_id = hit.word_id
             self._emit_selection()
@@ -307,6 +350,21 @@ class TimelineWidget(QWidget):
         return None
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._track_resize is not None:
+            resize = self._track_resize
+            track = self.project.find_track_any(resize.kind, resize.track_id)
+            if track is not None:
+                height = max(
+                    TRACK_MIN_H,
+                    min(
+                        TRACK_MAX_H,
+                        resize.old_height + event.position().y() - resize.press_y,
+                    ),
+                )
+                track.height = height
+                self._rebuild_tracks()
+                self.update()
+            return
         if self._drag is not None:
             delta_ms = (
                 (event.position().x() - self._drag.press_x)
@@ -350,6 +408,17 @@ class TimelineWidget(QWidget):
             self.view_end_ms = start + span
             self.update()
             return
+        if event.position().x() < HEADER_W:
+            header = self._track_header_hit(event.position().x(), event.position().y())
+            if header is None:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+            elif header[0] == "resize":
+                self.setCursor(Qt.CursorShape.SizeVerCursor)
+            elif header[0] in ("mute", "solo"):
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+            else:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
         hit = self._hit_test(event.position().x(), event.position().y())
         if isinstance(hit, Selection) and hit.edge in ("start", "end"):
             self.setCursor(Qt.CursorShape.SizeHorCursor)
@@ -357,6 +426,9 @@ class TimelineWidget(QWidget):
             self.setCursor(Qt.CursorShape.ArrowCursor)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._track_resize is not None:
+            self._finish_track_resize()
+            return
         if self._drag is not None:
             drag = self._drag
             self._drag = None
@@ -395,6 +467,41 @@ class TimelineWidget(QWidget):
             self.setCursor(Qt.CursorShape.ArrowCursor)
             return
         super().mouseReleaseEvent(event)
+
+    def _toggle_track_flag(self, track: TrackView, field: TrackFlag) -> None:
+        data = track.data
+        old_value = bool(getattr(data, field))
+        command = SetTrackFlagCommand(
+            track.kind,
+            str(data.id),
+            field,
+            old_value,
+            not old_value,
+            f"切换轨道 {field}",
+        )
+        if self.history.execute(command, self.project):
+            self.update()
+            self.project_edited.emit()
+            self.status_message.emit(command.label)
+
+    def _finish_track_resize(self) -> None:
+        resize = self._track_resize
+        self._track_resize = None
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+        if resize is None:
+            return
+        track = self.project.find_track_any(resize.kind, resize.track_id)
+        if track is None:
+            return
+        new_height = float(track.height)
+        command = SetTrackHeightCommand(
+            resize.kind, resize.track_id, resize.old_height, new_height
+        )
+        if self.history.execute(command, self.project):
+            self._rebuild_tracks()
+            self.update()
+            self.project_edited.emit()
+            self.status_message.emit(command.label)
 
     def wheelEvent(self, event: QWheelEvent) -> None:
         delta = event.angleDelta().y()
@@ -573,9 +680,47 @@ class TimelineWidget(QWidget):
                 painter.drawText(QRectF(x + 4, 2, 90, RULER_H - 4), _format_ms(value))
             value += step
 
+    def _track_flags(self, track: TrackView) -> tuple[bool, bool]:
+        data = track.data
+        return bool(getattr(data, "mute", False)), bool(getattr(data, "solo", False))
+
+    def _track_button_rects(self, track: TrackView) -> dict[str, QRectF]:
+        y = track.y + track.height - TRACK_BUTTON_H - 6
+        solo_x = HEADER_W - 8 - TRACK_BUTTON_W
+        mute_x = solo_x - TRACK_BUTTON_W - 4
+        return {
+            "mute": QRectF(mute_x, y, TRACK_BUTTON_W, TRACK_BUTTON_H),
+            "solo": QRectF(solo_x, y, TRACK_BUTTON_W, TRACK_BUTTON_H),
+        }
+
+    def _track_header_hit(self, x: float, y: float) -> tuple[str, TrackView] | None:
+        track = self._track_at(y)
+        if track is None:
+            return None
+        if y >= track.y + track.height - 6:
+            return "resize", track
+        buttons = self._track_button_rects(track)
+        if buttons["mute"].contains(x, y):
+            return "mute", track
+        if buttons["solo"].contains(x, y):
+            return "solo", track
+        return "select", track
+
+    def select_track(self, kind: TrackKind, index: int) -> None:
+        self.active_track = (kind, index)
+        self.track_selected.emit(self.active_track)
+        self.update()
+
+    def _track_active(self, track: TrackView) -> bool:
+        return self.active_track == (track.kind, track.index)
+
     def _paint_track_header(self, painter: QPainter, track: TrackView) -> None:
         painter.fillRect(QRectF(0, track.y, HEADER_W, track.height), QColor(PANEL))
         painter.fillRect(QRectF(0, track.y, 4, track.height), QColor(track.color))
+        if self._track_active(track):
+            painter.setPen(QPen(QColor(SELECTED), 1))
+            painter.setBrush(Qt.BrushStyle.NoBrush)
+            painter.drawRect(QRectF(1, track.y + 1, HEADER_W - 2, track.height - 2))
         painter.setPen(QPen(QColor(TEXT), 1))
         painter.setFont(QFont("Segoe UI", 10))
         painter.drawText(
@@ -590,7 +735,18 @@ class TimelineWidget(QWidget):
             if track.kind == "audio"
             else f"{len(self.project.lyric_tracks[track.index].lines)} lines"
         )
-        painter.drawText(QRectF(14, track.y + 32, HEADER_W - 24, 18), subtitle)
+        painter.drawText(QRectF(14, track.y + 30, HEADER_W - 24, 18), subtitle)
+
+        mute, solo = self._track_flags(track)
+        for name, rect, active in (
+            ("M", self._track_button_rects(track)["mute"], mute),
+            ("S", self._track_button_rects(track)["solo"], solo),
+        ):
+            painter.setPen(QPen(QColor(SELECTED if active else LINE_COLOR), 1))
+            painter.setBrush(QColor("#314052" if active else PANEL_ALT))
+            painter.drawRoundedRect(rect, 3, 3)
+            painter.setPen(QPen(QColor(TEXT if active else MUTED), 1))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, name)
 
     def _paint_audio_track(self, painter: QPainter, track: TrackView) -> None:
         self._paint_track_header(painter, track)
@@ -607,6 +763,14 @@ class TimelineWidget(QWidget):
             painter.setPen(QPen(QColor(MUTED), 1))
             painter.setFont(QFont("Segoe UI", 9))
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "No audio loaded")
+            return
+        any_solo = any(item.solo for item in self.project.audio_tracks)
+        if getattr(track.data, "mute", False) or (
+            any_solo and not getattr(track.data, "solo", False)
+        ):
+            painter.setPen(QPen(QColor(MUTED), 1))
+            painter.setFont(QFont("Segoe UI", 9))
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Muted")
             return
         center = track.y + track.height / 2
         amplitude = track.height / 2 - 12
@@ -641,6 +805,9 @@ class TimelineWidget(QWidget):
         self._paint_track_header(painter, track)
         rect = QRectF(HEADER_W, track.y, self.width() - HEADER_W, track.height)
         painter.fillRect(rect, QColor(PANEL_ALT))
+        any_solo = any(item.solo for item in self.project.lyric_tracks)
+        if lyric_track.mute or (any_solo and not lyric_track.solo):
+            return
         painter.save()
         painter.setClipRect(rect)
         span = self._span()

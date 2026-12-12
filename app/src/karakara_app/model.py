@@ -20,6 +20,8 @@ from typing import Any, Literal, Protocol, Self
 SCHEMA_VERSION = 1
 Source = Literal["manual", "aligner", "import"]
 LineField = Literal["start_ms", "end_ms"]
+TrackKind = Literal["audio", "lyric"]
+TrackFlag = Literal["mute", "solo"]
 
 
 def new_id(prefix: str) -> str:
@@ -115,6 +117,9 @@ class LyricTrack:
     language: str = "auto"
     singer: str = ""
     lines: list[LyricLine] = field(default_factory=list)
+    mute: bool = False
+    solo: bool = False
+    height: float = 180.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -122,6 +127,9 @@ class LyricTrack:
             "name": self.name,
             "language": self.language,
             "singer": self.singer,
+            "mute": self.mute,
+            "solo": self.solo,
+            "height": self.height,
             "lines": [line.to_dict() for line in self.lines],
         }
 
@@ -133,6 +141,9 @@ class LyricTrack:
             language=str(data.get("language", "auto")),
             singer=str(data.get("singer", "")),
             lines=[LyricLine.from_dict(line) for line in data.get("lines", [])],
+            mute=bool(data.get("mute", False)),
+            solo=bool(data.get("solo", False)),
+            height=float(data.get("height", 180.0)),
         )
 
 
@@ -148,6 +159,7 @@ class AudioTrack:
     mute: bool = False
     solo: bool = False
     role: str = "mix"
+    height: float = 110.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -161,6 +173,7 @@ class AudioTrack:
             "mute": self.mute,
             "solo": self.solo,
             "role": self.role,
+            "height": self.height,
         }
 
     @classmethod
@@ -176,6 +189,7 @@ class AudioTrack:
             mute=bool(data.get("mute", False)),
             solo=bool(data.get("solo", False)),
             role=str(data.get("role", "mix")),
+            height=float(data.get("height", 110.0)),
         )
 
 
@@ -209,6 +223,19 @@ class Project:
             if track.id == track_id:
                 return track
         return None
+
+    def find_audio_track(self, track_id: str) -> AudioTrack | None:
+        for track in self.audio_tracks:
+            if track.id == track_id:
+                return track
+        return None
+
+    def find_track_any(
+        self, kind: TrackKind, track_id: str
+    ) -> AudioTrack | LyricTrack | None:
+        if kind == "audio":
+            return self.find_audio_track(track_id)
+        return self.find_track(track_id)
 
     def find_line(self, line_id: str) -> tuple[LyricTrack, LyricLine] | None:
         for track in self.lyric_tracks:
@@ -448,6 +475,34 @@ def merge_words(left: Word, right: Word) -> Word:
 
 
 @dataclass
+class AddLyricTrackCommand:
+    track: LyricTrack
+    index: int
+    label: str = "添加歌词轨"
+
+    def apply(self, project: Project) -> None:
+        project.lyric_tracks.insert(self.index, self.track)
+
+    def undo(self, project: Project) -> None:
+        if self.track in project.lyric_tracks:
+            project.lyric_tracks.remove(self.track)
+
+
+@dataclass
+class RemoveLyricTrackCommand:
+    track: LyricTrack
+    index: int
+    label: str = "删除歌词轨"
+
+    def apply(self, project: Project) -> None:
+        if self.track in project.lyric_tracks:
+            project.lyric_tracks.remove(self.track)
+
+    def undo(self, project: Project) -> None:
+        project.lyric_tracks.insert(self.index, self.track)
+
+
+@dataclass
 class ReplaceWordsCommand:
     line_id: str
     old_words: list[Word]
@@ -497,6 +552,53 @@ class SetLockedCommand:
         target = self._target(project)
         if target is not None:
             target.locked = self.old_locked
+
+
+@dataclass
+class SetTrackFlagCommand:
+    kind: TrackKind
+    track_id: str
+    field: TrackFlag
+    old_value: bool
+    new_value: bool
+    label: str = "切换轨道开关"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_value == self.new_value
+
+    def apply(self, project: Project) -> None:
+        track = project.find_track_any(self.kind, self.track_id)
+        if track is not None:
+            setattr(track, self.field, self.new_value)
+
+    def undo(self, project: Project) -> None:
+        track = project.find_track_any(self.kind, self.track_id)
+        if track is not None:
+            setattr(track, self.field, self.old_value)
+
+
+@dataclass
+class SetTrackHeightCommand:
+    kind: TrackKind
+    track_id: str
+    old_height: float
+    new_height: float
+    label: str = "调整轨道高度"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_height == self.new_height
+
+    def apply(self, project: Project) -> None:
+        track = project.find_track_any(self.kind, self.track_id)
+        if track is not None:
+            track.height = self.new_height
+
+    def undo(self, project: Project) -> None:
+        track = project.find_track_any(self.kind, self.track_id)
+        if track is not None:
+            track.height = self.old_height
 
 
 @dataclass

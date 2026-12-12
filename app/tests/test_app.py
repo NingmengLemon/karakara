@@ -64,6 +64,18 @@ def test_lyrics_load_does_not_prompt_for_audio_only_changes(
     window.close()
 
 
+def test_add_and_remove_lyric_track(qapp: QApplication) -> None:
+    project, _line = _project()
+    window = MainWindow(project)
+    window.add_lyric_track()
+    assert len(project.lyric_tracks) == 2
+    assert window.timeline.active_track == ("lyric", 1)
+    window.remove_active_lyric_track()
+    assert len(project.lyric_tracks) == 1
+    window.history.mark_saved()
+    window.close()
+
+
 def test_split_line_into_words(qapp: QApplication) -> None:
     project, line = _project()
     line.text = "hello world"

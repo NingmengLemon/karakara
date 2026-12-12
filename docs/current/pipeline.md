@@ -132,7 +132,7 @@ core/cli 的测试分别在 `packages/karakara-core/tests` 与 `packages/karakar
 | `karakara_runtime/` | 核心与 worker 共用的底座（独立发行版，只有标准库）：仓库定位、日志配置、worker 行协议，见 [logging.md](logging.md) 与 [environments.md](environments.md) |
 | `karakara_engine/` | 无状态 HTTP 后端（独立 uv project，`packages/karakara-engine`，默认 `127.0.0.1:8790`）：`/v1/align` job、状态/SSE、取消、`lyrics.lrc` 与 `report.json` artifact；不持有工程，见 [engine README](../../packages/karakara-engine/README.md) |
 | `karakara_cli/interactive.py` | 交互模式的文件对话框（tkinter，只在交互模式 import） |
-| `karakara_app/` | app 骨架：工程/撤销、LRC、音频、时间轴、主窗口、进程内 `KaraokeService` 对齐；入口 `uv run karakara-app`，见 [app/README.md](../../app/README.md) |
+| `karakara_app/` | app 骨架：工程/撤销、LRC、音频、多轨头（M/S、高度）、时间轴、主窗口、进程内 `KaraokeService` 对齐；入口 `uv run karakara-app`，见 [app/README.md](../../app/README.md) |
 | `workers/*/` | 重依赖的 worker 与服务：**独立 uv project**（各自 lock 与 `.venv`），通过路径依赖共用 `karakara-runtime`；启动命令由 `karakara_core/backends.py` 的登记表给出 |
 | `scripts/check_all.py` | 一次跑完所有环境的闸门（ruff + 每个环境各自的 ty 与 pytest）；project 清单按目录扫描 |
 | `third_party/` | 上游代码的 git submodule（HubertFA；权重在 gitignored 的 `models/`） |

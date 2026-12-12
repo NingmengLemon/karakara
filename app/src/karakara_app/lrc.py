@@ -146,9 +146,15 @@ def import_lrc(path: str | Path) -> LrcImport:
 
 
 def apply_import(
-    project: Project, imported: LrcImport, *, track_name: str = "Lyrics"
+    project: Project,
+    imported: LrcImport,
+    *,
+    track_name: str = "Lyrics",
+    track_id: str | None = None,
 ) -> LyricTrack:
-    track = project.ensure_lyric_track()
+    track = project.find_track(track_id) if track_id is not None else None
+    if track is None:
+        track = project.ensure_lyric_track()
     track.name = track_name
     track.lines = imported.lines
     project.metadata = dict(imported.metadata)
@@ -223,9 +229,11 @@ def validate_project(project: Project) -> None:
                     )
 
 
-def project_to_lyrics(project: Project) -> Lyrics:
+def project_to_lyrics(project: Project, *, track_id: str | None = None) -> Lyrics:
     validate_project(project)
-    track = project.ensure_lyric_track()
+    track = project.find_track(track_id) if track_id is not None else None
+    if track is None:
+        track = project.ensure_lyric_track()
     lyrics = Lyrics(
         metadata={str(key): str(value) for key, value in project.metadata.items()}
     )
@@ -288,7 +296,19 @@ def write_lrc(project: Project, path: str | Path) -> Path:
 
 
 def import_into_project(
-    project: Project, path: str | Path, *, track_name: str = "Lyrics"
+    project: Project,
+    path: str | Path,
+    *,
+    track_name: str = "Lyrics",
+    track_id: str | None = None,
 ) -> tuple[LyricTrack, LrcImport]:
     imported = import_lrc(path)
-    return apply_import(project, imported, track_name=track_name), imported
+    return (
+        apply_import(
+            project,
+            imported,
+            track_name=track_name,
+            track_id=track_id,
+        ),
+        imported,
+    )

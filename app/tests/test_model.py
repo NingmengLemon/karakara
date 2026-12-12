@@ -11,6 +11,8 @@ from karakara_app.model import (
     ReplaceWordsCommand,
     SetLineBoundaryCommand,
     SetLockedCommand,
+    SetTrackFlagCommand,
+    SetTrackHeightCommand,
     ShiftLineCommand,
     Word,
     merge_words,
@@ -75,6 +77,38 @@ def test_line_end_edit_marks_end_explicit() -> None:
     history.undo(project)
     assert not line.end_explicit
     assert line.end_ms == 5_000
+
+
+def test_track_flags_and_height_are_undoable() -> None:
+    project, _line = _project()
+    track = project.ensure_lyric_track()
+    track.height = 180.0
+    history = History()
+
+    mute = SetTrackFlagCommand("lyric", track.id, "mute", False, True)
+    assert history.execute(mute, project)
+    assert track.mute
+    history.undo(project)
+    assert not track.mute
+
+    resize = SetTrackHeightCommand("lyric", track.id, 180.0, 240.0)
+    assert history.execute(resize, project)
+    assert track.height == 240.0
+    history.undo(project)
+    assert track.height == 180.0
+
+
+def test_track_controls_roundtrip() -> None:
+    project, _line = _project()
+    track = project.ensure_lyric_track()
+    track.mute = True
+    track.solo = True
+    track.height = 210.0
+    restored = Project.from_dict(project.to_dict())
+    restored_track = restored.lyric_tracks[0]
+    assert restored_track.mute
+    assert restored_track.solo
+    assert restored_track.height == 210.0
 
 
 def test_split_line_into_words() -> None:

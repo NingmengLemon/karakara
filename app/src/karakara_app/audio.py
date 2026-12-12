@@ -119,6 +119,7 @@ class AudioPlayer:
         self._frame = 0
         self._playing = False
         self._device = device
+        self._muted = False
         self.available = False
         self.error = ""
 
@@ -140,6 +141,10 @@ class AudioPlayer:
         self._frame = 0
         self._open()
         self.seek(position)
+
+    def set_muted(self, muted: bool) -> None:
+        with self._lock:
+            self._muted = muted
 
     def set_audio(self, audio: AudioData) -> None:
         self.close()
@@ -194,7 +199,7 @@ class AudioPlayer:
             end = min(start + frames, len(audio.samples))
             chunk = audio.samples[start:end]
             outdata.fill(0)
-            if len(chunk):
+            if len(chunk) and not self._muted:
                 outdata[: len(chunk)] = chunk
             self._frame = end
             if end >= len(audio.samples):

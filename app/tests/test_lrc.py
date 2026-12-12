@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 from karakara_app.lrc import apply_import, import_lrc, serialize_lrc, write_lrc
-from karakara_app.model import LyricLine, Project, Word, new_id
+from karakara_app.model import LyricLine, LyricTrack, Project, Word, new_id
 from lemony_lrc_parser import loads
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -37,6 +37,24 @@ def test_roundtrip_keeps_byword_times() -> None:
         round(token.start if token.start is not None else byword.start)
         for token in byword.content
     ] == [round(word.start_ms) for word in imported.lines[13].words]
+
+
+def test_import_can_target_an_existing_lyric_track() -> None:
+    imported = import_lrc(SAMPLE)
+    project = Project.empty()
+    first = project.ensure_lyric_track()
+    first.lines = [LyricLine(new_id("line"), "first", 0, 1_000)]
+    second = LyricTrack(id=new_id("track"), name="Second", height=120.0)
+    project.lyric_tracks.append(second)
+
+    applied = apply_import(
+        project, imported, track_id=second.id, track_name=second.name
+    )
+
+    assert applied is second
+    assert len(first.lines) == 1
+    assert len(second.lines) == 28
+    assert second.name == "Second"
 
 
 def test_encoding_detection_keeps_cp932_and_gb18030(tmp_path: Path) -> None:
