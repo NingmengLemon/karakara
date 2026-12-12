@@ -271,3 +271,17 @@ def test_align_settings_maps_to_core_options() -> None:
     assert options.trim_line_tail is not None
     assert options.aligner_backend == "hfa"
     assert options.separator_backend == "demucs"
+    request = settings.to_request_options()
+    assert request["aligner_url"] is None
+    assert request["aligner_timeout"] is None
+
+
+def test_align_settings_passes_explicit_engine_values() -> None:
+    settings = AlignSettings(
+        engine_url="http://127.0.0.1:8790",
+        aligner_backend="qwen3",
+        aligner_url="http://127.0.0.1:8787",
+    )
+    request = settings.to_request_options()
+    assert request["aligner_url"] == "http://127.0.0.1:8787"
+    assert request["aligner_backend"] == "qwen3"

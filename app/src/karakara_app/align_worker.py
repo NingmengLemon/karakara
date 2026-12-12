@@ -2,11 +2,9 @@
 
 from __future__ import annotations
 
-import threading
 import time
 from pathlib import Path
 
-import requests
 from karakara.aligner import HttpAligner
 from karakara.backends import build_separator
 from karakara.cancel import Cancellation
@@ -39,22 +37,10 @@ class AlignWorker(QObject):
         self.lyrics = lyrics
         self.settings = settings
         self.cancel = Cancellation()
-        self._lock = threading.Lock()
-        self._client: EngineClient | None = None
-        self._job_id: str | None = None
 
     def request_cancel(self) -> None:
+        # 真正的 HTTP cancel 由 worker 轮询循环在后台线程发出，避免阻塞 GUI。
         self.cancel.cancel()
-        with self._lock:
-            base_url = self.settings.engine_url.strip()
-            job_id = self._job_id
-        if base_url and job_id:
-            try:
-                requests.post(
-                    f"{base_url.rstrip('/')}/v1/jobs/{job_id}/cancel", timeout=5.0
-                )
-            except requests.RequestException:
-                pass
 
     @Slot()
     def run(self) -> None:
@@ -101,16 +87,12 @@ class AlignWorker(QObject):
         client: EngineClient | None = None
         try:
             client = EngineClient(self.settings.engine_url)
-            with self._lock:
-                self._client = client
             job = client.start_align(
                 self.audio_path,
                 self.lyrics.dumps(options=SERIALIZE),
                 self.settings.to_request_options(),
             )
             job_id = str(job["job_id"])
-            with self._lock:
-                self._job_id = job_id
             deadline = time.monotonic() + 3_600
             cancelling = False
             while time.monotonic() < deadline:
@@ -138,13 +120,14 @@ class AlignWorker(QObject):
                     self.cancelled.emit("engine job cancelled")
                     return
                 time.sleep(0.5)
+            try:
+                client.cancel(job_id)
+            except Exception:  # noqa: BLE001
+                pass
             self.failed.emit("engine job timed out")
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(f"{type(exc).__name__}: {exc}")
         finally:
-            with self._lock:
-                self._client = None
-                self._job_id = None
             if client is not None:
                 client.close()
 

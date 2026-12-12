@@ -50,8 +50,9 @@ class AlignSettings:
     def to_request_options(self) -> dict[str, object]:
         return {
             "aligner_backend": self.aligner_backend,
-            "aligner_url": self.resolved_aligner_url(),
-            "aligner_timeout": 120.0,
+            # 留空 / None 表示用 engine 自己的配置，不把本机默认值硬编码进 job。
+            "aligner_url": self.aligner_url.strip() or None,
+            "aligner_timeout": None,
             "separator_backend": self.separator_backend,
             "separator_model": self.separator_model or None,
             "separator_device": None,

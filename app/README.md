@@ -36,8 +36,8 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 
 ## 还没有
 
-- engine 已有可选 HTTP 模式（Engine URL），默认仍进程内调 core；engine 的 separate/analyze、
-  app 的 SSE 与取消 UI 还没做。
+- engine 已有可选 HTTP 模式（Engine URL），默认仍进程内调 core；engine 的 separate/analyze
+  还没做，app 用 job 轮询而不是 SSE；取消 UI 已有，但取消真正停住分离/推理还受 core 限制。
 - 对齐报告有逐行表格，双击可定位到时间轴；失败时只有错误弹窗，没有把失败报告保存下来。
 - 不能新建行或粘贴文本，空工程必须先导入 LRC；不能新建词。
 - 逐词切分/合并、逐词手动打轴；导入的逐字 LRC 可以显示和微调。
