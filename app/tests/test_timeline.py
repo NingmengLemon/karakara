@@ -99,6 +99,43 @@ def test_zoom_bounds(qapp: QApplication) -> None:
     assert timeline.view_end_ms - timeline.view_start_ms >= 1_000.0
 
 
+def test_dragging_a_line_start_onto_another_is_rejected(
+    qapp: QApplication,
+) -> None:
+    project = Project.empty("duplicate")
+    track = project.ensure_lyric_track()
+    first = LyricLine(id=new_id("line"), text="first", start_ms=2_000, end_ms=4_000)
+    second = LyricLine(id=new_id("line"), text="second", start_ms=8_000, end_ms=9_000)
+    track.lines.extend([first, second])
+    history = History()
+    timeline = TimelineWidget(project, history)
+    timeline.resize(1_000, 600)
+    timeline.show()
+    timeline.fit_to_project()
+    qapp.processEvents()
+    lyric = next(view for view in timeline.tracks if view.kind == "lyric")
+    y = int(lyric.y + lyric.height / 2)
+    start = QPoint(int(timeline.ms_to_x(second.start_ms)), y)
+
+    QTest.mousePress(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        start,
+    )
+    QTest.mouseMove(timeline, QPoint(int(timeline.ms_to_x(first.start_ms)), y))
+    QTest.mouseRelease(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(int(timeline.ms_to_x(first.start_ms)), y),
+    )
+    qapp.processEvents()
+
+    assert second.start_ms == 8_000
+    assert not history.can_undo
+
+
 def test_last_line_end_can_be_extended(qapp: QApplication) -> None:
     project = Project.empty("tail")
     line = LyricLine(id=new_id("line"), text="last", start_ms=1_000, end_ms=2_000)

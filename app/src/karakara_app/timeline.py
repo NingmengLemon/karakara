@@ -548,6 +548,15 @@ class TimelineWidget(QWidget):
                     if found is not None:
                         target = found[1]
                 new_ms = target.start_ms if drag.edge == "start" else target.end_ms
+                if drag.word_id is None and drag.edge == "start":
+                    found = self.project.find_line(drag.line_id)
+                    if found is not None and self._line_start_taken(
+                        found[0].lines, drag.line_id, new_ms
+                    ):
+                        target.start_ms = drag.old_ms
+                        self.update()
+                        self.status_message.emit("Another line already starts here.")
+                        return
                 command = (
                     SetWordBoundaryCommand(
                         line_id=drag.line_id,
@@ -823,6 +832,12 @@ class TimelineWidget(QWidget):
         self.active_track_id = tracks[index].id
         self.track_selected.emit(self.active_track)
         self.update()
+
+    def _line_start_taken(
+        self, lines: list[LyricLine], line_id: str, start_ms: float
+    ) -> bool:
+        key = round(start_ms)
+        return any(line.id != line_id and round(line.start_ms) == key for line in lines)
 
     def _track_active(self, track: TrackView) -> bool:
         if self.active_track_id is not None:
