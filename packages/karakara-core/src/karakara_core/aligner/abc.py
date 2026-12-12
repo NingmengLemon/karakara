@@ -3,8 +3,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-from karakara.typ import NpAudioData, NpAudioSamples
-from karakara.utils.io import DEFAULT_SAMPLE_RATE
+from karakara_core.typ import NpAudioData, NpAudioSamples
+from karakara_core.utils.io import DEFAULT_SAMPLE_RATE
 
 
 @dataclass

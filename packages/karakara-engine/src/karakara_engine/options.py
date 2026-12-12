@@ -2,7 +2,7 @@
 
 预检放在提交阶段而不是 job 跑起来之后：语言/后端不受支持时，人声分离已经白跑完了
 才报错最浪费。这里把 ``options`` 先落成 :class:`AlignOptionsModel`，再做与 CLI 相同
-的后端能力检查，最后映射成 core 的 :class:`karakara.service.AlignOptions`。
+的后端能力检查，最后映射成 core 的 :class:`karakara_core.service.AlignOptions`。
 """
 
 from __future__ import annotations
@@ -11,15 +11,15 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
-from karakara.backends import (
+from karakara_core.backends import (
     ALIGNER_BACKENDS,
     SEPARATOR_BACKENDS,
     ensure_aligner_granularity,
     ensure_aligner_language,
     resolve_granularity,
 )
-from karakara.service import AlignOptions
-from karakara.trim import TailTrimConfig
+from karakara_core.service import AlignOptions
+from karakara_core.trim import TailTrimConfig
 from pydantic import ValidationError
 
 from karakara_engine.errors import ApiError

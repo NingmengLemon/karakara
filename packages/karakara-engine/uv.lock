@@ -106,15 +106,6 @@ wheels = [
 ]
 
 [[package]]
-name = "eval-type-backport"
-version = "0.4.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/1c/15/273a4baf8248d6d76220723c3caf039d283774b31a7c46ba686120145b76/eval_type_backport-0.4.0.tar.gz", hash = "sha256:8397d25e6524c2e67b9576bb0636be27dea2192017711220c534ec2de921e9b0", size = 10260, upload-time = "2026-06-02T13:22:06.059Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/50/a7/bb99bf5e6f78736ddb53480f2c3ff3702ffe2196a7c5e1661c03081d398e/eval_type_backport-0.4.0-py3-none-any.whl", hash = "sha256:ad5e2a8db71b6696a56eafb938b0f5a337d3217f256b8e158b469422b4772b20", size = 6432, upload-time = "2026-06-02T13:22:04.827Z" },
-]
-
-[[package]]
 name = "fastapi"
 version = "0.168.0"
 source = { registry = "https://pypi.org/simple" }
@@ -188,12 +179,11 @@ wheels = [
 ]
 
 [[package]]
-name = "karakara"
+name = "karakara-core"
 version = "0.1.0"
-source = { editable = "../karakara" }
+source = { editable = "../karakara-core" }
 dependencies = [
     { name = "av" },
-    { name = "eval-type-backport" },
     { name = "karakara-runtime" },
     { name = "lemony-lrc-parser" },
     { name = "numpy" },
@@ -209,7 +199,6 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "av", specifier = ">=15.1.0" },
-    { name = "eval-type-backport", specifier = ">=0.3.0" },
     { name = "karakara-runtime", editable = "../karakara-runtime" },
     { name = "lemony-lrc-parser", specifier = ">=0.6.0,<0.7.0", index = "https://pypi.org/simple" },
     { name = "numpy", specifier = "<2" },
@@ -228,7 +217,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fastapi" },
-    { name = "karakara" },
+    { name = "karakara-core" },
     { name = "karakara-runtime" },
     { name = "pydantic" },
     { name = "python-multipart" },
@@ -245,7 +234,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "fastapi", specifier = ">=0.135.3" },
-    { name = "karakara", editable = "../karakara" },
+    { name = "karakara-core", editable = "../karakara-core" },
     { name = "karakara-runtime", editable = "../karakara-runtime" },
     { name = "pydantic", specifier = ">=2.12.4" },
     { name = "python-multipart", specifier = ">=0.0.20" },

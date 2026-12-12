@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from karakara.offset import (
+from karakara_core.offset import (
     _build_lrc_presence_curve,
     _score_at_offset,
     build_energy_curve,
     estimate_offset,
     score_vocal_activity,
 )
-from karakara.utils.metadata import MetadataFilter
+from karakara_core.utils.metadata import MetadataFilter
 from lemony_lrc_parser import Lyrics
 from numpy.typing import NDArray
 

@@ -3,7 +3,7 @@
 worker 与对齐服务是**独立的 uv project**（各自一个 lock 与 `.venv`），不是 workspace
 成员；这条边界靠约定维持，所以做成机械检查而不是写在文档里：
 
-* 登记表（`karakara.backends`）里写的 project / 模块必须真实存在，且入口模块接上了
+* 登记表（`karakara_core.backends`）里写的 project / 模块必须真实存在，且入口模块接上了
   日志配置（否则那个进程的诊断信息没有时间戳、级别也调不动，等到需要它时才发现）；
 * project 必须声明对 `karakara-runtime` 的**路径依赖**（协议与日志配置只有一份）；
 * 它们**不能**混进 workspace（混进去就要共享根 `.venv`，而它们的 numpy 诉求相反）。
@@ -16,7 +16,7 @@ from __future__ import annotations
 import re
 
 import pytest
-from karakara.backends import ALIGNER_BACKENDS, SEPARATOR_BACKENDS
+from karakara_core.backends import ALIGNER_BACKENDS, SEPARATOR_BACKENDS
 from karakara_runtime.paths import REPO_ROOT
 
 #: 进程标签（日志行里的 `[demucs]`）必须互不相同，否则同一个终端里分不清谁写的。
@@ -69,7 +69,7 @@ def test_projects_depend_on_the_shared_runtime_by_path(
 
 
 def test_independent_projects_stay_out_of_the_workspace() -> None:
-    """workspace 只收三个可一起开发的成员。
+    """workspace 只收五个可一起开发的成员。
 
     worker 混进 workspace 会让根 `.venv` 里出现 torch（且 numpy 诉求互相冲突）；
     `app/` 与 `packages/karakara-engine` 各有自己的 lock 与 `.venv`，同理不能收进来。
@@ -80,6 +80,8 @@ def test_independent_projects_stay_out_of_the_workspace() -> None:
     assert match is not None, "根 pyproject 里没有 members 列表"
     assert re.findall(r'"([^"]+)"', match.group(1)) == [
         "packages/karakara",
+        "packages/karakara-cli",
+        "packages/karakara-core",
         "packages/karakara-gui",
         "packages/karakara-runtime",
     ]

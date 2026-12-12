@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "人工对照波形与歌词、调全局偏移并原地写回 LRC 的图形工具"
 requires-python = "==3.12.*"
 dependencies = [
-    "karakara",
+    "karakara-cli",
+    "karakara-core",
     "karakara-runtime",
     "lemony-lrc-parser>=0.6.0,<0.7.0",
     "numpy<2",

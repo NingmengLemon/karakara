@@ -48,7 +48,7 @@
 | [offset.md](current/offset.md) | 全局偏移的算法、两道校验、负时间戳夹取、已知限制 |
 | [offset-gui.md](current/offset-gui.md) | 人工对照波形与歌词调偏移的桌面工具、写回歌词文件的行为 |
 | [metadata-filter.md](current/metadata-filter.md) | 五种过滤策略与默认值、假阳性纪律、为什么不预先 pop |
-| [environments.md](current/environments.md) | 三套环境、CUDA 索引、uv 脚本环境缓存的坑 |
+| [environments.md](current/environments.md) | 根 workspace、独立 project 与 worker 环境、CUDA 索引、uv 缓存 |
 | [limits.md](current/limits.md) | 现在还成立的限制与副作用（产物质量 / 行为 / 工程） |
 
 ## records/

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from karakara.aligner.q3fa.impl import (
+from karakara_core.aligner.q3fa.impl import (
     Q3FAProtocolError,
     Qwen3ForcedAligner,
     extract_words,

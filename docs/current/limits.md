@@ -59,6 +59,13 @@
   等返回或超时，不能中断远端推理。
   job 表在内存里，重启或 TTL 过期后旧 job 会丢。见
   [engine README](../../packages/karakara-engine/README.md)。
+- **`packages/karakara` 是兼容 shim，不承诺一般 import 兼容。** 只保留
+  `karakara.batch` 与 `karakara.utils.io` 两条路径，分别转发到 `karakara_cli` /
+  `karakara_core`；它没有 console script，`karakara` 命令由 `karakara-cli` 提供。
+  仓库内已经全部改 import 新包，这个 shim 只给仓库外的调用方过渡用，兼容期结束后删除。
+- **测试暂时仍集中在 `packages/karakara/tests`。** import 已指向 `karakara_core` /
+  `karakara_cli`，但测试目录还没有随包搬到 core/cli 的 `tests/`；根 pytest 仍收这里，
+  不要把这些用例当成 shim 自身的测试。
 - **没有 CI。** `ruff` / `ty` / `pytest` 都配好了，一次跑完用 `just check`（它调
   `scripts/check_all.py`，覆盖 7 个环境共 16 步），但仓库里没有 workflow，
   所以每次都得手动触发。

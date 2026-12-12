@@ -11,8 +11,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from karakara.cancel import Cancellation
-from karakara.utils.lrc import Lyrics
+from karakara_core.cancel import Cancellation
+from karakara_core.utils.lrc import Lyrics
 
 from karakara_engine.errors import JobFailure
 from karakara_engine.schemas import AlignOptionsModel, JobStatus

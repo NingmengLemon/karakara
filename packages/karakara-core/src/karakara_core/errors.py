@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from karakara.reports import RunReport
+    from karakara_core.reports import RunReport
 
 
 class KaraokeError(Exception):

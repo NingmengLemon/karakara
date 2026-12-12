@@ -28,7 +28,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from karakara.batch import AUDIO_SUFFIXES
+from karakara_cli.batch import AUDIO_SUFFIXES
 from karakara_runtime.logging import add_logging_arguments, setup_logging
 
 from karakara_gui.session import OffsetSession, find_vocals

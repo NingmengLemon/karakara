@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from karakara.utils.lang import detect_dominant_lang, detect_lang
+from karakara_core.utils.lang import detect_dominant_lang, detect_lang
 
 
 def test_detect_lang_single_line() -> None:

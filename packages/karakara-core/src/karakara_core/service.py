@@ -1,7 +1,7 @@
 """KaraokeService：把音频 + 行级歌词跑成结构化结果。
 
 这是 core 的服务接口，不是另一套算法：逐行切段、对齐、零长度合并、偏移、裁剪仍然
-走 :mod:`karakara.core` 里已经稳定的实现，服务层负责的是编排与**可观测性**——
+走 :mod:`karakara_core.core` 里已经稳定的实现，服务层负责的是编排与**可观测性**——
 进度、取消、逐行状态和整次运行报告。
 
 ``gen_kara`` 保留为兼容包装，内部转调这里的 :meth:`KaraokeService.align`；CLI 与将来
@@ -20,10 +20,10 @@ from typing import Literal, Protocol
 
 from lemony_lrc_parser import LyricLine, Lyrics
 
-from karakara.aligner.abc import AbstractAligner, LangCode
-from karakara.aligner.postprocess import DEGENERATE_RATIO_WARN, ZeroLengthStats
-from karakara.cancel import CancelToken
-from karakara.core import (
+from karakara_core.aligner.abc import AbstractAligner, LangCode
+from karakara_core.aligner.postprocess import DEGENERATE_RATIO_WARN, ZeroLengthStats
+from karakara_core.cancel import CancelToken
+from karakara_core.core import (
     ExistingBywordPolicy,
     _align_line,
     _apply_audio_preprocess,
@@ -35,11 +35,11 @@ from karakara.core import (
     _report_zero_length,
     _separate_vocals,
 )
-from karakara.debug import AudioDumper
-from karakara.errors import Cancelled, InvalidOptions, NoWordTimingError
-from karakara.offset import build_energy_curve, score_vocal_activity
-from karakara.preprocess import AudioPreprocessConfig
-from karakara.reports import (
+from karakara_core.debug import AudioDumper
+from karakara_core.errors import Cancelled, InvalidOptions, NoWordTimingError
+from karakara_core.offset import build_energy_curve, score_vocal_activity
+from karakara_core.preprocess import AudioPreprocessConfig
+from karakara_core.reports import (
     LineReport,
     LineStatus,
     ProgressCallback,
@@ -47,11 +47,11 @@ from karakara.reports import (
     RunCounts,
     RunReport,
 )
-from karakara.separator.abc import AbstractStemSeparator
-from karakara.trim import TRIM_WINDOW_MS, TailTrimConfig, trim_window_end
-from karakara.utils.io import ms2sample
-from karakara.utils.lang import detect_dominant_lang
-from karakara.utils.metadata import MetadataFilter
+from karakara_core.separator.abc import AbstractStemSeparator
+from karakara_core.trim import TRIM_WINDOW_MS, TailTrimConfig, trim_window_end
+from karakara_core.utils.io import ms2sample
+from karakara_core.utils.lang import detect_dominant_lang
+from karakara_core.utils.metadata import MetadataFilter
 
 logger = logging.getLogger(__name__)
 

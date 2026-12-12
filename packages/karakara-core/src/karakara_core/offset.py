@@ -43,7 +43,7 @@ import numpy as np
 from lemony_lrc_parser import Lyrics
 from numpy.typing import NDArray
 
-from karakara.utils.metadata import MetadataFilter
+from karakara_core.utils.metadata import MetadataFilter
 
 logger = getLogger(__name__)
 
@@ -280,10 +280,10 @@ def detect_last_vocal_activity(
     """最后一次「持续有人声」的结束时刻（ms），检不出返回 ``None``。
 
     与 :func:`detect_first_vocal_onset` 对称：只看「人声到哪一刻还在」，不依赖某个能量
-    判据的形式。它服务的是「一行唱完之后还剩多少间奏」这个问题（见 :mod:`karakara.trim`）。
+    判据的形式。它服务的是「一行唱完之后还剩多少间奏」这个问题（见 :mod:`karakara_core.trim`）。
 
     判据是「连续 ``min_run_ms`` 内每窗都超过阈值」，因此**安静间隙之后的短促人声会被
-    漏掉**。这是已知的失败模式，调用方需要自己加守卫（``karakara.trim`` 里有一条）。
+    漏掉**。这是已知的失败模式，调用方需要自己加守卫（``karakara_core.trim`` 里有一条）。
     """
     if energy.size == 0:
         return None

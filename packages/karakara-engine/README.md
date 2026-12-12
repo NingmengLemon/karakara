@@ -1,6 +1,6 @@
 # karakara-engine
 
-把 `karakara` core 的对齐能力暴露成**无状态 HTTP job API** 的 FastAPI 后端。app 通过它
+把 `karakara-core` 的对齐能力暴露成**无状态 HTTP job API** 的 FastAPI 后端。app 通过它
 提交音频 + 行级 LRC，轮询/订阅进度，下载逐字 LRC 与逐行报告；engine 自己不保存工程、
 音频库或数据库。
 
@@ -71,4 +71,4 @@ uv --project packages/karakara-engine run python -m karakara_engine
 - 取消会关闭正在分离的 worker（`SubprocessStemSeparator.close`），分离阶段不再等满
   `separator_timeout`；单次对齐 HTTP 请求仍然只能等它返回或超时，不能中断远端推理。
 - job 表在内存里，重启后旧 job 丢失；产物按 TTL 清理，app 需要自己保存结果。
-- 默认并发 1；模型与 worker 拉起方式沿用 core 的登记表（`karakara/backends.py`）。
+- 默认并发 1；模型与 worker 拉起方式沿用 core 的登记表（`karakara_core/backends.py`）。

@@ -1,6 +1,6 @@
 """零长度词的处理：统计、可选细分、以及产物里不出现重复时间标签。
 
-背景见 :mod:`karakara.aligner.postprocess`：对齐器的边界量化到 80ms
+背景见 :mod:`karakara_core.aligner.postprocess`：对齐器的边界量化到 80ms
 （模型 config 的 ``timestamp_segment_time = 80``），时长不足一帧的单元会拿到
 ``start == end``；实测 6 首歌 1497 个单元里 337 个（22.5%）如此，最高一首 41.8%。
 
@@ -23,17 +23,17 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
-from karakara.aligner.abc import AbstractAligner, AlignedWord, LangCode
-from karakara.aligner.postprocess import (
+from karakara_core.aligner.abc import AbstractAligner, AlignedWord, LangCode
+from karakara_core.aligner.postprocess import (
     DEGENERATE_RATIO_WARN,
     count_zero_length,
     refine_collapsed_words,
 )
-from karakara.core import ExistingBywordPolicy, _merge_zero_length_tokens, gen_kara
-from karakara.separator.abc import AbstractStemSeparator
-from karakara.typ import NpAudioData, NpAudioSamples
-from karakara.utils.io import DEFAULT_SAMPLE_RATE
-from karakara.utils.metadata import MetadataFilter
+from karakara_core.core import ExistingBywordPolicy, _merge_zero_length_tokens, gen_kara
+from karakara_core.separator.abc import AbstractStemSeparator
+from karakara_core.typ import NpAudioData, NpAudioSamples
+from karakara_core.utils.io import DEFAULT_SAMPLE_RATE
+from karakara_core.utils.metadata import MetadataFilter
 from lemony_lrc_parser import Lyrics, LyricToken, SerializationOptions
 
 SERIALIZE = SerializationOptions(

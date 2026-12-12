@@ -7,8 +7,8 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
-from karakara.reports import ProgressEvent, RunReport
-from karakara.service import AlignResult
+from karakara_core.reports import ProgressEvent, RunReport
+from karakara_core.service import AlignResult
 from lemony_lrc_parser import Lyrics
 from PySide6.QtCore import QSignalBlocker, Qt, QThread, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QColor, QKeySequence, QPalette

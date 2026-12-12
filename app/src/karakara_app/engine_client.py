@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any
 
 import requests
-from karakara.reports import LineReport, RunCounts, RunReport
-from karakara.service import AlignResult
+from karakara_core.reports import LineReport, RunCounts, RunReport
+from karakara_core.service import AlignResult
 from lemony_lrc_parser import loads
 
 

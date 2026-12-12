@@ -6,15 +6,29 @@ requires-python = "==3.12.*"
 # 虚拟根：把要**一起开发**的成员列出来，`uv sync` 才会把它们装进根 .venv。
 # 那几个重环境的 worker 不是 workspace 成员（它们各自需要独立的 lock 与 .venv），
 # 见 docs/current/environments.md。
-dependencies = ["karakara", "karakara-gui", "karakara-runtime"]
+dependencies = [
+    "karakara",
+    "karakara-cli",
+    "karakara-core",
+    "karakara-gui",
+    "karakara-runtime",
+]
 
 [tool.uv.workspace]
-# 明确列出**一起开发**的三个成员，不用 `packages/*`：`packages/karakara-engine`
+# 明确列出**一起开发**的五个成员，不用 `packages/*`：`packages/karakara-engine`
 # 与 `app/` 都是独立 project（各自 lock 与 .venv），不是 workspace 成员。
-members = ["packages/karakara", "packages/karakara-gui", "packages/karakara-runtime"]
+members = [
+    "packages/karakara",
+    "packages/karakara-cli",
+    "packages/karakara-core",
+    "packages/karakara-gui",
+    "packages/karakara-runtime",
+]
 
 [tool.uv.sources]
 karakara = { workspace = true }
+karakara-cli = { workspace = true }
+karakara-core = { workspace = true }
 karakara-gui = { workspace = true }
 karakara-runtime = { workspace = true }
 # 这个 beta 只发在 PyPI，镜像站没有；索引是 explicit 的，必须在这里显式引用。
@@ -75,6 +89,9 @@ qwenaligner = ["fastapi>=0.135.3", "pydantic>=2.12.4", "qwen-asr>=0.0.6"]
 gui = ["sounddevice>=0.5.1"]
 
 [tool.ty.src]
+# workspace 的五个成员（core / cli / shim / gui / runtime）都进根环境，由这份配置统一检查；
+# 下面排除的是**独立 project**：`workers/` 各自一个环境，`app/` 是 PySide6 project，
+# `packages/karakara-engine` 是 FastAPI project。它们的类型检查在各自的环境里跑。
 # 排除清单：`workers/` 下的代码**故意**跑在自己的环境里（各自一个 uv project），
 # 它们 import 的 torch / demucs / librosa / fastapi / qwen_asr / audio_separator
 # 本来就不属于根环境。拿根环境的依赖集合去检查它们只会得到一堆

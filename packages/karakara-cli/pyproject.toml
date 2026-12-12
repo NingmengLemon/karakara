@@ -1,0 +1,15 @@
+[project]
+name = "karakara-cli"
+version = "0.1.0"
+description = "karakara 的命令行：行级 LRC -> 逐字 LRC 的单文件与批处理入口"
+requires-python = "==3.12.*"
+dependencies = [
+    "karakara-core",
+    "karakara-runtime",
+]
+
+[project.scripts]
+karakara = "karakara_cli.cli:main"
+
+[tool.uv]
+package = true

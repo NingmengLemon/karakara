@@ -4,7 +4,7 @@
 小数，那是本项目产物的主要消费方。读入与写出都交给 ``lemony_lrc_parser``。
 
 ``*_with_report`` 两个变体额外返回 llp 的结构化报告（读入侧 ``ParseReport``、写出侧
-``DumpReport``）：汇总成日志的活由 :mod:`karakara.loss_report` 干，这里只把报告带出来。
+``DumpReport``）：汇总成日志的活由 :mod:`karakara_core.loss_report` 干，这里只把报告带出来。
 """
 
 from __future__ import annotations

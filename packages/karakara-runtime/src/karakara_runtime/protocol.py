@@ -1,4 +1,4 @@
-"""分离 worker 的行分隔 JSON 协议：服务端（客户端在 `karakara.separator.subprocess`）。
+"""分离 worker 的行分隔 JSON 协议：服务端（客户端在 `karakara_core.separator.subprocess`）。
 
 ```
 请求  {"id": 1, "cmd": "separate", "audio": "<abs>", "dest_dir": "<abs>",

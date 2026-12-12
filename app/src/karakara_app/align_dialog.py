@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Literal, cast
 
-from karakara.backends import (
+from karakara_core.backends import (
     ALIGNER_BACKENDS,
     DEFAULT_ALIGNER_BACKEND,
     DEFAULT_SEPARATOR_BACKEND,
@@ -13,8 +13,8 @@ from karakara.backends import (
     resolve_aligner_url,
     resolve_granularity,
 )
-from karakara.service import AlignOptions
-from karakara.trim import TailTrimConfig
+from karakara_core.service import AlignOptions
+from karakara_core.trim import TailTrimConfig
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,

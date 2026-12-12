@@ -16,8 +16,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Protocol
 
-from karakara.errors import Cancelled
-from karakara.reports import ProgressCallback, ProgressEvent
+from karakara_core.errors import Cancelled
+from karakara_core.reports import ProgressCallback, ProgressEvent
 
 from karakara_engine.config import (
     DEFAULT_CONCURRENCY,

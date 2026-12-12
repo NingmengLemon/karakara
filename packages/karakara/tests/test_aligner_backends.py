@@ -15,9 +15,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from karakara import backends
-from karakara import cli as main_module
-from karakara.backends import (
+from karakara_cli import cli as main_module
+from karakara_core import backends
+from karakara_core.backends import (
     ALIGNER_BACKENDS,
     SEPARATOR_BACKENDS,
     UnsupportedAlignerLanguage,
@@ -164,7 +164,7 @@ def test_qwen3_registry_languages_are_all_mappable_by_the_client() -> None:
     客户端 ``_LANGUAGE_NAMES`` 是「ISO 代码 → 服务名」的唯一映射表；登记表声称支持
     但映射表里没有的代码，会被原样透传给服务端（服务端只认名字）→ 400。
     """
-    from karakara.aligner.q3fa.impl import _LANGUAGE_NAMES
+    from karakara_core.aligner.q3fa.impl import _LANGUAGE_NAMES
 
     unmappable = ALIGNER_BACKENDS["qwen3"].languages - set(_LANGUAGE_NAMES)
     assert not unmappable, f"登记表里有客户端映射不了的语言: {sorted(unmappable)}"

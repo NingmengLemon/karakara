@@ -11,7 +11,7 @@
 * :func:`_load_script`：按路径加载**不在任何包里**的脚本。目前只剩 ``scripts/`` 下
   那几个跑在独立环境里的 worker（它们 import 的 torch 等不属于根环境，不能当包导入）。
   以前它还用来加载 ``main.py`` 与 ``scripts/offset_gui.py``，那两个现在是
-  `karakara.cli` 与 `karakara_gui.cli`，直接 import 即可。
+  `karakara_cli.cli` 与 `karakara_gui.cli`，直接 import 即可。
 """
 
 from __future__ import annotations

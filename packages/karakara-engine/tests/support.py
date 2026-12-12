@@ -16,17 +16,17 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 from httpx import Response
-from karakara.cancel import CancelToken
-from karakara.errors import Cancelled
-from karakara.reports import (
+from karakara_core.cancel import CancelToken
+from karakara_core.errors import Cancelled
+from karakara_core.reports import (
     LineReport,
     ProgressCallback,
     ProgressEvent,
     RunCounts,
     RunReport,
 )
-from karakara.service import AlignOptions, AlignResult
-from karakara.utils.lrc import Lyrics
+from karakara_core.service import AlignOptions, AlignResult
+from karakara_core.utils.lrc import Lyrics
 from karakara_engine.app.application import create_app
 from karakara_engine.config import Settings
 from karakara_engine.jobs.manager import JobManager

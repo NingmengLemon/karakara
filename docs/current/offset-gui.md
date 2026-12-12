@@ -71,8 +71,9 @@ uv run --group gui karakara-gui song.lrc --audio song.flac --selftest
 
 ## 实现位置
 
-它是**独立的发行版** `packages/karakara-gui`，导入名 `karakara_gui`（不占 `karakara`
-的子目录：两个发行版各往 `karakara/` 里塞东西会让 editable 安装互相打架）。
+它是**独立的发行版** `packages/karakara-gui`，导入名 `karakara_gui`（不占
+`karakara_core` / `karakara_cli` 的子目录：多个发行版各往同一个导入名里塞东西会让
+editable 安装互相打架）。
 
 | 模块 | 职责 |
 |---|---|

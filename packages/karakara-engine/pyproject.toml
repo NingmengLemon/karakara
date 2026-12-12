@@ -5,7 +5,7 @@ description = "karakara 的无状态 HTTP 后端：把 core 的对齐能力暴�
 requires-python = "==3.12.*"
 dependencies = [
     "fastapi>=0.135.3",
-    "karakara",
+    "karakara-core",
     "karakara-runtime",
     "pydantic>=2.12.4",
     "python-multipart>=0.0.20",
@@ -23,7 +23,7 @@ dev = [
 ]
 
 [tool.uv.sources]
-karakara = { path = "../karakara", editable = true }
+karakara-core = { path = "../karakara-core", editable = true }
 karakara-runtime = { path = "../karakara-runtime", editable = true }
 
 [tool.uv]

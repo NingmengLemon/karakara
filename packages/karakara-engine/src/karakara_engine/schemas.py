@@ -69,7 +69,7 @@ class TrimLineTailOptions(BaseModel):
 class AlignOptionsModel(BaseModel):
     """``POST /v1/align`` 的 ``options`` 字段。
 
-    字段名与 core :class:`karakara.service.AlignOptions` 尽量保持一致；差别只在
+    字段名与 core :class:`karakara_core.service.AlignOptions` 尽量保持一致；差别只在
     ``language``（core 叫 ``aligner_language``）与 ``trim_line_tail``（这里接受
     ``bool`` 或参数对象）。``metadata_filter`` 暂不支持，engine 固定传 ``None``。
     """
@@ -105,8 +105,8 @@ class JobProgress(BaseModel):
 class JobErrorState(BaseModel):
     """job 失败/取消时保留的错误信息。
 
-    ``report`` 只在 core 抛出 :class:`karakara.errors.NoWordTimingError` 或
-    :class:`karakara.errors.Cancelled` 时出现：异常对象自带失败当时的逐行报告。
+    ``report`` 只在 core 抛出 :class:`karakara_core.errors.NoWordTimingError` 或
+    :class:`karakara_core.errors.Cancelled` 时出现：异常对象自带失败当时的逐行报告。
     """
 
     code: str

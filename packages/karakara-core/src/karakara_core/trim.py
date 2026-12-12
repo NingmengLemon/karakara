@@ -25,7 +25,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from karakara.offset import detect_last_vocal_activity
+from karakara_core.offset import detect_last_vocal_activity
 
 #: 裁剪判定用的能量曲线分辨率（毫秒）。比偏移估计用的 50ms 细，因为它要定位「最后一个
 #: 音节什么时候结束」。
@@ -90,7 +90,7 @@ def trim_window_end(
     """按 :class:`TailTrimConfig` 决定这一行的窗口右端要不要提前。
 
     Args:
-        energy: :func:`karakara.offset.build_energy_curve` 产出的能量曲线（归一化到 1.0）。
+        energy: :func:`karakara_core.offset.build_energy_curve` 产出的能量曲线（归一化到 1.0）。
         start_ms: 本行窗口左端。
         end_ms: 本行窗口右端（通常是下一行的起点，最后一行是音频末尾）。
         config: 参数；``None`` 表示关闭（原样返回）。

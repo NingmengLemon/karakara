@@ -9,8 +9,8 @@ from datetime import UTC, datetime, timedelta
 from threading import Event, Timer
 
 import pytest
-from karakara.errors import InvalidOptions, NoWordTimingError
-from karakara.reports import ProgressEvent, RunReport
+from karakara_core.errors import InvalidOptions, NoWordTimingError
+from karakara_core.reports import ProgressEvent, RunReport
 from karakara_engine.app.routers.align import safe_upload_filename
 from support import AUDIO_BYTES, ApiHelper, FakeBehavior
 

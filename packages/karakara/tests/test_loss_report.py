@@ -5,7 +5,7 @@
 
 起因：llp 从 0.5.0 起给出结构化报告，而 karakara 把它的日志压到 INFO，逐行细节只剩一半
 可见。接上报告之后必须把「什么算丢信息」定下来，否则真实语料里 10.1% 的文件会因为
-``end-marker-ignored`` 这种良性事件而刷告警（数字与依据见 karakara/loss_report.py）。
+``end-marker-ignored`` 这种良性事件而刷告警（数字与依据见 karakara_core/loss_report.py）。
 """
 
 from __future__ import annotations
@@ -15,8 +15,8 @@ from pathlib import Path
 from typing import get_args
 
 import pytest
-from karakara import loss_report
-from karakara.utils.lrc import SERIALIZE, save_lyrics_with_report
+from karakara_core import loss_report
+from karakara_core.utils.lrc import SERIALIZE, save_lyrics_with_report
 from lemony_lrc_parser import (
     BasicLyricLine,
     DumpReport,
@@ -30,7 +30,7 @@ from lemony_lrc_parser import (
 )
 from lemony_lrc_parser.report import ParseEventCode
 
-LOGGER = "karakara.loss_report"
+LOGGER = "karakara_core.loss_report"
 PATH = Path("song.lrc")
 
 
@@ -114,7 +114,7 @@ def test_benign_codes_are_a_deliberate_short_list() -> None:
 
     默认方向是安全的：llp 将来新增的事件代码不在这个集合里，就会走 warning 那一档，
     不会静默。所以要豁免只能显式加一行，并带上实测依据（``end-marker-ignored`` 的依据
-    见 karakara/loss_report.py 的模块 docstring：它只丢一个时间点，真实语料里 10.1% 的
+    见 karakara_core/loss_report.py 的模块 docstring：它只丢一个时间点，真实语料里 10.1% 的
     文件命中它，共 2600 条）。
     """
     assert loss_report.BENIGN_PARSE_CODES == {"end-marker-ignored", "line-filtered"}
@@ -236,11 +236,11 @@ def test_process_job_reports_both_sides(
     把服务层换成直通，于是这个用例只考「有没有把报告接出去」，不碰音频链路。
     摘掉 ``process_job`` 里任何一半报告调用都会红。
     """
-    from karakara import batch
-    from karakara.cancel import CancelToken
-    from karakara.reports import ProgressCallback, RunReport
-    from karakara.service import AlignOptions, AlignResult
-    from karakara.utils.metadata import MetadataFilter
+    from karakara_cli import batch
+    from karakara_core.cancel import CancelToken
+    from karakara_core.reports import ProgressCallback, RunReport
+    from karakara_core.service import AlignOptions, AlignResult
+    from karakara_core.utils.metadata import MetadataFilter
 
     lyrics_path = tmp_path / "song.lrc"
     lyrics_path.write_text("[00:00.00]\n[00:05.00]hello\n", encoding="utf-8")
