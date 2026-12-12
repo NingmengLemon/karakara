@@ -78,7 +78,8 @@ SEPARATOR_BACKENDS: dict[str, SeparatorBackend] = {
 #: ``/align`` 契约，主程序只认地址、不认后端：换后端 = 换个端口，代码路径完全一致。
 #:
 #: * ``hfa``  —— HubertFA（歌声专用，10ms 帧，逐字/逐词都有真实时长）。实测在
-#:   Qwen 把歌词压扁的行上是对的，见 docs/records/2026-09-18-aligner-choice-and-stability.md。
+#:   歌词被压扁的行上也能给出真实时长，见
+#:   docs/records/2026-09-18-aligner-choice-and-stability.md。
 #:   语言来自它自带的三份词典（`ds-zh-pinyin-lite` / `japanese_dict_full` / `ds_cmudict-07b`）。
 #:   粒度可调：模型给的是モーラ级区间，日文可以按 pykakasi 词聚合（``word``）或按字符
 #:   聚合（``char``）。默认给 ``char``，依据是

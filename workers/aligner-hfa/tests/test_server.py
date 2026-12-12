@@ -502,7 +502,7 @@ def test_language_aliases(given: str, expected: str) -> None:
 
 
 def test_endpoint_is_sync() -> None:
-    """与 qwen 服务同样的理由：阻塞推理不能跑在事件循环里。"""
+    """与阻塞推理同样的理由：不能跑在事件循环里。"""
     import inspect
 
     assert not inspect.iscoroutinefunction(server.align)

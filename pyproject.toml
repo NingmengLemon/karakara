@@ -84,7 +84,7 @@ dev = [
 # 下面排除的是**独立 project**：`workers/` 各自一个环境，`packages/karakara-engine`
 # 是 FastAPI project。它们的类型检查在各自的环境里跑。
 # 排除清单：`workers/` 下的代码**故意**跑在自己的环境里（各自一个 uv project），
-# 它们 import 的 torch / demucs / librosa / fastapi / qwen_asr / audio_separator
+# 它们 import 的 torch / demucs / librosa / fastapi / audio_separator
 # 本来就不属于根环境。拿根环境的依赖集合去检查它们只会得到一堆
 # unresolved-import，把真正的类型错误淹掉。`scripts/check_all.py` 会逐个 project 查。
 exclude = [
