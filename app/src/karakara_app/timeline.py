@@ -24,6 +24,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QWidget
 
 from karakara_app.audio import AudioData
+from karakara_app.i18n import tr
 from karakara_app.model import (
     AudioTrack,
     History,
@@ -700,7 +701,7 @@ class TimelineWidget(QWidget):
         painter.fillRect(QRectF(0, 0, HEADER_W, RULER_H), QColor(PANEL))
         painter.setPen(QPen(QColor(MUTED), 1))
         painter.setFont(QFont("Segoe UI", 8))
-        painter.drawText(QRectF(12, 0, HEADER_W - 20, RULER_H), "Time")
+        painter.drawText(QRectF(12, 0, HEADER_W - 20, RULER_H), tr("Time"))
         span = self._span()
         ms_per_px = span / max(self.width() - HEADER_W, 1.0)
         steps = (1_000, 2_000, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000)
@@ -767,10 +768,10 @@ class TimelineWidget(QWidget):
         painter.setPen(QPen(QColor(MUTED), 1))
         painter.setFont(QFont("Segoe UI", 8))
         if track.kind == "audio":
-            subtitle = "audio"
+            subtitle = tr("audio")
         else:
             lyric_track = self.project.lyric_tracks[track.index]
-            count = f"{len(lyric_track.lines)} lines"
+            count = f"{len(lyric_track.lines)} {tr('lines')}"
             subtitle = (
                 f"{lyric_track.singer} · {count}" if lyric_track.singer else count
             )
@@ -803,7 +804,7 @@ class TimelineWidget(QWidget):
         if audio is None:
             painter.setPen(QPen(QColor(MUTED), 1))
             painter.setFont(QFont("Segoe UI", 9))
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "No audio loaded")
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, tr("No audio loaded"))
             return
         any_solo = any(item.solo for item in self.project.audio_tracks)
         if getattr(track.data, "mute", False) or (
@@ -811,7 +812,7 @@ class TimelineWidget(QWidget):
         ):
             painter.setPen(QPen(QColor(MUTED), 1))
             painter.setFont(QFont("Segoe UI", 9))
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, "Muted")
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, tr("Muted"))
             return
         center = track.y + track.height / 2
         amplitude = track.height / 2 - 12

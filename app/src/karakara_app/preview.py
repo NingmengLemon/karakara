@@ -6,6 +6,7 @@ from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import QWidget
 
+from karakara_app.i18n import tr
 from karakara_app.model import LyricLine, LyricTrack, Project
 from karakara_app.theme import ACCENT, BG, MUTED, PANEL, SELECTED, WORD_ACTIVE
 
@@ -127,14 +128,14 @@ class LyricsPreview(QWidget):
         painter.fillRect(QRectF(0, 0, self.width(), 28), QColor(PANEL))
         painter.setPen(QColor(MUTED))
         painter.setFont(QFont("Segoe UI", 9))
-        painter.drawText(QRectF(12, 0, self.width() - 24, 28), "PREVIEW")
+        painter.drawText(QRectF(12, 0, self.width() - 24, 28), tr("PREVIEW"))
 
         track = self._track()
         if track is None or not track.lines:
             painter.setPen(QColor(MUTED))
             painter.setFont(QFont("Segoe UI", 12))
             painter.drawText(
-                self.rect(), Qt.AlignmentFlag.AlignCenter, "No lyrics loaded"
+                self.rect(), Qt.AlignmentFlag.AlignCenter, tr("No lyrics loaded")
             )
             return
 
@@ -160,11 +161,11 @@ class LyricsPreview(QWidget):
         painter.setPen(QColor(MUTED))
         painter.setFont(QFont("Segoe UI", 10))
         if gap is not None:
-            text = f"gap {gap / 1000.0:.2f}s"
+            text = f"{tr('gap')} {gap / 1000.0:.2f}s"
         elif previous is None and following is not None:
-            text = "before first line"
+            text = tr("before first line")
         else:
-            text = "after last line"
+            text = tr("after last line")
         painter.drawText(
             QRectF(24, 70, width, 22),
             Qt.AlignmentFlag.AlignHCenter,
