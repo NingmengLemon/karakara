@@ -368,6 +368,8 @@ def test_expired_jobs_are_removed(api: ApiHelper) -> None:
 
 def test_upload_filename_rejects_windows_device_names() -> None:
     assert safe_upload_filename("CON.wav") == "audio_CON.wav"
+    assert safe_upload_filename("CON..wav") == "audio_CON.wav"
+    assert safe_upload_filename("CON .wav") == "audio_CON.wav"
     assert safe_upload_filename("nul") == "audio_nul"
     assert safe_upload_filename("../evil.wav") == "evil.wav"
     assert safe_upload_filename("input.lrc") == "input.lrc"

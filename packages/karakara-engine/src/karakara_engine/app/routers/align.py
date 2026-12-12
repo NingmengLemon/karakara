@@ -53,7 +53,7 @@ def safe_upload_filename(filename: str | None) -> str:
     if not name:
         return "audio.bin"
     suffix = Path(name).suffix[:16]
-    stem = Path(name).stem[:80] or "audio"
+    stem = Path(name).stem[:80].strip(" .") or "audio"
     if stem.upper() in _RESERVED_NAMES:
         stem = f"audio_{stem}"
     return f"{stem}{suffix}"
