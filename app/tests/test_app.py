@@ -216,6 +216,26 @@ def test_undo_track_add_refreshes_timeline(qapp: QApplication) -> None:
     window.close()
 
 
+def test_active_track_follows_move_and_undo(qapp: QApplication) -> None:
+    project, _line = _project()
+    window = MainWindow(project)
+    window.add_lyric_track()
+    second_id = project.lyric_tracks[1].id
+    assert window.timeline.active_track_id == second_id
+
+    window.move_active_track(-1)
+    assert project.lyric_tracks[0].id == second_id
+    assert window.timeline.active_track == ("lyric", 0)
+    assert window.timeline.active_track_id == second_id
+
+    window.undo()
+    assert project.lyric_tracks[1].id == second_id
+    assert window.timeline.active_track == ("lyric", 1)
+    assert window.timeline.active_track_id == second_id
+    window.history.mark_saved()
+    window.close()
+
+
 def test_alignable_lines_skip_word_locks(qapp: QApplication) -> None:
     project, first = _project()
     word_locked = LyricLine(new_id("line"), "word-locked", 6_000, 8_000)

@@ -845,6 +845,11 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Open LRC", str(exc))
 
     def _active_lyric_track(self) -> tuple[int, LyricTrack]:
+        active_id = self.timeline.active_track_id
+        if active_id is not None:
+            track = self.project.find_track(active_id)
+            if track is not None:
+                return self.project.lyric_tracks.index(track), track
         active = self.timeline.active_track
         if active is not None and active[0] == "lyric":
             index = active[1]
@@ -865,10 +870,18 @@ class MainWindow(QMainWindow):
         tracks = (
             self.project.audio_tracks if kind == "audio" else self.project.lyric_tracks
         )
-        if not 0 <= index < len(tracks):
-            self.statusBar().showMessage("Track is no longer present.")
-            return
-        track = tracks[index]
+        track: AudioTrack | LyricTrack | None = None
+        if self.timeline.active_track_id is not None:
+            for position, candidate in enumerate(tracks):
+                if candidate.id == self.timeline.active_track_id:
+                    track = candidate
+                    index = position
+                    break
+        if track is None:
+            if not 0 <= index < len(tracks):
+                self.statusBar().showMessage("Track is no longer present.")
+                return
+            track = tracks[index]
         dialog = TrackPropertiesDialog(kind, track, index, self)
         if not dialog.exec():
             return

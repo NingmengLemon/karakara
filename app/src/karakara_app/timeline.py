@@ -151,12 +151,14 @@ class TimelineWidget(QWidget):
         self._track_resize: _TrackResize | None = None
         self._playhead_drag = False
         self.active_track: tuple[TrackKind, int] | None = None
+        self.active_track_id: str | None = None
         self.setMinimumHeight(360)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._rebuild_tracks()
         if self.project.lyric_tracks:
             self.active_track = ("lyric", 0)
+            self.active_track_id = self.project.lyric_tracks[0].id
 
     # ---------------------------------------------------------------- geometry
     def _rebuild_tracks(self) -> None:
@@ -189,6 +191,9 @@ class TimelineWidget(QWidget):
         self.selected_word_id = None
         self.playhead_ms = 0.0
         self.active_track = ("lyric", 0) if project.lyric_tracks else None
+        self.active_track_id = (
+            project.lyric_tracks[0].id if project.lyric_tracks else None
+        )
         self._rebuild_tracks()
         self.fit_to_project()
         self._emit_selection()
@@ -211,17 +216,26 @@ class TimelineWidget(QWidget):
         return max(self.project.duration_ms() + VIEW_TAIL_MS, MIN_SPAN_MS)
 
     def _clamp_active_track(self) -> None:
-        """轨道增删/撤销后，把活动轨道索引收回到当前工程范围内。"""
+        """轨道增删/撤销后，按稳定 id 找回活动轨道，再校正索引。"""
         if self.active_track is None:
+            self.active_track_id = None
             return
         kind, index = self.active_track
         tracks = (
             self.project.audio_tracks if kind == "audio" else self.project.lyric_tracks
         )
+        if self.active_track_id is not None:
+            for position, track in enumerate(tracks):
+                if track.id == self.active_track_id:
+                    self.active_track = (kind, position)
+                    return
+        self.active_track_id = None
         if 0 <= index < len(tracks):
+            self.active_track_id = tracks[index].id
             return
         if tracks:
             self.active_track = (kind, len(tracks) - 1)
+            self.active_track_id = tracks[-1].id
         else:
             self.active_track = None
 
@@ -800,11 +814,19 @@ class TimelineWidget(QWidget):
         return "select", track
 
     def select_track(self, kind: TrackKind, index: int) -> None:
+        tracks = (
+            self.project.audio_tracks if kind == "audio" else self.project.lyric_tracks
+        )
+        if not 0 <= index < len(tracks):
+            return
         self.active_track = (kind, index)
+        self.active_track_id = tracks[index].id
         self.track_selected.emit(self.active_track)
         self.update()
 
     def _track_active(self, track: TrackView) -> bool:
+        if self.active_track_id is not None:
+            return track.data.id == self.active_track_id
         return self.active_track == (track.kind, track.index)
 
     def _paint_track_header(self, painter: QPainter, track: TrackView) -> None:
