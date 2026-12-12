@@ -5,6 +5,8 @@ from pathlib import Path
 
 import pytest
 from karakara_app.model import (
+    AddAudioTrackCommand,
+    AddLyricTrackCommand,
     AudioTrack,
     History,
     LyricLine,
@@ -12,6 +14,7 @@ from karakara_app.model import (
     MoveTrackCommand,
     Project,
     RemoveAudioTrackCommand,
+    RemoveLyricTrackCommand,
     ReplaceWordsCommand,
     SetLineBoundaryCommand,
     SetLockedCommand,
@@ -37,6 +40,35 @@ def _project() -> tuple[Project, LyricLine]:
     line = LyricLine(id=new_id("line"), text="hello", start_ms=1_000, end_ms=5_000)
     project.ensure_lyric_track().lines.append(line)
     return project, line
+
+
+def test_track_add_and_remove_commands_roundtrip() -> None:
+    project, _line = _project()
+    lyric = LyricTrack(id=new_id("lyric"), name="extra")
+    add_lyric = AddLyricTrackCommand(lyric, 1)
+    add_lyric.apply(project)
+    assert project.lyric_tracks[1] is lyric
+    add_lyric.undo(project)
+    assert lyric not in project.lyric_tracks
+    add_lyric.apply(project)
+    remove_lyric = RemoveLyricTrackCommand(lyric, 1)
+    remove_lyric.apply(project)
+    assert lyric not in project.lyric_tracks
+    remove_lyric.undo(project)
+    assert project.lyric_tracks[1] is lyric
+
+    audio = AudioTrack(id=new_id("audio"), name="extra", duration_ms=30_000)
+    add_audio = AddAudioTrackCommand(audio, 1)
+    add_audio.apply(project)
+    assert project.audio_tracks[1] is audio
+    add_audio.undo(project)
+    assert audio not in project.audio_tracks
+    add_audio.apply(project)
+    remove_audio = RemoveAudioTrackCommand(audio, 1)
+    remove_audio.apply(project)
+    assert audio not in project.audio_tracks
+    remove_audio.undo(project)
+    assert project.audio_tracks[1] is audio
 
 
 def test_project_save_load_roundtrip(tmp_path: Path) -> None:
