@@ -237,9 +237,7 @@ def test_align_selected_rejects_a_word_locked_line(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project, line = _project()
-    line.words = [
-        Word(id="w", text="hello", start_ms=1_000, end_ms=5_000, locked=True)
-    ]
+    line.words = [Word(id="w", text="hello", start_ms=1_000, end_ms=5_000, locked=True)]
     window = MainWindow(project)
     window.timeline.select_line(line.id)
     captured: list[tuple[int, ...] | None] = []
