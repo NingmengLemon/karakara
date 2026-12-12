@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -16,6 +17,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QFileDialog,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
@@ -44,13 +46,16 @@ from karakara_app.model import (
     LyricLine,
     Project,
     ReplaceLinesCommand,
+    ReplaceWordsCommand,
     SetLineBoundaryCommand,
     SetLockedCommand,
     SetWordBoundaryCommand,
     ShiftLineCommand,
     ShiftWordCommand,
     Word,
+    merge_words,
     new_id,
+    split_word,
 )
 from karakara_app.report_dialog import ReportDialog
 from karakara_app.timeline import Selection, TimelineWidget
@@ -173,6 +178,26 @@ class MainWindow(QMainWindow):
             "Set End", shortcut="Shift+T", slot=self._set_end
         )
         self.action_lock = self._action("Lock", slot=self.toggle_lock)
+        self.action_split_word = self._action(
+            "Split Word",
+            shortcut="Ctrl+Alt+Return",
+            slot=self.split_selected_word,
+        )
+        self.action_merge_word = self._action(
+            "Merge Word",
+            shortcut="Ctrl+Alt+M",
+            slot=self.merge_selected_word,
+        )
+        self.action_delete_word = self._action(
+            "Delete Word",
+            shortcut="Ctrl+Delete",
+            slot=self.delete_selected_word,
+        )
+        self.action_edit_word = self._action(
+            "Edit Word Text...",
+            shortcut="F2",
+            slot=self.edit_selected_word_text,
+        )
         self.action_align = self._action(
             "Align All...", shortcut="Ctrl+Return", slot=self.open_align_dialog
         )
@@ -209,6 +234,11 @@ class MainWindow(QMainWindow):
         timing_menu.addAction(self.action_set_start)
         timing_menu.addAction(self.action_set_end)
         timing_menu.addAction(self.action_lock)
+        word_menu = timing_menu.addMenu("Word")
+        word_menu.addAction(self.action_split_word)
+        word_menu.addAction(self.action_merge_word)
+        word_menu.addAction(self.action_delete_word)
+        word_menu.addAction(self.action_edit_word)
 
         view_menu = self.menuBar().addMenu("&View")
         view_menu.addAction(self.action_fit)
@@ -277,6 +307,17 @@ class MainWindow(QMainWindow):
         row2.addWidget(self.btn_lock)
         layout.addLayout(row2)
 
+        word_row = QHBoxLayout()
+        self.btn_split = QPushButton("Split")
+        self.btn_merge = QPushButton("Merge")
+        self.btn_delete = QPushButton("Delete")
+        word_row.addWidget(self.btn_split)
+        word_row.addWidget(self.btn_merge)
+        word_row.addWidget(self.btn_delete)
+        layout.addLayout(word_row)
+        self.btn_edit = QPushButton("Edit Text...")
+        layout.addWidget(self.btn_edit)
+
         words_title = QLabel("Words")
         words_title.setStyleSheet("color: #8b93a1; margin-top: 8px;")
         layout.addWidget(words_title)
@@ -287,6 +328,10 @@ class MainWindow(QMainWindow):
         self.btn_minus.clicked.connect(lambda: self.nudge(-10.0))
         self.btn_plus.clicked.connect(lambda: self.nudge(10.0))
         self.btn_lock.clicked.connect(self.toggle_lock)
+        self.btn_split.clicked.connect(self.split_selected_word)
+        self.btn_merge.clicked.connect(self.merge_selected_word)
+        self.btn_delete.clicked.connect(self.delete_selected_word)
+        self.btn_edit.clicked.connect(self.edit_selected_word_text)
         self.word_list.itemClicked.connect(self._word_clicked)
         return panel
 
@@ -341,6 +386,10 @@ class MainWindow(QMainWindow):
                 self.btn_minus,
                 self.btn_plus,
                 self.btn_lock,
+                self.btn_split,
+                self.btn_merge,
+                self.btn_delete,
+                self.btn_edit,
             ):
                 button.setEnabled(False)
             return
@@ -352,6 +401,13 @@ class MainWindow(QMainWindow):
         ):
             button.setEnabled(not target.locked)
         self.btn_lock.setEnabled(True)
+        for button in (
+            self.btn_split,
+            self.btn_merge,
+            self.btn_delete,
+            self.btn_edit,
+        ):
+            button.setEnabled(word is not None and not target.locked)
         if line is not None:
             self.inspector_line.setText(line.text)
         else:
@@ -809,6 +865,118 @@ class MainWindow(QMainWindow):
         )
         if self.history.execute(command, self.project):
             self._project_edited()
+
+    def _selected_word_context(self) -> tuple[LyricLine, Word, int] | None:
+        line = self.timeline.selected_line()
+        word = self.timeline.selected_word()
+        if line is None or word is None:
+            return None
+        try:
+            return line, word, line.words.index(word)
+        except ValueError:
+            return None
+
+    def split_selected_word(self) -> None:
+        context = self._selected_word_context()
+        if context is None:
+            self.statusBar().showMessage("Select a word first.")
+            return
+        line, word, index = context
+        if line.locked or word.locked:
+            self.statusBar().showMessage("Target is locked.")
+            return
+        parts = split_word(word, self.timeline.playhead_ms)
+        if parts is None:
+            self.statusBar().showMessage("Place the playhead inside a non-empty word.")
+            return
+        old_words = copy.deepcopy(line.words)
+        new_words = list(line.words)
+        new_words[index : index + 1] = [parts[0], parts[1]]
+        command = ReplaceWordsCommand(line.id, old_words, new_words, "拆分词")
+        if self.history.execute(command, self.project):
+            self._project_edited()
+            self.timeline.select_word(line.id, parts[1].id)
+            self.statusBar().showMessage("Split word")
+
+    def merge_selected_word(self) -> None:
+        context = self._selected_word_context()
+        if context is None:
+            self.statusBar().showMessage("Select a word first.")
+            return
+        line, word, index = context
+        if line.locked or word.locked:
+            self.statusBar().showMessage("Target is locked.")
+            return
+        if len(line.words) < 2:
+            self.statusBar().showMessage("The line has only one word.")
+            return
+        left_index = index if index + 1 < len(line.words) else index - 1
+        right_index = left_index + 1
+        left, right = line.words[left_index], line.words[right_index]
+        if left.locked or right.locked:
+            self.statusBar().showMessage("Target is locked.")
+            return
+        merged = merge_words(left, right)
+        old_words = copy.deepcopy(line.words)
+        new_words = list(line.words)
+        new_words[left_index : right_index + 1] = [merged]
+        command = ReplaceWordsCommand(line.id, old_words, new_words, "合并词")
+        if self.history.execute(command, self.project):
+            self._project_edited()
+            self.timeline.select_word(line.id, merged.id)
+            self.statusBar().showMessage("Merged word")
+
+    def delete_selected_word(self) -> None:
+        context = self._selected_word_context()
+        if context is None:
+            self.statusBar().showMessage("Select a word first.")
+            return
+        line, word, index = context
+        if line.locked or word.locked:
+            self.statusBar().showMessage("Target is locked.")
+            return
+        old_words = copy.deepcopy(line.words)
+        new_words = list(line.words)
+        new_words.pop(index)
+        command = ReplaceWordsCommand(line.id, old_words, new_words, "删除词")
+        if not self.history.execute(command, self.project):
+            return
+        self._project_edited()
+        if new_words:
+            target = new_words[min(index, len(new_words) - 1)]
+            self.timeline.select_word(line.id, target.id)
+        else:
+            self.timeline.select_line(line.id)
+            self.statusBar().showMessage(
+                "Deleted the last word; line is now line-level."
+            )
+            return
+        self.statusBar().showMessage("Deleted word")
+
+    def edit_selected_word_text(self) -> None:
+        context = self._selected_word_context()
+        if context is None:
+            self.statusBar().showMessage("Select a word first.")
+            return
+        line, word, _index = context
+        if line.locked or word.locked:
+            self.statusBar().showMessage("Target is locked.")
+            return
+        text, accepted = QInputDialog.getText(
+            self, "Edit Word Text", "Word text:", text=word.text
+        )
+        if not accepted or not text or text == word.text:
+            return
+        old_words = copy.deepcopy(line.words)
+        new_words = [
+            replace(item, text=text) if item.id == word.id else item
+            for item in line.words
+        ]
+        command = ReplaceWordsCommand(line.id, old_words, new_words, "编辑词文本")
+        if self.history.execute(command, self.project):
+            self._project_edited()
+            self.timeline.select_word(line.id, word.id)
+            self.statusBar().showMessage("Edited word text")
 
     def undo(self) -> None:
         label = self.history.undo(self.project)

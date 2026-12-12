@@ -358,6 +358,76 @@ class SetWordBoundaryCommand:
             setattr(found[1], self.field, self.old_ms)
 
 
+def split_word(
+    word: Word,
+    split_ms: float,
+    *,
+    second_id: str | None = None,
+) -> tuple[Word, Word] | None:
+    """把一个词在 ``split_ms`` 处拆成两个；文本按时间比例切分。"""
+    if word.end_ms - word.start_ms < 2.0:
+        return None
+    split_ms = max(word.start_ms + 1.0, min(split_ms, word.end_ms - 1.0))
+    if not word.text or len(word.text) < 2:
+        return None
+    ratio = (split_ms - word.start_ms) / (word.end_ms - word.start_ms)
+    cut = min(len(word.text) - 1, max(1, round(len(word.text) * ratio)))
+    first_text, second_text = word.text[:cut], word.text[cut:]
+    if not first_text or not second_text:
+        return None
+    first = Word(
+        id=word.id,
+        text=first_text,
+        start_ms=word.start_ms,
+        end_ms=split_ms,
+        locked=word.locked,
+        source="manual",
+    )
+    second = Word(
+        id=second_id or new_id("word"),
+        text=second_text,
+        start_ms=split_ms,
+        end_ms=word.end_ms,
+        locked=word.locked,
+        source="manual",
+    )
+    return first, second
+
+
+def merge_words(left: Word, right: Word) -> Word:
+    """把相邻两个词合成一个，保留左词 id 与最大时间范围。"""
+    return Word(
+        id=left.id,
+        text=left.text + right.text,
+        start_ms=min(left.start_ms, right.start_ms),
+        end_ms=max(left.end_ms, right.end_ms),
+        locked=left.locked or right.locked,
+        source="manual",
+    )
+
+
+@dataclass
+class ReplaceWordsCommand:
+    line_id: str
+    old_words: list[Word]
+    new_words: list[Word]
+    label: str = "编辑词"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_words == self.new_words
+
+    def apply(self, project: Project) -> None:
+        found = project.find_line(self.line_id)
+        if found is not None:
+            found[1].words = copy.deepcopy(self.new_words)
+
+    def undo(self, project: Project) -> None:
+        found = project.find_line(self.line_id)
+        if found is not None:
+            found[1].words = copy.deepcopy(self.old_words)
+
+
 @dataclass
 class SetLockedCommand:
     line_id: str

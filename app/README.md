@@ -18,6 +18,8 @@ uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 - 导入行级或逐字 LRC；没有词级时间的行保持行级。
 - 时间轴缩放/平移，选中行或词。
 - 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调。
+- 逐词编辑：选词后 `Split Word`、`Merge Word`、`Delete Word`、`F2` 改词文本；词边界可拖，
+  `T`/`Shift+T` 把词起点/终点设到播放头，`±10ms` 平移。
 - 锁定行/词。
 - `Timing -> Align All...` 和 `Align Selected...`：进程内调用 `KaraokeService`，分离、
   对齐、进度/取消；`Align Selected` 只重对齐当前未锁定行，其余行原样保留。结果进撤销栈，

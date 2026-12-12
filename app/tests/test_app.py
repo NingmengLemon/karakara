@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from karakara_app.main_window import MainWindow, apply_dark_theme
-from karakara_app.model import LyricLine, Project, new_id
+from karakara_app.model import LyricLine, Project, Word, new_id
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 
@@ -33,6 +33,29 @@ def test_main_window_smoke_and_edit(qapp: QApplication) -> None:
     assert line.start_ms == 2_000
     image = window.grab()
     assert image.width() == 1_200
+    window.history.mark_saved()
+    window.close()
+
+
+def test_word_split_merge_and_delete(qapp: QApplication) -> None:
+    project, line = _project()
+    word = Word(id="w", text="hello", start_ms=1_000, end_ms=5_000)
+    line.words = [word]
+    window = MainWindow(project)
+    window.timeline.select_word(line.id, word.id)
+    window.timeline.set_playhead(3_000)
+
+    window.split_selected_word()
+    assert len(line.words) == 2
+    assert "".join(item.text for item in line.words) == "hello"
+    window.undo()
+    assert len(line.words) == 1
+
+    window.timeline.select_word(line.id, word.id)
+    window.merge_selected_word()
+    assert len(line.words) == 1
+    window.delete_selected_word()
+    assert line.words == []
     window.history.mark_saved()
     window.close()
 

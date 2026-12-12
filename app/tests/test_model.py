@@ -7,10 +7,14 @@ from karakara_app.model import (
     History,
     LyricLine,
     Project,
+    ReplaceWordsCommand,
     SetLineBoundaryCommand,
     SetLockedCommand,
     ShiftLineCommand,
+    Word,
+    merge_words,
     new_id,
+    split_word,
 )
 
 
@@ -69,6 +73,36 @@ def test_line_end_edit_marks_end_explicit() -> None:
     history.undo(project)
     assert not line.end_explicit
     assert line.end_ms == 5_000
+
+
+def test_split_and_merge_words() -> None:
+    word = Word(id="w", text="hello", start_ms=1_000, end_ms=5_000)
+    parts = split_word(word, 3_000)
+    assert parts is not None
+    first, second = parts
+    assert first.id == word.id
+    assert first.text + second.text == "hello"
+    assert (first.start_ms, first.end_ms) == (1_000, 3_000)
+    assert (second.start_ms, second.end_ms) == (3_000, 5_000)
+    assert first.text and second.text
+
+    merged = merge_words(first, second)
+    assert merged.id == first.id
+    assert merged.text == "hello"
+    assert (merged.start_ms, merged.end_ms) == (1_000, 5_000)
+
+
+def test_replace_words_command_undo() -> None:
+    project, line = _project()
+    old = [Word("a", "he", 1_000, 2_000), Word("b", "llo", 2_000, 5_000)]
+    new = [Word("a", "hello", 1_000, 5_000)]
+    line.words = old
+    history = History()
+    command = ReplaceWordsCommand(line.id, list(line.words), new)
+    assert history.execute(command, project)
+    assert [word.text for word in line.words] == ["hello"]
+    history.undo(project)
+    assert [word.text for word in line.words] == ["he", "llo"]
 
 
 def test_shift_and_lock_commands() -> None:
