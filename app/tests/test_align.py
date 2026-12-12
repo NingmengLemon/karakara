@@ -7,6 +7,7 @@ import karakara_app.align_worker as align_worker
 from karakara.reports import LineReport, ProgressEvent, RunCounts, RunReport
 from karakara.service import AlignResult
 from karakara_app.align_dialog import AlignSettings
+from karakara_app.engine_client import align_result_from_payload
 from karakara_app.lrc import lines_from_lyrics
 from karakara_app.model import (
     History,
@@ -119,6 +120,100 @@ class _FakeService:
             ),
         )
         return AlignResult(lyrics=lyrics, report=report)
+
+
+class _FakeEngineClient:
+    def __init__(self, base_url: str) -> None:
+        self.base_url = base_url
+
+    def start_align(self, audio, lyrics, options) -> dict[str, object]:  # noqa: ANN001
+        del audio, lyrics, options
+        return {"job_id": "job-1"}
+
+    def job(self, job_id: str) -> dict:
+        del job_id
+        return {
+            "status": "succeeded",
+            "stage": "done",
+            "progress": {"current": 1, "total": 1},
+        }
+
+    def result(self, job_id: str) -> dict:
+        del job_id
+        return {
+            "lrc": "[00:01.000]hello\n",
+            "report": {
+                "counts": {
+                    "total_lines": 1,
+                    "alignable": 1,
+                    "attempted": 1,
+                    "aligned": 1,
+                },
+                "lines": [
+                    {
+                        "index": 0,
+                        "text": "hello",
+                        "status": "aligned",
+                        "start_ms": 1000,
+                        "end_ms": 2000,
+                        "units": 1,
+                    }
+                ],
+            },
+            "duration_ms": 2000,
+        }
+
+    def cancel(self, job_id: str) -> None:
+        del job_id
+
+    def close(self) -> None:
+        pass
+
+
+def test_align_worker_engine_result(monkeypatch) -> None:  # noqa: ANN001
+    monkeypatch.setattr(align_worker, "EngineClient", _FakeEngineClient)
+    results: list[AlignResult] = []
+    progress: list[ProgressEvent] = []
+    worker = align_worker.AlignWorker(
+        Path("unused.flac"),
+        _core_lyrics(),
+        AlignSettings(engine_url="http://127.0.0.1:8790"),
+    )
+    worker.finished.connect(results.append)
+    worker.progress.connect(progress.append)
+    worker.run()
+    assert len(results) == 1
+    assert results[0].report.counts.aligned == 1
+    assert progress
+
+
+def test_engine_payload_parses_into_align_result() -> None:
+    result = align_result_from_payload(
+        {
+            "lrc": "[00:01.000]hello\n",
+            "report": {
+                "counts": {
+                    "total_lines": 1,
+                    "alignable": 1,
+                    "attempted": 1,
+                    "aligned": 1,
+                },
+                "lines": [
+                    {
+                        "index": 0,
+                        "text": "hello",
+                        "status": "aligned",
+                        "start_ms": 1000,
+                        "end_ms": 2000,
+                        "units": 1,
+                    }
+                ],
+            },
+            "duration_ms": 2000,
+        }
+    )
+    assert len(result.lyrics) == 1
+    assert result.report.counts.aligned == 1
 
 
 def test_align_worker_emits_result(monkeypatch) -> None:  # noqa: ANN001

@@ -33,6 +33,7 @@ POLICIES = ("realign", "preserve")
 
 @dataclass(frozen=True)
 class AlignSettings:
+    engine_url: str = ""
     aligner_backend: str = DEFAULT_ALIGNER_BACKEND
     aligner_url: str = ""
     aligner_language: str = "auto"
@@ -45,6 +46,25 @@ class AlignSettings:
 
     def resolved_aligner_url(self) -> str:
         return self.aligner_url.strip() or resolve_aligner_url(self.aligner_backend)
+
+    def to_request_options(self) -> dict[str, object]:
+        return {
+            "aligner_backend": self.aligner_backend,
+            "aligner_url": self.resolved_aligner_url(),
+            "aligner_timeout": 120.0,
+            "separator_backend": self.separator_backend,
+            "separator_model": self.separator_model or None,
+            "separator_device": None,
+            "language": self.aligner_language,
+            "target_lang": None,
+            "ja_granularity": resolve_granularity(self.aligner_backend, None),
+            "offset_ms": self.offset_ms,
+            "estimate_offset": False,
+            "min_vocal_activity": self.min_vocal_activity,
+            "existing_byword_policy": self.existing_byword_policy,
+            "refine_collapsed_words": False,
+            "trim_line_tail": self.trim_line_tail,
+        }
 
     def to_options(self) -> AlignOptions:
         return AlignOptions(
@@ -69,6 +89,10 @@ class AlignDialog(QDialog):
         self.setMinimumWidth(420)
         layout = QVBoxLayout(self)
         form = QFormLayout()
+
+        self.engine_url = QLineEdit()
+        self.engine_url.setPlaceholderText("http://127.0.0.1:8790（空 = 进程内 core）")
+        form.addRow("Engine URL", self.engine_url)
 
         self.aligner_backend = QComboBox()
         for name, backend in ALIGNER_BACKENDS.items():
@@ -138,6 +162,7 @@ class AlignDialog(QDialog):
 
     def settings(self) -> AlignSettings:
         return AlignSettings(
+            engine_url=self.engine_url.text().strip(),
             aligner_backend=self.aligner_backend.currentText(),
             aligner_url=self.aligner_url.text(),
             aligner_language=self.language.currentText(),

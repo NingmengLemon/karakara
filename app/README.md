@@ -27,7 +27,8 @@ uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 - 保存/载入工程 JSON，导出逐字/行级 LRC。
 - 自动保存还没有；关闭有未保存改动会提示。
 
-Align 需要先起对齐服务（默认 hfa）；分离 worker 由 core 按后端自动拉起：
+Align 的 Engine URL 留空时走进程内 core；填 `http://127.0.0.1:8790` 时走 karakara-engine。
+两种模式都需要先起对齐服务（默认 hfa）；分离 worker 由 core/engine 按后端自动拉起：
 
 ```bash
 uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
