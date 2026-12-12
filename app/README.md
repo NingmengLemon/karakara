@@ -20,7 +20,9 @@ uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 - 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调。
 - 锁定行/词。
 - `Timing -> Align All...`：进程内调用 `KaraokeService`，分离、对齐、进度/取消；
-  结果进撤销栈，锁定行保留，状态栏显示逐行计数摘要。
+  结果进撤销栈，锁定行保留，状态栏显示逐行计数摘要。真实 HFA + Demucs 已在
+  `samples/whisper_a_secret_to_me` 上跑通 28 行，见
+  [端到端记录](../docs/records/2026-12-12-app-e2e-align.md)。
 - 撤销/重做（`Ctrl+Z` / `Ctrl+Shift+Z`）。
 - 保存/载入工程 JSON，导出逐字/行级 LRC。
 - 自动保存还没有；关闭有未保存改动会提示。
