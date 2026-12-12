@@ -280,7 +280,7 @@ CLI 只保留「音频 + 行级 LRC -> 逐字 LRC」：`align`（单文件）、
 
 多歌唱者可以做，但必须正视 LRC 的表达能力：LRC 没有可靠的 singer 字段，无法无损保存“这一句是谁唱的”以及重叠的多歌手内容。
 
-- 无损格式方向：TTML / AMLL。它们能表达多歌手、分角色和更丰富的歌词结构。
+- 无损格式方向：TTML / AMLL。它们都是 XML 方言，能表达多歌手、分角色和更丰富的歌词结构，解析可以共用 XML 工具链。
 - 参考资料：
   - AMLL 格式指南：<https://amll.dev/guides/lyric/formats>
   - W3C TTML 规范：<https://www.w3.org/TR/ttml2/>
