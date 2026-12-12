@@ -19,6 +19,7 @@ from karakara_align_hfa.languages import (
     DEFAULT_JA_GRANULARITY,
     JA_GRANULARITIES,
     LANGUAGE_ALIASES,
+    LanguageError,
 )
 
 logger = logging.getLogger("karakara.align_hfa.server")
@@ -110,6 +111,8 @@ def align(
             )
         except HTTPException:
             raise
+        except LanguageError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except Exception as exc:
             logger.exception("对齐失败")
             raise HTTPException(

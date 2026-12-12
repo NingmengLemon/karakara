@@ -16,7 +16,6 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from fastapi import HTTPException
 from pykakasi import kakasi
 from pypinyin import Style
 from pypinyin import pinyin as pypinyin_pinyin
@@ -25,7 +24,18 @@ from karakara_align_hfa.paths import HUBERTFA_ROOT
 
 logger = logging.getLogger("karakara.align_hfa.languages")
 
-#: 与 Qwen 客户端一致的默认语言名 → HubertFA 的词典 key。
+
+class LanguageError(Exception):
+    """语言、粒度或词典问题；由 HTTP 层映射成状态码。"""
+
+    status_code = 400
+
+
+class DictionaryMissingError(LanguageError):
+    status_code = 503
+
+
+#: 语言名到 HubertFA 词典 key（短代码）的别名。
 LANGUAGE_ALIASES = {
     "chinese": "zh",
     "zh": "zh",
@@ -378,11 +388,8 @@ def g2p(
     所以 ``.lab`` 与模型看到的东西一模一样。
     """
     if ja_granularity not in JA_GRANULARITIES:
-        raise HTTPException(
-            status_code=400,
-            detail=(
-                f"未知的日文粒度 {ja_granularity!r}；可用: {list(JA_GRANULARITIES)}"
-            ),
+        raise LanguageError(
+            f"未知的日文粒度 {ja_granularity!r}；可用: {list(JA_GRANULARITIES)}"
         )
     if language == "ja":
         chunks = split_ja(text)
@@ -391,9 +398,7 @@ def g2p(
     elif language == "en":
         chunks = split_en(text)
     else:
-        raise HTTPException(
-            status_code=400, detail=f"HubertFA 不支持的语言: {language}"
-        )
+        raise LanguageError(f"HubertFA 不支持的语言: {language}")
 
     keys = _dictionary_keys(language)
     kept: list[G2PChunk] = []
@@ -432,7 +437,7 @@ def _dictionary_keys(language: str) -> set[str]:
     if cached is None:
         path = dictionary_for(language)
         if not path.is_file():
-            raise HTTPException(status_code=503, detail=f"HubertFA 词典缺失: {path}")
+            raise DictionaryMissingError(f"HubertFA 词典缺失: {path}")
         cached = {
             line.split("\t")[0].strip()
             for line in path.read_text(encoding="utf-8").strip().split("\n")
