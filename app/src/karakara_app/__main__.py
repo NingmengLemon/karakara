@@ -39,9 +39,17 @@ def main(argv: list[str] | None = None) -> int:
             return 1
     window.show()
     if args.audio is not None:
-        window.load_audio_path(args.audio)
+        try:
+            window.load_audio_path(args.audio)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(None, "Open Audio", str(exc))
+            return 1
     if args.lyrics is not None:
-        window.load_lyrics_path(args.lyrics)
+        try:
+            window.load_lyrics_path(args.lyrics)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(None, "Open LRC", str(exc))
+            return 1
     return app.exec()
 
 
