@@ -114,6 +114,17 @@ def test_preserves_translations_and_missing_line_end(tmp_path: Path) -> None:
     assert "[00:02.000]next" in text
 
 
+def test_imports_plain_text_with_placeholder_times(tmp_path: Path) -> None:
+    path = tmp_path / "lyrics.txt"
+    path.write_text("first\n\nsecond\n", encoding="utf-8")
+
+    imported = import_lyrics(path)
+
+    assert [line.text for line in imported.lines] == ["first", "second"]
+    assert [line.start_ms for line in imported.lines] == [0.0, 1_000.0]
+    assert imported.warnings
+
+
 @pytest.mark.parametrize(
     ("suffix", "text"),
     [

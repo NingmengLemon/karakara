@@ -16,7 +16,7 @@ from karakara_app.model import (
     Word,
     new_id,
 )
-from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
 
 
 def _project() -> tuple[Project, LyricLine]:
@@ -212,6 +212,57 @@ def test_undo_track_add_refreshes_timeline(qapp: QApplication) -> None:
     assert window.timeline.active_track == ("lyric", 0)
     image = window.timeline.grab()
     assert image.width() > 0
+    window.history.mark_saved()
+    window.close()
+
+
+def test_paste_lyrics_creates_placeholder_lines(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.empty("paste")
+    window = MainWindow(project)
+    monkeypatch.setattr(
+        QInputDialog,
+        "getMultiLineText",
+        lambda *_args, **_kwargs: ("first\nsecond", True),
+    )
+
+    window.paste_lyrics()
+
+    track = project.lyric_tracks[0]
+    assert [line.text for line in track.lines] == ["first", "second"]
+    assert [line.start_ms for line in track.lines] == [0.0, 1_000.0]
+    assert window.history.can_undo
+    window.history.mark_saved()
+    window.close()
+
+
+def test_manual_line_add_split_merge_edit_delete(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.empty("manual")
+    window = MainWindow(project)
+    monkeypatch.setattr(
+        QInputDialog, "getText", lambda *_args, **_kwargs: ("alpha", True)
+    )
+
+    window.add_line()
+    line = project.lyric_tracks[0].lines[0]
+    window.timeline.set_playhead(500)
+    window.split_selected_line()
+    assert [entry.text for entry in project.lyric_tracks[0].lines] == ["al", "pha"]
+
+    window.timeline.select_line(project.lyric_tracks[0].lines[0].id)
+    window.merge_selected_line()
+    assert [entry.text for entry in project.lyric_tracks[0].lines] == ["al pha"]
+
+    window.timeline.select_line(line.id)
+    window.edit_selected_line_text()
+    assert project.lyric_tracks[0].lines[0].text == "alpha"
+
+    window.delete_selected_line()
+    assert project.lyric_tracks[0].lines == []
+    assert window.history.can_undo
     window.history.mark_saved()
     window.close()
 

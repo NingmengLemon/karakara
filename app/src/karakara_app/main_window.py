@@ -45,10 +45,12 @@ from karakara_app.audio import (
 )
 from karakara_app.i18n import tr
 from karakara_app.lrc import (
+    PLACEHOLDER_LINE_MS,
     export_lyric_tracks,
     import_into_project,
     lines_from_lyrics,
     project_to_lyrics,
+    text_to_lines,
     write_lrc,
 )
 from karakara_app.model import (
@@ -212,6 +214,9 @@ class MainWindow(QMainWindow):
         self.action_open_lyrics = self._action(
             "action.import_lyrics", shortcut="Ctrl+Shift+L", slot=self.open_lyrics
         )
+        self.action_paste_lyrics = self._action(
+            "action.paste_lyrics", shortcut="Ctrl+Shift+V", slot=self.paste_lyrics
+        )
         self.action_save_project = self._action(
             "action.save_project", shortcut="Ctrl+S", slot=self.save_project
         )
@@ -268,6 +273,23 @@ class MainWindow(QMainWindow):
             "action.set_end", shortcut="Shift+T", slot=self._set_end
         )
         self.action_lock = self._action("action.lock", slot=self.toggle_lock)
+        self.action_add_line = self._action(
+            "action.add_line", shortcut="Ctrl+Alt+N", slot=self.add_line
+        )
+        self.action_split_line = self._action(
+            "action.split_line", shortcut="Ctrl+Alt+S", slot=self.split_selected_line
+        )
+        self.action_merge_line = self._action(
+            "action.merge_line", shortcut="Ctrl+Alt+J", slot=self.merge_selected_line
+        )
+        self.action_delete_line = self._action(
+            "action.delete_line",
+            shortcut="Ctrl+Alt+Delete",
+            slot=self.delete_selected_line,
+        )
+        self.action_edit_line = self._action(
+            "action.edit_line", shortcut="F3", slot=self.edit_selected_line_text
+        )
         self.action_split_line_words = self._action(
             "action.split_line_words",
             shortcut="Ctrl+Alt+W",
@@ -310,6 +332,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.action_open_project)
         file_menu.addAction(self.action_open_audio)
         file_menu.addAction(self.action_open_lyrics)
+        file_menu.addAction(self.action_paste_lyrics)
         file_menu.addSeparator()
         file_menu.addAction(self.action_save_project)
         file_menu.addAction(self.action_save_project_as)
@@ -341,6 +364,12 @@ class MainWindow(QMainWindow):
         timing_menu.addAction(self.action_set_start)
         timing_menu.addAction(self.action_set_end)
         timing_menu.addAction(self.action_lock)
+        timing_menu.addSeparator()
+        timing_menu.addAction(self.action_add_line)
+        timing_menu.addAction(self.action_split_line)
+        timing_menu.addAction(self.action_merge_line)
+        timing_menu.addAction(self.action_delete_line)
+        timing_menu.addAction(self.action_edit_line)
         word_menu = timing_menu.addMenu(tr("menu.word"))
         word_menu.addAction(self.action_split_line_words)
         word_menu.addAction(self.action_split_word)
@@ -857,7 +886,7 @@ class MainWindow(QMainWindow):
             self,
             tr("dialog.import_lyrics"),
             str(Path.cwd()),
-            "Lyrics (*.lrc *.srt *.vtt);;All files (*)",
+            "Lyrics (*.lrc *.srt *.vtt *.txt);;All files (*)",
         )
         if not path:
             return
@@ -1297,6 +1326,216 @@ class MainWindow(QMainWindow):
             other.id != line.id and round(other.start_ms) == target
             for other in track.lines
         )
+
+    def _free_line_start(self, track: LyricTrack, preferred_ms: float) -> float:
+        taken = {round(line.start_ms) for line in track.lines}
+        start = max(0.0, preferred_ms)
+        while round(start) in taken:
+            start += 1.0
+        return start
+
+    def _commit_line_change(
+        self,
+        track: LyricTrack,
+        new_lines: list[LyricLine],
+        select_id: str | None,
+        status_key: str,
+    ) -> None:
+        command = ReplaceLinesCommand(
+            track.id,
+            copy.deepcopy(track.lines),
+            copy.deepcopy(new_lines),
+        )
+        if self.history.execute(command, self.project):
+            self.timeline.refresh()
+            self.timeline.select_line(select_id)
+            self._project_edited()
+            self.statusBar().showMessage(tr(status_key))
+
+    def paste_lyrics(self) -> None:
+        text, ok = QInputDialog.getMultiLineText(
+            self,
+            tr("dialog.paste_lyrics"),
+            tr("dialog.paste_lyrics_prompt"),
+        )
+        if not ok or not text.strip():
+            return
+        _index, track = self._active_lyric_track()
+        start = max(
+            self.timeline.playhead_ms,
+            max((line.end_ms for line in track.lines), default=0.0),
+        )
+        added = text_to_lines(text, start_ms=start, source="manual")
+        if not added:
+            return
+        self._commit_line_change(
+            track,
+            [*copy.deepcopy(track.lines), *added],
+            added[0].id,
+            "status.pasted_lyrics",
+        )
+
+    def add_line(self) -> None:
+        text, ok = QInputDialog.getText(
+            self,
+            tr("dialog.add_line"),
+            tr("dialog.add_line_prompt"),
+        )
+        text = text.strip()
+        if not ok or not text:
+            return
+        _index, track = self._active_lyric_track()
+        start = self._free_line_start(track, self.timeline.playhead_ms)
+        line = LyricLine(
+            id=new_id("line"),
+            text=text,
+            start_ms=start,
+            end_ms=start + PLACEHOLDER_LINE_MS,
+            source="manual",
+        )
+        self._commit_line_change(
+            track,
+            [*copy.deepcopy(track.lines), line],
+            line.id,
+            "status.added_line",
+        )
+
+    def split_selected_line(self) -> None:
+        line = self.timeline.selected_line()
+        if line is None:
+            self.statusBar().showMessage(tr("status.select_line_first"))
+            return
+        found = self.project.find_line(line.id)
+        if found is None:
+            return
+        track, target = found
+        if target.locked:
+            self.statusBar().showMessage(tr("ui.target_locked"))
+            return
+        if target.words:
+            self.statusBar().showMessage(tr("status.line_has_words"))
+            return
+        split_ms = self.timeline.playhead_ms
+        if not target.start_ms + 1.0 < split_ms < target.end_ms - 1.0:
+            self.statusBar().showMessage(tr("status.playhead_inside_line"))
+            return
+        text = target.text
+        ratio = (split_ms - target.start_ms) / (target.end_ms - target.start_ms)
+        cut = round(len(text) * ratio)
+        if not text or cut <= 0 or cut >= len(text):
+            self.statusBar().showMessage(tr("status.line_text_required"))
+            return
+        first = copy.deepcopy(target)
+        first.text = text[:cut].rstrip()
+        first.end_ms = split_ms
+        first.end_explicit = True
+        second = LyricLine(
+            id=new_id("line"),
+            text=text[cut:].lstrip(),
+            start_ms=split_ms,
+            end_ms=target.end_ms,
+            end_explicit=True,
+            source=target.source,
+        )
+        if not first.text or not second.text:
+            self.statusBar().showMessage(tr("status.line_text_required"))
+            return
+        new_lines = copy.deepcopy(track.lines)
+        index = track.lines.index(target)
+        new_lines[index : index + 1] = [first, second]
+        self._commit_line_change(track, new_lines, first.id, "status.split_line")
+
+    def merge_selected_line(self) -> None:
+        line = self.timeline.selected_line()
+        if line is None:
+            self.statusBar().showMessage(tr("status.select_line_first"))
+            return
+        found = self.project.find_line(line.id)
+        if found is None:
+            return
+        track, target = found
+        index = track.lines.index(target)
+        if index + 1 >= len(track.lines):
+            self.statusBar().showMessage(tr("status.no_next_line"))
+            return
+        following = track.lines[index + 1]
+        if target.locked or following.locked:
+            self.statusBar().showMessage(tr("ui.target_locked"))
+            return
+        merged = copy.deepcopy(target)
+        merged.text = f"{target.text} {following.text}".strip()
+        merged.end_ms = max(target.end_ms, following.end_ms)
+        merged.end_explicit = target.end_explicit or following.end_explicit
+        merged.words = [
+            *copy.deepcopy(target.words),
+            *copy.deepcopy(following.words),
+        ]
+        merged.translation = target.translation or following.translation
+        merged.references = list(
+            dict.fromkeys([*target.references, *following.references])
+        )
+        new_lines = copy.deepcopy(track.lines)
+        new_lines[index : index + 2] = [merged]
+        self._commit_line_change(track, new_lines, merged.id, "status.merged_line")
+
+    def delete_selected_line(self) -> None:
+        line = self.timeline.selected_line()
+        if line is None:
+            self.statusBar().showMessage(tr("status.select_line_first"))
+            return
+        found = self.project.find_line(line.id)
+        if found is None:
+            return
+        track, target = found
+        if target.locked:
+            self.statusBar().showMessage(tr("ui.target_locked"))
+            return
+        index = track.lines.index(target)
+        new_lines = copy.deepcopy(track.lines)
+        del new_lines[index]
+        next_id = new_lines[min(index, len(new_lines) - 1)].id if new_lines else None
+        self._commit_line_change(track, new_lines, next_id, "status.deleted_line")
+
+    def edit_selected_line_text(self) -> None:
+        line = self.timeline.selected_line()
+        if line is None:
+            self.statusBar().showMessage(tr("status.select_line_first"))
+            return
+        if line.locked:
+            self.statusBar().showMessage(tr("ui.target_locked"))
+            return
+        text, ok = QInputDialog.getText(
+            self,
+            tr("dialog.edit_line"),
+            tr("dialog.edit_line_prompt"),
+            text=line.text,
+        )
+        text = text.strip()
+        if not ok or not text or text == line.text:
+            if ok and not text:
+                self.statusBar().showMessage(tr("status.line_text_required"))
+            return
+        if line.words:
+            answer = QMessageBox.question(
+                self,
+                tr("dialog.edit_line"),
+                tr("dialog.text_clears_words"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+        found = self.project.find_line(line.id)
+        if found is None:
+            return
+        track, target = found
+        new_lines = copy.deepcopy(track.lines)
+        index = track.lines.index(target)
+        updated = copy.deepcopy(target)
+        updated.text = text
+        updated.words = []
+        updated.source = "manual"
+        new_lines[index] = updated
+        self._commit_line_change(track, new_lines, updated.id, "status.edited_line")
 
     def set_boundary(self, field: Literal["start_ms", "end_ms"]) -> None:
         target = self._selected_target()
