@@ -104,8 +104,8 @@ class JobManager:
         Returns:
             必须 ``release()`` 或随成功提交 ``transfer()`` 的预留对象。
         """
+        self._cleanup()
         with self._lock:
-            self._cleanup_locked()
             self._ensure_capacity_locked()
             self._in_flight += 1
         return CapacityReservation(self)
@@ -139,9 +139,9 @@ class JobManager:
         Raises:
             JobQueueFull: 并发队列已满。
         """
+        self._cleanup()
         with self._lock:
             if not reserved:
-                self._cleanup_locked()
                 self._ensure_capacity_locked()
             job = Job(
                 job_id=job_id,
@@ -173,15 +173,15 @@ class JobManager:
 
     def get(self, job_id: str) -> JobState | None:
         """返回 job 状态；不存在或已过 TTL 时 ``None``。"""
+        self._cleanup()
         with self._lock:
-            self._cleanup_locked()
             job = self._jobs.get(job_id)
             return None if job is None else self._state_locked(job)
 
     def get_with_revision(self, job_id: str) -> tuple[JobState, int] | None:
         """状态 + 内部 revision；SSE 用它去重。"""
+        self._cleanup()
         with self._lock:
-            self._cleanup_locked()
             job = self._jobs.get(job_id)
             if job is None:
                 return None
@@ -189,8 +189,8 @@ class JobManager:
 
     def cancel(self, job_id: str) -> JobState | None:
         """请求取消；queued job 立即转 cancelled，running job 只设 token。"""
+        self._cleanup()
         with self._lock:
-            self._cleanup_locked()
             job = self._jobs.get(job_id)
             if job is None:
                 return None
@@ -207,15 +207,15 @@ class JobManager:
 
     def result(self, job_id: str) -> dict[str, object] | None:
         """成功 job 的结果 payload；不存在/未完成时为 ``None``。"""
+        self._cleanup()
         with self._lock:
-            self._cleanup_locked()
             job = self._jobs.get(job_id)
             return None if job is None else job.result
 
     def artifact(self, job_id: str, name: str) -> Path | None:
         """已登记且仍存在的 artifact 路径。"""
+        self._cleanup()
         with self._lock:
-            self._cleanup_locked()
             job = self._jobs.get(job_id)
             if job is None:
                 return None
@@ -226,8 +226,7 @@ class JobManager:
 
     def cleanup_expired(self, now: datetime | None = None) -> list[str]:
         """删除超过 TTL 的已完成 job 与临时目录，返回被删的 job_id。"""
-        with self._lock:
-            return self._cleanup_locked(now)
+        return self._cleanup(now)
 
     @property
     def active_count(self) -> int:
@@ -251,17 +250,25 @@ class JobManager:
                 f"engine 的并发队列已满（{self._max_active_jobs} 个 queued/running job）"
             )
 
-    def _cleanup_locked(self, now: datetime | None = None) -> list[str]:
+    def _cleanup(self, now: datetime | None = None) -> list[str]:
+        """摘掉过期 job 后，在锁外删除目录，避免大目录阻塞所有请求。"""
+        with self._lock:
+            expired = self._cleanup_locked(now)
+        for job_id, work_dir in expired:
+            logger.info("cleaning expired job %s: %s", job_id, work_dir)
+            shutil.rmtree(work_dir, ignore_errors=True)
+        return [job_id for job_id, _work_dir in expired]
+
+    def _cleanup_locked(self, now: datetime | None = None) -> list[tuple[str, Path]]:
         current = self._now() if now is None else now
         expired = [
-            job_id
+            (job_id, job.work_dir)
             for job_id, job in self._jobs.items()
             if job.finished_at is not None
             and (current - job.finished_at).total_seconds() >= self._job_ttl_s
         ]
-        for job_id in expired:
-            job = self._jobs.pop(job_id)
-            shutil.rmtree(job.work_dir, ignore_errors=True)
+        for job_id, _work_dir in expired:
+            self._jobs.pop(job_id)
         return expired
 
     def _state_locked(self, job: Job) -> JobState:
