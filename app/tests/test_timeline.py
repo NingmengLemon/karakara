@@ -217,13 +217,16 @@ def test_playhead_can_be_dragged(qapp: QApplication) -> None:
     assert seeked[-1] > 3_000
 
 
-def _wheel_event(modifiers: Qt.KeyboardModifier) -> QWheelEvent:
+def _wheel_event(
+    modifiers: Qt.KeyboardModifier,
+    angle: QPoint | None = None,
+) -> QWheelEvent:
     position = QPointF(500, 300)
     return QWheelEvent(
         position,
         position,
         QPoint(0, 0),
-        QPoint(0, 120),
+        angle or QPoint(0, 120),
         Qt.MouseButton.NoButton,
         modifiers,
         Qt.ScrollPhase.NoScrollPhase,
@@ -306,7 +309,8 @@ def test_ctrl_and_alt_wheel_zoom_use_different_anchors(
     timeline.set_playhead(10_000)
     timeline.view_start_ms = 5_000
     timeline.view_end_ms = 25_000
-    timeline.wheelEvent(_wheel_event(Qt.KeyboardModifier.AltModifier))
+    # Windows 下 Alt+滚轮会被 QPA 改成横向 angleDelta。
+    timeline.wheelEvent(_wheel_event(Qt.KeyboardModifier.AltModifier, QPoint(120, 0)))
     assert timeline.x_to_ms(timeline.ms_to_x(10_000)) == pytest.approx(10_000)
 
 

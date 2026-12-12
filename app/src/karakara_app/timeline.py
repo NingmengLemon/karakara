@@ -22,7 +22,7 @@ from PySide6.QtGui import (
     QPolygonF,
     QWheelEvent,
 )
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from karakara_app.audio import AudioData
 from karakara_app.i18n import tr
@@ -717,15 +717,19 @@ class TimelineWidget(QWidget):
             self.status_message.emit(tr(command.label))
 
     def wheelEvent(self, event: QWheelEvent) -> None:
-        delta = event.angleDelta().y()
+        angle = event.angleDelta()
+        delta = angle.y() or angle.x()
+        if delta == 0:
+            pixel = event.pixelDelta()
+            delta = pixel.y() or pixel.x()
         if delta == 0:
             return
-        modifiers = event.modifiers()
+        modifiers = event.modifiers() | QApplication.keyboardModifiers()
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         alt = bool(modifiers & Qt.KeyboardModifier.AltModifier)
         if ctrl or alt:
             factor = 0.8 if delta > 0 else 1.25
-            if alt and not ctrl:
+            if alt:
                 self.zoom_around(self.playhead_ms, factor)
             else:
                 self.zoom_at(event.position().x(), factor)
