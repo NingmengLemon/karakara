@@ -7,13 +7,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter
 from PySide6.QtWidgets import QWidget
 
 from karakara_app.model import LyricLine, LyricTrack, Project
-
-BG = "#111318"
-PANEL = "#181c22"
-ACTIVE = "#ffffff"
-MUTED = "#8b93a1"
-ACCENT = "#ffd166"
-WORD_ACTIVE = "#4aa3ff"
+from karakara_app.theme import ACCENT, BG, MUTED, PANEL, SELECTED, WORD_ACTIVE
 
 
 class LyricsPreview(QWidget):
@@ -104,7 +98,7 @@ class LyricsPreview(QWidget):
         font = QFont("Segoe UI", 20 if active else 11)
         painter.setFont(font)
         metrics = QFontMetrics(font)
-        color = QColor(ACTIVE if active else MUTED)
+        color = QColor(SELECTED if active else MUTED)
         painter.setPen(color)
         if not line.words:
             text = metrics.elidedText(
@@ -115,7 +109,7 @@ class LyricsPreview(QWidget):
 
         x = 24.0
         for word in line.words:
-            word_color = QColor(ACTIVE)
+            word_color = QColor(SELECTED)
             if active and word.start_ms <= self.position_ms < word.end_ms:
                 word_color = QColor(WORD_ACTIVE)
             painter.setPen(word_color)

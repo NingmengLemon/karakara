@@ -40,7 +40,7 @@ uv run karakara-app --audio song.flac --lyrics song.lrc
   `samples/whisper_a_secret_to_me` 上跑通 28 行，见
   [端到端记录](../docs/records/2026-12-12-app-e2e-align.md)。
 - 撤销/重做（`Ctrl+Z` / `Ctrl+Shift+Z`）。
-- 保存/载入工程 JSON，导出逐字/行级 LRC。
+- 保存/载入工程 JSON；导出逐字/行级 LRC，可按目录一次导出所有歌词轨。
 - 自动保存还没有；关闭有未保存改动会提示。
 
 Align 的 Engine URL 留空时走进程内 core；填 `http://127.0.0.1:8790` 时走 karakara-engine。
@@ -71,6 +71,7 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 | `karakara_app/timeline.py` | 自绘时间轴、轨道头、命中、滚轮平移/缩放、拖拽、手动打轴 |
 | `karakara_app/preview.py` | 跟随播放头的歌词预览 |
 | `karakara_app/track_properties_dialog.py` | 轨道名称/颜色/歌手/语言/gain/offset 属性 |
+| `karakara_app/theme.py` | 应用配色与轨道默认色 |
 | `karakara_app/i18n.py` | 英文源串到界面文案的轻量翻译骨架 |
 | `karakara_app/main_window.py` | 主窗口、检查器、菜单/工具栏、文件操作 |
 

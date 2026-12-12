@@ -45,6 +45,7 @@ from karakara_app.audio import (
 )
 from karakara_app.i18n import tr
 from karakara_app.lrc import (
+    export_lyric_tracks,
     import_into_project,
     lines_from_lyrics,
     project_to_lyrics,
@@ -79,6 +80,19 @@ from karakara_app.model import (
 )
 from karakara_app.preview import LyricsPreview
 from karakara_app.report_dialog import ReportDialog
+from karakara_app.theme import (
+    ACCENT,
+    BG,
+    HIGHLIGHT,
+    MUTED,
+    PANEL,
+    PANEL_ALT,
+    RULER,
+    SELECTED,
+    TEXT,
+    TOOLTIP_BG,
+    TOOLTIP_BORDER,
+)
 from karakara_app.timeline import Selection, TimelineWidget
 from karakara_app.track_properties_dialog import TrackPropertiesDialog
 
@@ -95,23 +109,24 @@ def _format_ms(value: float) -> str:
 def apply_dark_theme(app: QApplication) -> None:
     app.setStyle("Fusion")
     palette = QPalette()
-    palette.setColor(QPalette.ColorRole.Window, QColor("#111318"))
-    palette.setColor(QPalette.ColorRole.WindowText, QColor("#e8e8e8"))
-    palette.setColor(QPalette.ColorRole.Base, QColor("#181c22"))
-    palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#141920"))
-    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor("#2a3038"))
-    palette.setColor(QPalette.ColorRole.ToolTipText, QColor("#e8e8e8"))
-    palette.setColor(QPalette.ColorRole.Text, QColor("#e8e8e8"))
-    palette.setColor(QPalette.ColorRole.Button, QColor("#20262f"))
-    palette.setColor(QPalette.ColorRole.ButtonText, QColor("#e8e8e8"))
-    palette.setColor(QPalette.ColorRole.BrightText, QColor("#ffd166"))
-    palette.setColor(QPalette.ColorRole.Highlight, QColor("#2f6fae"))
-    palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#ffffff"))
+    palette.setColor(QPalette.ColorRole.Window, QColor(BG))
+    palette.setColor(QPalette.ColorRole.WindowText, QColor(TEXT))
+    palette.setColor(QPalette.ColorRole.Base, QColor(PANEL))
+    palette.setColor(QPalette.ColorRole.AlternateBase, QColor(PANEL_ALT))
+    palette.setColor(QPalette.ColorRole.ToolTipBase, QColor(TOOLTIP_BG))
+    palette.setColor(QPalette.ColorRole.ToolTipText, QColor(TEXT))
+    palette.setColor(QPalette.ColorRole.Text, QColor(TEXT))
+    palette.setColor(QPalette.ColorRole.Button, QColor(RULER))
+    palette.setColor(QPalette.ColorRole.ButtonText, QColor(TEXT))
+    palette.setColor(QPalette.ColorRole.BrightText, QColor(ACCENT))
+    palette.setColor(QPalette.ColorRole.Highlight, QColor(HIGHLIGHT))
+    palette.setColor(QPalette.ColorRole.HighlightedText, QColor(SELECTED))
     app.setPalette(palette)
     app.setStyleSheet(
-        "QToolTip { color: #e8e8e8; background: #2a3038; border: 1px solid #3b4656; }"
+        f"QToolTip {{ color: {TEXT}; background: {TOOLTIP_BG};"
+        f" border: 1px solid {TOOLTIP_BORDER}; }}"
         "QPushButton { padding: 5px 9px; }"
-        "QListWidget { border: 1px solid #2a3038; }"
+        f"QListWidget {{ border: 1px solid {RULER}; }}"
     )
 
 
@@ -127,7 +142,6 @@ class MainWindow(QMainWindow):
         self.project = project or Project.empty()
         self.project_path = project_path
         self.history = History()
-        self.audio = audio
         self.audios: dict[str, AudioData] = {}
         self.player = MultiAudioPlayer()
         self.timeline = TimelineWidget(self.project, self.history, audio)
@@ -141,6 +155,7 @@ class MainWindow(QMainWindow):
         self.last_report: RunReport | None = None
         self._lyrics_dirty = False
         self._settings = QSettings("karakara", "karakara")
+        # audio 是派生值，唯一 owner 是 audios + project.audio_tracks。
         self._build_actions()
         self._build_ui()
         self._connect()
@@ -151,6 +166,12 @@ class MainWindow(QMainWindow):
         self._timer.setInterval(33)
         self._timer.timeout.connect(self._tick)
         self._timer.start()
+
+    @property
+    def audio(self) -> AudioData | None:
+        if not self.project.audio_tracks:
+            return None
+        return self.audios.get(self.project.audio_tracks[0].id)
 
     # ----------------------------------------------------------------- actions
     def _action(
@@ -191,6 +212,9 @@ class MainWindow(QMainWindow):
         )
         self.action_export_lrc = self._action(
             "Export LRC...", shortcut="Ctrl+E", slot=self.export_lrc
+        )
+        self.action_export_all_lrc = self._action(
+            "Export All Lyric Tracks...", slot=self.export_all_lrc
         )
         self.action_quit = self._action("Quit", shortcut="Ctrl+Q", slot=self.close)
         self.action_undo = self._action("Undo", shortcut="Ctrl+Z", slot=self.undo)
@@ -274,6 +298,7 @@ class MainWindow(QMainWindow):
         file_menu.addAction(self.action_save_project)
         file_menu.addAction(self.action_save_project_as)
         file_menu.addAction(self.action_export_lrc)
+        file_menu.addAction(self.action_export_all_lrc)
         file_menu.addSeparator()
         file_menu.addAction(self.action_quit)
 
@@ -425,7 +450,7 @@ class MainWindow(QMainWindow):
         self.inspector_line.setWordWrap(True)
         layout.addWidget(self.inspector_line)
         self.inspector_time = QLabel("")
-        self.inspector_time.setStyleSheet("color: #8b93a1;")
+        self.inspector_time.setStyleSheet(f"color: {MUTED};")
         layout.addWidget(self.inspector_time)
 
         row = QHBoxLayout()
@@ -456,7 +481,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.btn_edit)
 
         words_title = QLabel(tr("Words"))
-        words_title.setStyleSheet("color: #8b93a1; margin-top: 8px;")
+        words_title.setStyleSheet(f"color: {MUTED}; margin-top: 8px;")
         layout.addWidget(words_title)
         self.word_list = QListWidget()
         layout.addWidget(self.word_list, 1)
@@ -620,10 +645,6 @@ class MainWindow(QMainWindow):
                 self.audios[track.id] = load_audio(track.path)
             except Exception as exc:  # noqa: BLE001
                 self.statusBar().showMessage(f"{track.name} not loaded: {exc}")
-        if self.project.audio_tracks:
-            self.audio = self.audios.get(self.project.audio_tracks[0].id)
-        else:
-            self.audio = None
         self.timeline.audio = self.audio
         self.timeline.audios = self.audios
         self._sync_audio_mix()
@@ -680,7 +701,6 @@ class MainWindow(QMainWindow):
         self._lyrics_dirty = False
         self.timeline.history = self.history
         self.timeline.set_project(project)
-        self.audio = None
         self.audios = {}
         self.timeline.audio = None
         self.timeline.audios = {}
@@ -775,7 +795,6 @@ class MainWindow(QMainWindow):
         track.duration_ms = audio.duration_ms
         track.sample_rate = audio.sample_rate
         self.audios[track.id] = audio
-        self.audio = self.audios.get(self.project.audio_tracks[0].id, audio)
         self.timeline.audio = self.audio
         self.timeline.audios = self.audios
         self._sync_audio_mix()
@@ -865,10 +884,6 @@ class MainWindow(QMainWindow):
             command = RemoveAudioTrackCommand(track, index)
             if self.history.execute(command, self.project):
                 self.audios.pop(track.id, None)
-                if self.project.audio_tracks:
-                    self.audio = self.audios.get(self.project.audio_tracks[0].id)
-                else:
-                    self.audio = None
                 self.timeline.audio = self.audio
                 self.timeline.audios = self.audios
                 self._sync_audio_mix()
@@ -982,6 +997,19 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Export LRC", str(exc))
             return
         self.statusBar().showMessage(f"Exported {Path(path).name}")
+
+    def export_all_lrc(self) -> None:
+        directory = QFileDialog.getExistingDirectory(
+            self, "Export All Lyric Tracks", str(Path.cwd())
+        )
+        if not directory:
+            return
+        try:
+            written = export_lyric_tracks(self.project, directory)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Export All Lyric Tracks", str(exc))
+            return
+        self.statusBar().showMessage(f"Exported {len(written)} lyric track files")
 
     # ---------------------------------------------------------------- transport
     def toggle_play(self) -> None:

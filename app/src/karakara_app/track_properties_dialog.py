@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from karakara_app.align_dialog import LANGUAGES
 from karakara_app.i18n import tr
 from karakara_app.model import AudioTrack, LyricTrack, TrackKind
+from karakara_app.theme import default_track_color
 
 
 class TrackPropertiesDialog(QDialog):
@@ -39,7 +40,7 @@ class TrackPropertiesDialog(QDialog):
         self.name_edit = QLineEdit(track.name)
         form.addRow(tr("Name"), self.name_edit)
 
-        self.color = track.color or ("#4aa3ff" if kind == "audio" else "#7bd88f")
+        self.color = track.color or default_track_color(kind, 0)
 
         self.color_button = QPushButton(tr("Color"))
         self._update_color_button()

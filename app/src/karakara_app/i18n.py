@@ -43,6 +43,7 @@ _TRANSLATIONS: dict[str, dict[str, str]] = {
         "Save Project": "保存工程",
         "Save Project As...": "工程另存为...",
         "Export LRC...": "导出 LRC...",
+        "Export All Lyric Tracks...": "导出所有歌词轨...",
         "Quit": "退出",
         "Undo": "撤销",
         "Redo": "重做",

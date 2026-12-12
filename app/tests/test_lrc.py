@@ -3,7 +3,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from karakara_app.lrc import apply_import, import_lrc, serialize_lrc, write_lrc
+from karakara_app.lrc import (
+    apply_import,
+    export_lyric_tracks,
+    import_lrc,
+    serialize_lrc,
+    write_lrc,
+)
 from karakara_app.model import LyricLine, LyricTrack, Project, Word, new_id
 from lemony_lrc_parser import loads
 
@@ -55,6 +61,28 @@ def test_import_can_target_an_existing_lyric_track() -> None:
     assert len(first.lines) == 1
     assert len(second.lines) == 28
     assert second.name == "Second"
+
+
+def test_export_all_lyric_tracks_writes_one_file_per_track(
+    tmp_path: Path,
+) -> None:
+    imported = import_lrc(SAMPLE)
+    project = Project.empty("Song")
+    first = project.ensure_lyric_track()
+    apply_import(project, imported)
+    first.name = "Lead"
+    second = LyricTrack(id=new_id("track"), name="Harmony")
+    project.lyric_tracks.append(second)
+    second.lines = [LyricLine(new_id("line"), "second", 1_000, 2_000)]
+
+    written = export_lyric_tracks(project, tmp_path)
+
+    assert len(written) == 2
+    assert {path.name for path in written} == {
+        "Song.Lead.kara.lrc",
+        "Song.Harmony.kara.lrc",
+    }
+    assert "second" in written[1].read_text(encoding="utf-8")
 
 
 def test_encoding_detection_keeps_cp932_and_gb18030(tmp_path: Path) -> None:

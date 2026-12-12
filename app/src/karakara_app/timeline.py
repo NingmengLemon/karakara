@@ -38,6 +38,21 @@ from karakara_app.model import (
     TrackKind,
     Word,
 )
+from karakara_app.theme import (
+    BG,
+    BUTTON_ACTIVE,
+    DARK_TEXT,
+    GRID,
+    LINE_COLOR,
+    MUTED,
+    PANEL,
+    PANEL_ALT,
+    PLAYHEAD,
+    RULER,
+    SELECTED,
+    TEXT,
+    default_track_color,
+)
 
 HEADER_W = 168.0
 RULER_H = 30.0
@@ -50,19 +65,6 @@ TRACK_BUTTON_W = 22.0
 TRACK_BUTTON_H = 18.0
 EDGE_PX = 6.0
 MIN_SPAN_MS = 1_000.0
-
-BG = "#111318"
-PANEL = "#181c22"
-PANEL_ALT = "#141920"
-RULER = "#2a3038"
-GRID = "#252b34"
-TEXT = "#e8e8e8"
-MUTED = "#8b93a1"
-PLAYHEAD = "#ffd166"
-SELECTED = "#ffffff"
-LINE_COLOR = "#3b4656"
-WORD_COLORS = ("#4aa3ff", "#7bd88f", "#f78fb3", "#c792ea")
-AUDIO_COLOR = "#4aa3ff"
 
 SelectionKind = Literal["line", "word"]
 Edge = Literal["start", "end", "body"]
@@ -159,13 +161,13 @@ class TimelineWidget(QWidget):
         y = RULER_H + 4.0
         for index, track in enumerate(self.project.audio_tracks):
             height = max(TRACK_MIN_H, min(TRACK_MAX_H, float(track.height)))
-            color = track.color or AUDIO_COLOR
+            color = track.color or default_track_color("audio", index)
             tracks.append(
                 TrackView("audio", index, y, height, track.name, color, track)
             )
             y += height + TRACK_GAP
         for index, track in enumerate(self.project.lyric_tracks):
-            color = track.color or WORD_COLORS[index % len(WORD_COLORS)]
+            color = track.color or default_track_color("lyric", index)
             height = max(TRACK_MIN_H, min(TRACK_MAX_H, float(track.height)))
             tracks.append(
                 TrackView("lyric", index, y, height, track.name, color, track)
@@ -780,7 +782,7 @@ class TimelineWidget(QWidget):
             ("S", self._track_button_rects(track)["solo"], solo),
         ):
             painter.setPen(QPen(QColor(SELECTED if active else LINE_COLOR), 1))
-            painter.setBrush(QColor("#314052" if active else PANEL_ALT))
+            painter.setBrush(QColor(BUTTON_ACTIVE if active else PANEL_ALT))
             painter.drawRoundedRect(rect, 3, 3)
             painter.setPen(QPen(QColor(TEXT if active else MUTED), 1))
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, name)
@@ -834,7 +836,12 @@ class TimelineWidget(QWidget):
             )
             for x, value in zip(xs, values, strict=True)
         ]
-        painter.setPen(QPen(QColor(AUDIO_COLOR), 1))
+        painter.setPen(
+            QPen(
+                QColor(track.color or default_track_color("audio", track.index)),
+                1,
+            )
+        )
         painter.drawLines(lines)
         painter.setPen(QPen(QColor(GRID), 1))
         painter.drawLine(QLineF(HEADER_W, center, self.width(), center))
@@ -889,7 +896,7 @@ class TimelineWidget(QWidget):
                         painter.setBrush(Qt.BrushStyle.NoBrush)
                         painter.drawRoundedRect(word_rect, 2, 2)
                     if word_rect.width() > 28:
-                        painter.setPen(QPen(QColor("#081018"), 1))
+                        painter.setPen(QPen(QColor(DARK_TEXT), 1))
                         painter.setFont(QFont("Segoe UI", 8))
                         painter.drawText(
                             word_rect.adjusted(3, 0, -3, 0),

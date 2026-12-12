@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import os
+import re
 import shutil
 import tempfile
 from dataclasses import dataclass, field
@@ -207,6 +208,31 @@ def lines_from_lyrics(
             )
         )
     return result
+
+
+def export_lyric_tracks(
+    project: Project,
+    directory: str | Path,
+    *,
+    base_name: str | None = None,
+) -> list[Path]:
+    """每条歌词轨写一个 LRC；文件名带轨道名，避免互相覆盖。"""
+    target_dir = Path(directory).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    base = base_name or project.title or "lyrics"
+    safe_base = re.sub(r'[<>:"/\\|?*]+', "_", base).strip() or "lyrics"
+    written: list[Path] = []
+    used: set[str] = set()
+    for index, track in enumerate(project.lyric_tracks, 1):
+        safe_track = re.sub(r'[<>:"/\\|?*]+', "_", track.name).strip()
+        safe_track = safe_track or f"track{index}"
+        suffix = f".{safe_track}" if safe_track else ""
+        filename = f"{safe_base}{suffix}.kara.lrc"
+        if filename in used:
+            filename = f"{safe_base}.{safe_track}.{index}.kara.lrc"
+        used.add(filename)
+        written.append(write_lrc(project, target_dir / filename, track_id=track.id))
+    return written
 
 
 def validate_project(project: Project) -> None:
