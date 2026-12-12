@@ -33,11 +33,18 @@ from karakara_core.preprocess import (
     suppress_vibrato,
 )
 from karakara_core.separator.abc import AbstractStemSeparator
+from karakara_core.typ import AUDIO_NDIM
 from karakara_core.utils.io import load_audio_native, ms2sample
 from karakara_core.utils.lang import detect_lang
 from karakara_core.utils.metadata import MetadataFilter
 
 logger = getLogger(__name__)
+
+#: 进度日志里最多列出的可对齐行号数量。
+ALIGNABLE_PREVIEW_COUNT = 10
+#: 失败行占比达到该值、且至少尝试了这么多行时，才发整批告警。
+FAILURE_WARN_MIN_ATTEMPTED = 4
+FAILURE_WARN_RATIO = 0.5
 
 ExistingBywordPolicy = Literal["realign", "preserve"]
 
@@ -113,7 +120,7 @@ def _separate_vocals(
 
     dumper.dump("01_vocal_stem", vocal_np, sample_rate)
 
-    if vocal_np.ndim != 2:
+    if vocal_np.ndim != AUDIO_NDIM:
         raise ValueError(
             f"Vocal stem must have shape (channels, samples), got {vocal_np.shape}"
         )
@@ -378,8 +385,8 @@ def _apply_offset(
         logger.warning(
             f"{len(alignable_lines)} line(s) that participate in alignment were "
             f"pushed before 0ms by offset {delta:+d}ms and clamped: "
-            f"{alignable_lines[:10]}"
-            + (" ..." if len(alignable_lines) > 10 else "")
+            f"{alignable_lines[:ALIGNABLE_PREVIEW_COUNT]}"
+            + (" ..." if len(alignable_lines) > ALIGNABLE_PREVIEW_COUNT else "")
             + " — the offset estimate is probably too large"
         )
     return float(delta)
@@ -824,7 +831,10 @@ def _check_alignment_health(
             f"尝试对齐 {attempted} 行，没有任何一行产出带 start 的词级时间；"
             f"已放弃写盘，避免产出一个「没有词级时间」的假成功文件。"
         )
-    if attempted >= 4 and failed * 2 >= attempted:
+    if (
+        attempted >= FAILURE_WARN_MIN_ATTEMPTED
+        and failed / attempted >= FAILURE_WARN_RATIO
+    ):
         logger.warning(
             f"{failed}/{attempted} 行对齐失败，产物中这些行会保留原样，请检查对齐服务"
         )

@@ -12,6 +12,8 @@ from numpy.typing import NDArray
 from karakara_core.typ import NpAudioData
 
 DEFAULT_SAMPLE_RATE = 44100
+MONO_CHANNELS = 1
+STEREO_CHANNELS = 2
 
 #: 解码时的目标采样格式。``fltp`` 是平面 float32，``to_ndarray()`` 会得到
 #: (channels, samples)。
@@ -144,12 +146,15 @@ def save_audio(
         )
     codec, frame_format = _SAMPLE_SUBTYPES[subtype]
     channel_n = data.shape[0]
-    if channel_n == 1:
+    if channel_n == MONO_CHANNELS:
         layout = "mono"
-    elif channel_n == 2:
+    elif channel_n == STEREO_CHANNELS:
         layout = "stereo"
     else:
-        raise ValueError(f"save_audio 仅支持 1 或 2 声道, 收到 {channel_n} 声道")
+        raise ValueError(
+            f"save_audio 仅支持 {MONO_CHANNELS} 或 {STEREO_CHANNELS} 声道, "
+            f"收到 {channel_n} 声道"
+        )
 
     if subtype == "int16":
         samples: NDArray = (np.clip(data, -1.0, 1.0) * 32767).astype(np.int16)

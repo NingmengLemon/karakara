@@ -448,7 +448,7 @@ def split_command(command: str) -> list[str]:
     parts = shlex.split(command, posix=False)
     stripped: list[str] = []
     for part in parts:
-        if len(part) >= 2 and part[0] == part[-1] and part[0] in "\"'":
+        if len(part) > 1 and part[0] == part[-1] and part[0] in "\"'":
             part = part[1:-1]
         stripped.append(part)
     return [part for part in stripped if part]

@@ -43,9 +43,21 @@ import numpy as np
 from lemony_lrc_parser import Lyrics
 from numpy.typing import NDArray
 
+from karakara_core.typ import AUDIO_NDIM
 from karakara_core.utils.metadata import MetadataFilter
 
 logger = getLogger(__name__)
+
+#: 构建能量曲线至少需要两个窗口；更短的音频无法做偏移判断。
+MIN_ENERGY_WINDOWS = 2
+#: 行区间判据至少需要这么多窗口，且区间内外各至少两个窗口。
+MIN_INTERVAL_WINDOWS = 4
+MIN_INTERVAL_INSIDE = 2
+MIN_INTERVAL_OUTSIDE = 2
+#: 能量归一化与存在性判定的数值阈值。
+ENERGY_EPSILON = 1e-10
+PRESENCE_HIT_THRESHOLD = 0.5
+MIN_PRESENCE_WINDOWS = 1
 
 #: 行首窗的默认长度 (ms)。略长于能量曲线的窗口，以容忍 LRC 时间戳的量化误差。
 DEFAULT_ONSET_MS = 300.0
@@ -75,14 +87,14 @@ def build_energy_curve(
     Returns:
         归一化 RMS 能量曲线，shape (n_windows,)，值域 [0, 1]
     """
-    if audio.ndim == 2:
+    if audio.ndim == AUDIO_NDIM:
         audio = audio.mean(axis=0)  # 多通道取均值 → 单声道
 
     total_samples = audio.shape[-1]
     window_samples = max(1, int(sample_rate * window_ms / 1000))
     n_windows = total_samples // window_samples
 
-    if n_windows < 2:
+    if n_windows < MIN_ENERGY_WINDOWS:
         return np.zeros(1, dtype=np.float32)
 
     # reshape → 每行一个窗口，向量化计算 RMS
@@ -91,7 +103,7 @@ def build_energy_curve(
     energy = np.sqrt(np.mean(frames.astype(np.float64) ** 2, axis=1)).astype(np.float32)
 
     e_max = float(energy.max())
-    if e_max > 1e-10:
+    if e_max > ENERGY_EPSILON:
         energy = energy / e_max
 
     return energy
@@ -166,7 +178,7 @@ def score_line_intervals(
     区间覆盖过少或过多时判据没有信息量（例如区间几乎铺满全曲），返回 ``None``。
     """
     n_windows = len(energy)
-    if n_windows < 4:
+    if n_windows < MIN_INTERVAL_WINDOWS:
         return None
     inside = build_line_intervals(
         lyrics,
@@ -176,7 +188,7 @@ def score_line_intervals(
         window_ms=window_ms,
     )
     n_inside = int(inside.sum())
-    if n_inside < 2 or n_windows - n_inside < 2:
+    if n_inside < MIN_INTERVAL_INSIDE or n_windows - n_inside < MIN_INTERVAL_OUTSIDE:
         return None
     return float(energy[inside].mean() - energy[~inside].mean())
 
@@ -435,12 +447,16 @@ def _score_at_offset(
         e = energy
         p = presence
 
-    if e.size < 2 or e.size != p.size or total_presence < 1:
+    if (
+        e.size < MIN_ENERGY_WINDOWS
+        or e.size != p.size
+        or total_presence < MIN_PRESENCE_WINDOWS
+    ):
         return float("-inf")
 
-    hit = p > 0.5
+    hit = p > PRESENCE_HIT_THRESHOLD
     n_hit = int(hit.sum())
-    if n_hit < 1 or n_hit == p.size:
+    if n_hit < MIN_PRESENCE_WINDOWS or n_hit == p.size:
         return float("-inf")
     if n_hit < min_presence_coverage * total_presence:
         return float("-inf")
@@ -498,7 +514,7 @@ def estimate_offset(
     )
     n_windows = len(energy)
 
-    if n_windows < 2:
+    if n_windows < MIN_ENERGY_WINDOWS:
         logger.warning("Audio too short for offset estimation")
         return 0.0
 

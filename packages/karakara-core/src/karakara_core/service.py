@@ -25,6 +25,8 @@ from karakara_core.aligner.postprocess import DEGENERATE_RATIO_WARN, ZeroLengthS
 from karakara_core.backends import validate_separator_model
 from karakara_core.cancel import CancelToken
 from karakara_core.core import (
+    FAILURE_WARN_MIN_ATTEMPTED,
+    FAILURE_WARN_RATIO,
     ExistingBywordPolicy,
     _align_line,
     _apply_audio_preprocess,
@@ -673,7 +675,10 @@ class KaraokeService:
                 "no lines were sent to the aligner; word timings come only "
                 "from preserved lines"
             )
-        if attempted >= 4 and failed * 2 >= attempted:
+        if (
+            attempted >= FAILURE_WARN_MIN_ATTEMPTED
+            and failed / attempted >= FAILURE_WARN_RATIO
+        ):
             run_warnings.append(
                 f"{failed}/{attempted} line(s) failed alignment; originals preserved"
             )

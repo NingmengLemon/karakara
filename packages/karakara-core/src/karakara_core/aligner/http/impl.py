@@ -6,7 +6,7 @@ from typing import Any, override
 import numpy as np
 import requests
 
-from karakara_core.typ import NpAudioData, NpAudioSamples
+from karakara_core.typ import AUDIO_NDIM, NpAudioData, NpAudioSamples
 from karakara_core.utils.io import DEFAULT_SAMPLE_RATE, save_audio
 
 from ..abc import AbstractAligner, AlignedWord, LangCode
@@ -95,7 +95,7 @@ class HttpAligner(AbstractAligner):
     ) -> list[AlignedWord]:
         if audio.ndim == 1:
             audio = np.expand_dims(audio, axis=0)
-        elif audio.ndim == 2:
+        elif audio.ndim == AUDIO_NDIM:
             pass
         else:
             raise ValueError(f"bad audio ndarray dim: {audio.ndim}, 1 or 2 expected")

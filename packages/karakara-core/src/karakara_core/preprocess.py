@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from karakara_core.typ import NpAudioData, NpAudioSamples
+from karakara_core.typ import AUDIO_NDIM, NpAudioData, NpAudioSamples
 
 # --------------------------------------------------------------------------
 # 预处理配置
@@ -44,12 +44,16 @@ class AudioPreprocessConfig:
 # --------------------------------------------------------------------------
 
 
+#: 对数换算与静音判断的数值地板。
+ENERGY_EPSILON = 1e-10
+
+
 def _db_to_linear(db: float) -> float:
     return float(10 ** (db / 20))
 
 
 def _linear_to_db(x: float | NDArray[np.float32]) -> float | NDArray:
-    eps = 1e-10
+    eps = ENERGY_EPSILON
     result: NDArray = 20 * np.log10(np.maximum(np.abs(x), eps))
     return result
 
@@ -119,7 +123,7 @@ def normalize_loudness(
 
     # 计算 RMS（多通道平均）
     rms_linear = np.sqrt(np.mean(audio**2))
-    if rms_linear < 1e-10:
+    if rms_linear < ENERGY_EPSILON:
         return audio  # 信号太弱，跳过
 
     current_dbfs = _linear_to_db(rms_linear)
@@ -159,7 +163,7 @@ def suppress_vibrato(
     vib_period_ms = 1000.0 / threshold_hz if threshold_hz > 0 else 200.0
     actual_window_ms = max(smooth_window_ms, vib_period_ms * 2)
 
-    if audio.ndim == 2:
+    if audio.ndim == AUDIO_NDIM:
         result = np.zeros_like(audio)
         for ch in range(audio.shape[0]):
             env = _envelope(audio[ch], sample_rate, actual_window_ms)
@@ -206,7 +210,7 @@ def compress_dynamic_range(
     threshold_linear = _db_to_linear(threshold_dbfs)
 
     # 计算信号包络（用于检测阈值穿越）
-    if audio.ndim == 2:
+    if audio.ndim == AUDIO_NDIM:
         env = np.max(np.abs(audio), axis=0)  # shape: (samples,)
     else:
         env = np.abs(audio)
@@ -245,7 +249,7 @@ def compress_dynamic_range(
     gain = np.array(gain_list, dtype=np.float32)
 
     # 应用增益
-    if audio.ndim == 2:
+    if audio.ndim == AUDIO_NDIM:
         return audio * gain[np.newaxis, :]
     return audio * gain
 

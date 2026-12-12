@@ -30,6 +30,8 @@ from karakara_core.offset import detect_last_vocal_activity
 #: 裁剪判定用的能量曲线分辨率（毫秒）。比偏移估计用的 50ms 细，因为它要定位「最后一个
 #: 音节什么时候结束」。
 TRIM_WINDOW_MS = 20.0
+#: 少于两个窗口时无法判断人声结束位置。
+MIN_TRIM_WINDOWS = 2
 
 
 @dataclass(frozen=True)
@@ -104,7 +106,7 @@ def trim_window_end(
 
     low = max(0, int(start_ms / window_ms))
     high = min(len(energy), int(-(-end_ms // window_ms)))
-    if high - low < 2:
+    if high - low < MIN_TRIM_WINDOWS:
         return TrimDecision(end_ms=int(end_ms), reason="窗口太短")
 
     segment = energy[low:high]
