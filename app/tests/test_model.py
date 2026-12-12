@@ -4,6 +4,7 @@ from itertools import pairwise
 from pathlib import Path
 
 import pytest
+from karakara_app.lrc import validate_project
 from karakara_app.model import (
     AddAudioTrackCommand,
     AddLyricTrackCommand,
@@ -40,6 +41,41 @@ def _project() -> tuple[Project, LyricLine]:
     line = LyricLine(id=new_id("line"), text="hello", start_ms=1_000, end_ms=5_000)
     project.ensure_lyric_track().lines.append(line)
     return project, line
+
+
+def test_line_boundary_edits_keep_lines_sorted() -> None:
+    project, first = _project()
+    track = project.lyric_tracks[0]
+    second = LyricLine(id=new_id("line"), text="early", start_ms=500, end_ms=3_000)
+    track.lines.append(second)
+    history = History()
+
+    command = SetLineBoundaryCommand(second.id, "start_ms", 500, 2_500)
+    assert history.execute(command, project)
+
+    assert [line.start_ms for line in track.lines] == [1_000, 2_500]
+    history.undo(project)
+    assert [line.start_ms for line in track.lines] == [500, 1_000]
+    assert first in track.lines
+
+
+def test_project_load_sorts_lines() -> None:
+    project, first = _project()
+    second = LyricLine(id=new_id("line"), text="early", start_ms=500, end_ms=900)
+    project.lyric_tracks[0].lines = [first, second]
+
+    loaded = Project.from_dict(project.to_dict())
+
+    assert [line.start_ms for line in loaded.lyric_tracks[0].lines] == [500, 1_000]
+
+
+def test_validate_project_rejects_unsorted_lines() -> None:
+    project, first = _project()
+    second = LyricLine(id=new_id("line"), text="early", start_ms=500, end_ms=900)
+    project.lyric_tracks[0].lines = [first, second]
+
+    with pytest.raises(ValueError, match="必须按起点排序"):
+        validate_project(project)
 
 
 def test_track_add_and_remove_commands_roundtrip() -> None:

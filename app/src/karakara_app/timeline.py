@@ -565,7 +565,7 @@ class TimelineWidget(QWidget):
                         old_end_explicit=drag.old_end_explicit,
                     )
                 )
-                if self.history.record(command):
+                if self.history.execute(command, self.project):
                     self.project_edited.emit()
                     self.status_message.emit(command.label)
             return

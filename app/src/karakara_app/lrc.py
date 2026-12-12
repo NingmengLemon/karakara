@@ -22,7 +22,14 @@ from lemony_lrc_parser import (
 )
 
 from karakara_app.model import LyricLine as AppLine
-from karakara_app.model import LyricTrack, Project, Source, Word, new_id
+from karakara_app.model import (
+    LyricTrack,
+    Project,
+    Source,
+    Word,
+    new_id,
+    sort_track_lines,
+)
 
 _ENCODINGS = ("utf-8-sig", "gb18030", "cp932")
 _CANDIDATE_ENCODINGS = ["utf_8", "gb18030", "cp932"]
@@ -200,6 +207,7 @@ def apply_import(
         track = project.ensure_lyric_track()
     track.name = track_name
     track.lines = imported.lines
+    sort_track_lines(track)
     project.metadata = dict(imported.metadata)
     return track
 
@@ -293,8 +301,12 @@ def validate_project(project: Project, *, track_id: str | None = None) -> None:
     for track in tracks:
         track_index = project.lyric_tracks.index(track)
         starts: dict[int, int] = {}
+        previous_start: float | None = None
         for line_index, line in enumerate(track.lines):
             where = f"轨道 {track_index + 1} 第 {line_index + 1} 行"
+            if previous_start is not None and line.start_ms < previous_start:
+                raise ValueError(f"{where} 的起点早于上一行；歌词行必须按起点排序")
+            previous_start = line.start_ms
             start_key = round(line.start_ms)
             if start_key in starts:
                 raise ValueError(

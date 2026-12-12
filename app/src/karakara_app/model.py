@@ -137,7 +137,7 @@ class LyricTrack:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
-        return cls(
+        track = cls(
             id=str(data.get("id") or new_id("track")),
             name=str(data.get("name", "Lyrics")),
             language=str(data.get("language", "auto")),
@@ -148,6 +148,13 @@ class LyricTrack:
             height=float(data.get("height", 180.0)),
             color=str(data.get("color", "")),
         )
+        sort_track_lines(track)
+        return track
+
+
+def sort_track_lines(track: LyricTrack) -> None:
+    """歌词行始终按起点排序；LRC 库和按索引映射的预览都依赖这个顺序。"""
+    track.lines.sort(key=lambda line: line.start_ms)
 
 
 @dataclass
@@ -416,6 +423,7 @@ class SetLineBoundaryCommand:
             )
             if self.field == "end_ms":
                 line.end_explicit = True
+            sort_track_lines(found[0])
 
     def undo(self, project: Project) -> None:
         found = project.find_line(self.line_id)
@@ -423,6 +431,7 @@ class SetLineBoundaryCommand:
             setattr(found[1], self.field, self.old_ms)
             if self.field == "end_ms":
                 found[1].end_explicit = self.old_end_explicit
+            sort_track_lines(found[0])
 
 
 @dataclass
@@ -588,6 +597,7 @@ class AddLyricTrackCommand:
 
     def apply(self, project: Project) -> None:
         project.lyric_tracks.insert(self.index, self.track)
+        sort_track_lines(self.track)
 
     def undo(self, project: Project) -> None:
         if self.track in project.lyric_tracks:
@@ -795,6 +805,7 @@ class ShiftLineCommand:
             for word in line.words:
                 word.start_ms = max(0.0, word.start_ms + delta)
                 word.end_ms = max(word.start_ms + 1.0, word.end_ms + delta)
+            sort_track_lines(found[0])
 
     def undo(self, project: Project) -> None:
         found = project.find_line(self.line_id)
@@ -806,6 +817,7 @@ class ShiftLineCommand:
             for word in line.words:
                 word.start_ms = max(0.0, word.start_ms + delta)
                 word.end_ms = max(word.start_ms + 1.0, word.end_ms + delta)
+            sort_track_lines(found[0])
 
 
 @dataclass
@@ -853,11 +865,13 @@ class ReplaceLinesCommand:
         track = project.find_track(self.track_id)
         if track is not None:
             track.lines = copy.deepcopy(self.new_lines)
+            sort_track_lines(track)
 
     def undo(self, project: Project) -> None:
         track = project.find_track(self.track_id)
         if track is not None:
             track.lines = copy.deepcopy(self.old_lines)
+            sort_track_lines(track)
 
 
 def touches_lyrics(command: object) -> bool:
@@ -900,13 +914,6 @@ class History:
         if getattr(command, "is_noop", False):
             return False
         command.apply(project)
-        self._undo.append(command)
-        self._redo.clear()
-        return True
-
-    def record(self, command: Command) -> bool:
-        if getattr(command, "is_noop", False):
-            return False
         self._undo.append(command)
         self._redo.clear()
         return True
