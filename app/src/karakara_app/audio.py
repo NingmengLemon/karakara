@@ -24,6 +24,7 @@ class AudioData:
     sample_rate: int
     peaks: NDArray[np.float32]
     duration_ms: float
+    bucket_ms: float = DEFAULT_BUCKET_MS
 
 
 def load_audio(path: str | Path, *, bucket_ms: float = DEFAULT_BUCKET_MS) -> AudioData:
@@ -44,6 +45,7 @@ def load_audio(path: str | Path, *, bucket_ms: float = DEFAULT_BUCKET_MS) -> Aud
         sample_rate=int(sample_rate),
         peaks=peaks,
         duration_ms=len(stereo) / sample_rate * 1000.0,
+        bucket_ms=bucket_ms,
     )
 
 

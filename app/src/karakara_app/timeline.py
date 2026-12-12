@@ -615,12 +615,12 @@ class TimelineWidget(QWidget):
         step = 2 if span / max(width, 1) > 4 else 1
         offsets = np.arange(0, width, step, dtype=np.float64)
         times = self.view_start_ms + offsets / max(width, 1) * span
-        indices = np.clip(
-            (times / max(audio.duration_ms, 1.0) * len(audio.peaks)).astype(np.int64),
-            0,
-            len(audio.peaks) - 1,
-        )
-        values = audio.peaks[indices].astype(np.float64)
+        # 不要按最近的 peak 直接取样：放大后每个像素会落进同一个 10ms 桶，
+        # 慢慢平移时波形就会一格一格跳。按峰值桶中心线性插值，位移才是连续的。
+        peak_times = (
+            np.arange(len(audio.peaks), dtype=np.float64) + 0.5
+        ) * audio.bucket_ms
+        values = np.interp(times, peak_times, audio.peaks).astype(np.float64)
         xs = HEADER_W + offsets
         lines = [
             QLineF(
