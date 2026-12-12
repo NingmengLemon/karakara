@@ -46,6 +46,16 @@
 - 对齐服务走 CPU，28 行仍在几十秒内完成；但这是一首歌、单次、模型已预加载的结果，
   不能当成吞吐基准。
 
+## engine HTTP 路径
+
+- engine 在 `127.0.0.1:8790` 启动，app 的 `AlignSettings.engine_url` 指向它；
+  `AlignWorker` 走 multipart 提交、job 轮询、result 解析，而不是进程内 core。
+- 同一天第三次跑同一首：28 行全部 aligned，143 units，191 个词，输出
+  `tmp/e2e_engine.kara.lrc`。
+- 三次词级映射分别是 181、183、191，`units` 都是 143；差异仍来自 Demucs 的
+  run-to-run 非确定性，不是 HTTP 映射丢词。
+- app 的 `EngineClient`、engine 的 job/result 和 app 的 `lines_from_lyrics` 闭环。
+
 ## 限制
 
 - QThread/QProgressDialog 路径跑通了，但没有通过真实鼠标点击 `Timing -> Align All...`
@@ -53,6 +63,8 @@
 - 全对齐时没有自动打开报告弹窗；`Show Last Report` 只验证了按钮启用和报告数据，
   没有在真实窗口里操作表格。
 - 没有测取消、失败恢复、第二次对齐、锁定行保留的真实服务行为。
+- engine HTTP 路径是 headless 脚本调 `AlignWorker`，没有点窗口里的 Engine URL；
+  app 端没有用 SSE，改用 job 轮询。
 - 没有测 qwen3 后端、audio-separator 后端、GPU 版 HFA。
 - 样本是 207 秒、28 行；长歌、多轨、逐词编辑都没有覆盖。
 

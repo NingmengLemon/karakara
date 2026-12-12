@@ -1,6 +1,6 @@
 # Engine / App 拆分设计
 
-- 状态：设计稿；阶段 1（core 服务化）与 app 骨架已落地，engine/包拆分未做
+- 状态：设计稿；阶段 1（core 服务化）、app 骨架与 engine align 骨架已落地，包拆分未做
 - 日期：2026-12-08
 - 决策：`core + engine + cli + app` 四块；engine 无状态；工程由 app 持有；app 技术栈待定（PySide6 / 纯 WebUI / Tauri）；CLI 只保留行级歌词逐字化
 - 产品目标：[2026-12-12-product-goal.md](2026-12-12-product-goal.md)
@@ -455,14 +455,14 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - LRC 导入导出与 golden fixtures；工程保存/自动保存/恢复。
 - 这一阶段不接 engine，纯手动路径先跑通。
 
-### 阶段 4：engine 骨架与完整 job API
+### 阶段 4：engine 骨架与完整 job API（align job 已完成，separate/analyze 未做）
 
 - 新建 `karakara-engine`：`health`/`engine_manifest`/`version`/`openapi.json`；`jobs` 管理。
 - `/v1/separate`、`/v1/analyze`、`/v1/align`、`/v1/jobs`、SSE、cancel、artifacts、TTL；错误映射。
 - 并发 1；worker 超时/取消；日志与请求 ID。
 - `TestClient` + OpenAPI 快照；E2E：sample 的 separate -> analyze -> align。
 
-### 阶段 5：app 接 aligner（进程内 core 已接，engine 未接）
+### 阶段 5：app 接 aligner（进程内 core 与可选 engine 均已接）
 
 - app 接计算层：engine 客户端或进程内 core；分离、分析、对齐、进度、取消。
 - aligner 先行：逐字初稿、逐行报告、应用/撤销。

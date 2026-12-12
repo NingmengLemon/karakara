@@ -9,8 +9,8 @@ CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
 > **Kara**oke & [**KARA**KARA](https://moegirl.icu/KARAKARA)。
 
 当前有一个 PySide6 app 骨架：工程、时间轴、波形、播放、手动行级打轴、LRC 导入导出、
-进程内调用 core 做分离/对齐，以及逐行报告表格已经可用；engine、逐词编辑和多轨还在做。
-CLI 仍是完整的自动逐字化入口。产品目标、
+进程内调用 core 做分离/对齐、逐行报告表格和可选的 engine HTTP 模式已经可用；逐词编辑
+和多轨还在做。CLI 仍是完整的自动逐字化入口。产品目标、
 三条人工打轴路径与 CLI 范围见 [产品目标](docs/design/2026-12-12-product-goal.md)，结构拆分见
 [engine/app 拆分](docs/design/2026-12-08-engine-app-refactor.md)。
 
@@ -70,8 +70,9 @@ uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 ```
 
 它已经有工程/轨道模型、时间轴、波形、播放、手动行级打轴、撤销/重做、LRC 导入导出、
-工程 JSON、`Timing -> Align All...` 的进程内分离/对齐，以及逐行报告表格。engine、
-逐词编辑和多轨还在后面；Align 需要先起对齐服务，分离 worker 由 core 自动拉起。
+工程 JSON、`Timing -> Align All...` 的进程内分离/对齐、逐行报告表格，以及可选的
+engine HTTP 模式。逐词编辑和多轨还在后面；Align 需要先起对齐服务，分离 worker 由
+core/engine 自动拉起。
 
 ## CLI 常用开关
 
@@ -95,7 +96,7 @@ uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 
 ## 现在到哪了
 
-- **当前有 CLI、临时偏移 GUI 和 PySide6 app 骨架。** app 已能手动打行级轴、导入导出 LRC、进程内调 core 做分离/对齐，并查看逐行报告；engine 与逐词编辑还没做。
+- **当前有 CLI、临时偏移 GUI 和 PySide6 app 骨架。** app 已能手动打行级轴、导入导出 LRC、进程内调 core 做分离/对齐，并查看逐行报告；engine HTTP 是可选的，逐词编辑还没做。
 - **默认对齐后端是 HubertFA**（为歌声训练，10ms 帧）。日文实测零长度单元 1.9%、行区间覆盖率
   88.8%；代价是日文路径会丢促音、汉字读音靠猜。可选的 `qwen3` 后端量化在 80ms、零长度单元
   22.5%（最高一首 41.8%）。
@@ -140,7 +141,7 @@ just test -q tests/test_docs.py
 
 不想装 `just` 就直接照抄它里面的命令，两边是一回事。
 
-仓库没有 CI，这几件事都是手动跑。代码分三个包，另有独立的 app 工程；测试跟着包/工程走：
+仓库没有 CI，这几件事都是手动跑。代码分三个包，另有独立的 app 与 engine 工程；测试跟着包/工程走：
 
 | 位置 | 内容 |
 |---|---|
@@ -148,6 +149,7 @@ just test -q tests/test_docs.py
 | `packages/karakara-gui/` | 临时图形工具：只调全局偏移（`uv run --group gui karakara-gui`） |
 | `packages/karakara-runtime/` | 核心与 worker 共用的底座：仓库定位、日志配置、行协议 |
 | `app/` | PySide6 打轴 app 骨架（`uv run --project app karakara-app`） |
+| `packages/karakara-engine/` | 无状态 align job HTTP 后端（`uv --project packages/karakara-engine run karakara-engine`） |
 | `workers/*/` | 四个重依赖的 worker / 服务，**各自一个 uv project**（自己的 lock 与 `.venv`） |
 | `tests/` | 仓库级检查：文档链接、入口一致性、worker project 的结构闸门 |
 | `scripts/`、`third_party/`、`models/`、`samples/`、`docs/` | 开发脚本、上游代码、模型、样本、文档 |

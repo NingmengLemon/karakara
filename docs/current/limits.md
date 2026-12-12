@@ -50,9 +50,10 @@
 
 ## 工程
 
-- **app 只接了进程内 core，没有 engine/远程模式。** 当前可以在 app 里手动打行级轴、
-  调 aligner 做分离/对齐，并查看逐行报告表格；失败报告不会保存，逐词生成仍受 core
-  的“没有词级时间就报错”约束。见 [app/README.md](../../app/README.md)。
+- **app 默认进程内调 core，engine HTTP 是可选模式。** 两种模式都可以手动打行级轴、
+  做分离/对齐并查看逐行报告表格；engine 模式目前用 job 轮询而不是 SSE。失败报告不会
+  保存，逐词生成仍受 core 的“没有词级时间就报错”约束。见
+  [app/README.md](../../app/README.md)。
 - **engine 只有 align 相关 job API。** `separate` / `analyze` / `only_lines`、工程持久化
   与数据库都还没有实现；取消是协作式的，分离 worker 或对齐服务卡在模型推理里时不做强杀。
   job 表在内存里，重启或 TTL 过期后旧 job 会丢。见
