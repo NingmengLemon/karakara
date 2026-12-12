@@ -1,0 +1,131 @@
+"""engine 的进程配置：只从环境变量读，不从命令行读。
+
+命令行只负责拉起 uvicorn（``karakara-engine`` / ``python -m karakara_engine``），
+业务参数全部来自环境变量。默认只监听 localhost；监听 ``0.0.0.0`` 时没有鉴权，
+必须由使用者明确设置，见 :class:`Settings` 的注释。
+
+设计依据见 ``docs/design/2026-12-08-engine-app-refactor.md`` §6.5。
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+#: 默认只绑定本机回环地址，避开对齐服务的 8787/8788。
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8790
+DEFAULT_CONCURRENCY = 1
+DEFAULT_JOB_TTL_S = 1800.0
+DEFAULT_MAX_ACTIVE_JOBS = 16
+DEFAULT_ALIGNER_TIMEOUT_S = 120.0
+DEFAULT_SEPARATOR_TIMEOUT_S = 900.0
+DEFAULT_LOG_LEVEL = "info"
+
+
+def _env_text(name: str, default: str) -> str:
+    raw = os.environ.get(name)
+    return raw if raw else default
+
+
+def _env_int(
+    name: str,
+    default: int,
+    *,
+    minimum: int = 1,
+    maximum: int | None = None,
+) -> int:
+    """读一个整数环境变量；非法值直接报错，不静默退回默认值。"""
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} 必须是整数，当前值 {raw!r}") from exc
+    if value < minimum or (maximum is not None and value > maximum):
+        bounds = f"{minimum}..{maximum}" if maximum is not None else f">= {minimum}"
+        raise ValueError(f"{name} 必须在 {bounds} 内，当前值 {value}")
+    return value
+
+
+def _env_float(name: str, default: float, *, minimum: float = 0.0) -> float:
+    """读一个浮点环境变量；非法值直接报错，不静默退回默认值。"""
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} 必须是数字，当前值 {raw!r}") from exc
+    if value < minimum:
+        raise ValueError(f"{name} 必须 >= {minimum}，当前值 {value}")
+    return value
+
+
+@dataclass(frozen=True)
+class Settings:
+    """engine 的启动配置。
+
+    Attributes:
+        host: uvicorn 绑定地址；默认 ``127.0.0.1``。改成 ``0.0.0.0`` 等于把无鉴权
+            的计算接口暴露到网络，必须由部署方显式承担。
+        port: uvicorn 端口；默认 8790。
+        temp_dir: job 临时目录的根；``None`` 用系统临时目录下的 ``karakara-engine``。
+        aligner_url: 默认对齐服务地址；选项里的 ``aligner_url`` 优先。
+        concurrency: 同时执行的 job 数；默认 1（GPU 分离/对齐会抢显存）。
+        job_ttl_s: job 结束后临时产物保留秒数；默认 1800。
+        max_active_jobs: queued + running 的 job 上限；超出直接 429，不无限排队。
+        aligner_timeout_s: 对齐 HTTP 请求默认超时；``<= 0`` 表示不超时。
+        separator_timeout_s: 单次人声分离请求默认超时；``<= 0`` 表示不超时。
+        log_level: 传给 uvicorn 的日志级别。
+    """
+
+    host: str = DEFAULT_HOST
+    port: int = DEFAULT_PORT
+    temp_dir: Path | None = None
+    aligner_url: str | None = None
+    concurrency: int = DEFAULT_CONCURRENCY
+    job_ttl_s: float = DEFAULT_JOB_TTL_S
+    max_active_jobs: int = DEFAULT_MAX_ACTIVE_JOBS
+    aligner_timeout_s: float = DEFAULT_ALIGNER_TIMEOUT_S
+    separator_timeout_s: float = DEFAULT_SEPARATOR_TIMEOUT_S
+    log_level: str = DEFAULT_LOG_LEVEL
+
+    @classmethod
+    def from_env(cls) -> Settings:
+        """按 ``KARAKARA_*`` 环境变量构造配置。"""
+        temp_raw = os.environ.get("KARAKARA_TEMP_DIR")
+        return cls(
+            host=_env_text("KARAKARA_ENGINE_HOST", DEFAULT_HOST),
+            port=_env_int(
+                "KARAKARA_ENGINE_PORT",
+                DEFAULT_PORT,
+                minimum=1,
+                maximum=65535,
+            ),
+            temp_dir=Path(temp_raw) if temp_raw else None,
+            aligner_url=_env_text("KARAKARA_ALIGNER_URL", "") or None,
+            concurrency=_env_int(
+                "KARAKARA_CONCURRENCY", DEFAULT_CONCURRENCY, minimum=1
+            ),
+            job_ttl_s=_env_float("KARAKARA_JOB_TTL_S", DEFAULT_JOB_TTL_S),
+            max_active_jobs=_env_int(
+                "KARAKARA_MAX_ACTIVE_JOBS", DEFAULT_MAX_ACTIVE_JOBS, minimum=1
+            ),
+            aligner_timeout_s=_env_float(
+                "KARAKARA_ALIGNER_TIMEOUT", DEFAULT_ALIGNER_TIMEOUT_S
+            ),
+            separator_timeout_s=_env_float(
+                "KARAKARA_SEPARATOR_TIMEOUT", DEFAULT_SEPARATOR_TIMEOUT_S
+            ),
+            log_level=_env_text("KARAKARA_LOG_LEVEL", DEFAULT_LOG_LEVEL),
+        )
+
+    def resolved_temp_dir(self) -> Path:
+        """job 临时目录根：显式配置优先，否则用系统临时目录。"""
+        if self.temp_dir is not None:
+            return self.temp_dir
+        return Path(tempfile.gettempdir()) / "karakara-engine"

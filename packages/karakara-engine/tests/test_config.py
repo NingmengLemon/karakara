@@ -1,0 +1,88 @@
+"""``Settings.from_env`` 的默认值、覆盖与非法值处理。"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from karakara_engine.config import Settings
+
+_ENV_NAMES = (
+    "KARAKARA_ENGINE_HOST",
+    "KARAKARA_ENGINE_PORT",
+    "KARAKARA_TEMP_DIR",
+    "KARAKARA_ALIGNER_URL",
+    "KARAKARA_CONCURRENCY",
+    "KARAKARA_JOB_TTL_S",
+    "KARAKARA_MAX_ACTIVE_JOBS",
+    "KARAKARA_ALIGNER_TIMEOUT",
+    "KARAKARA_SEPARATOR_TIMEOUT",
+    "KARAKARA_LOG_LEVEL",
+)
+
+
+@pytest.fixture(autouse=True)
+def _clear_engine_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in _ENV_NAMES:
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_defaults() -> None:
+    settings = Settings.from_env()
+
+    assert settings.host == "127.0.0.1"
+    assert settings.port == 8790
+    assert settings.concurrency == 1
+    assert settings.job_ttl_s == 1800.0
+    assert settings.max_active_jobs == 16
+    assert settings.aligner_timeout_s == 120.0
+    assert settings.separator_timeout_s == 900.0
+    assert settings.aligner_url is None
+    assert settings.resolved_temp_dir().name == "karakara-engine"
+
+
+def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("KARAKARA_ENGINE_HOST", "0.0.0.0")
+    monkeypatch.setenv("KARAKARA_ENGINE_PORT", "9001")
+    monkeypatch.setenv("KARAKARA_TEMP_DIR", str(tmp_path))
+    monkeypatch.setenv("KARAKARA_ALIGNER_URL", "http://127.0.0.1:8788")
+    monkeypatch.setenv("KARAKARA_CONCURRENCY", "2")
+    monkeypatch.setenv("KARAKARA_JOB_TTL_S", "60")
+    monkeypatch.setenv("KARAKARA_MAX_ACTIVE_JOBS", "4")
+    monkeypatch.setenv("KARAKARA_ALIGNER_TIMEOUT", "0")
+    monkeypatch.setenv("KARAKARA_SEPARATOR_TIMEOUT", "300")
+    monkeypatch.setenv("KARAKARA_LOG_LEVEL", "debug")
+
+    settings = Settings.from_env()
+
+    assert settings.host == "0.0.0.0"
+    assert settings.port == 9001
+    assert settings.temp_dir == tmp_path
+    assert settings.aligner_url == "http://127.0.0.1:8788"
+    assert settings.concurrency == 2
+    assert settings.job_ttl_s == 60.0
+    assert settings.max_active_jobs == 4
+    assert settings.aligner_timeout_s == 0.0
+    assert settings.separator_timeout_s == 300.0
+    assert settings.log_level == "debug"
+    assert settings.resolved_temp_dir() == tmp_path
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("KARAKARA_ENGINE_PORT", "not-a-number"),
+        ("KARAKARA_ENGINE_PORT", "70000"),
+        ("KARAKARA_CONCURRENCY", "0"),
+        ("KARAKARA_JOB_TTL_S", "-1"),
+    ],
+)
+def test_invalid_env_raises(
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    value: str,
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ValueError, match=name):
+        Settings.from_env()

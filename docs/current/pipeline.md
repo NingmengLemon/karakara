@@ -91,13 +91,14 @@
 ## 代码布局
 
 仓库是 **uv workspace 管理的 monorepo**。两件事分开看：谁是可一起开发的包（工作区成员，
-共享根 `.venv`），谁是需要独立环境的进程（各自一个 project）。后者是那几个 worker 与
-PySide6 app；它们的环境怎么来见 [environments.md](environments.md)。
+共享根 `.venv`），谁是需要独立环境的进程（各自一个 project）。后者是那几个 worker、
+PySide6 app 与 FastAPI engine；它们的环境怎么来见 [environments.md](environments.md)。
 
 ```
 packages/karakara/          核心（发行版 karakara）：CLI + 流水线 + 两个后端客户端
 packages/karakara-gui/      图形工具（发行版 karakara-gui，导入名 karakara_gui）
 packages/karakara-runtime/  共用底座（只有标准库）：仓库定位、日志配置、行协议
+packages/karakara-engine/   HTTP 引擎（独立 uv project，自己的 lock 与 .venv）：align job API
 app/                        PySide6 打轴 app 骨架（独立 uv project，自己的 lock 与 .venv）
 workers/separator-demucs/   重依赖的 worker 各自一个 uv project（自己的 lock 与 .venv）
 workers/separator-audio-separator/
@@ -127,6 +128,7 @@ CLI 只做参数解析与装配，逻辑都在包里，因此都能被直接测�
 | `karakara/separator/` | 分离器契约与子进程 worker 适配 |
 | `karakara/utils/` | 音频 IO、LRC 读写、语言判定、元数据过滤 |
 | `karakara_runtime/` | 核心与 worker 共用的底座（独立发行版，只有标准库）：仓库定位、日志配置、worker 行协议，见 [logging.md](logging.md) 与 [environments.md](environments.md) |
+| `karakara_engine/` | 无状态 HTTP 后端（独立 uv project，`packages/karakara-engine`，默认 `127.0.0.1:8790`）：`/v1/align` job、状态/SSE、取消、`lyrics.lrc` 与 `report.json` artifact；不持有工程，见 [engine README](../../packages/karakara-engine/README.md) |
 | `karakara/interactive.py` | 交互模式的文件对话框（tkinter，只在交互模式 import） |
 | `karakara_gui/cli.py` | 图形工具的入口（命令名 `karakara-gui`，见 [offset-gui.md](offset-gui.md)） |
 | `karakara_app/` | app 骨架：工程/撤销、LRC、音频、时间轴、主窗口、进程内 `KaraokeService` 对齐；入口 `uv run --project app karakara-app`，见 [app/README.md](../../app/README.md) |

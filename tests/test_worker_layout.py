@@ -68,13 +68,26 @@ def test_projects_depend_on_the_shared_runtime_by_path(
     assert "package = true" in text, f"{name} 不是可分发的包，uv 会跳过它自己的模块"
 
 
-def test_workers_stay_out_of_the_workspace() -> None:
-    """worker 混进 workspace 会让根 `.venv` 里出现 torch（且 numpy 诉求互相冲突）。"""
+def test_independent_projects_stay_out_of_the_workspace() -> None:
+    """workspace 只收三个可一起开发的成员。
+
+    worker 混进 workspace 会让根 `.venv` 里出现 torch（且 numpy 诉求互相冲突）；
+    `app/` 与 `packages/karakara-engine` 各有自己的 lock 与 `.venv`，同理不能收进来。
+    """
     root = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
-    assert 'members = ["packages/*"]' in root
-    assert "workers" not in root.split("[tool.uv.workspace]")[1].split("[")[0], (
+    match = re.search(r"^members = \[([^\]]+)\]$", root, re.MULTILINE)
+    assert match is not None, "根 pyproject 里没有 members 列表"
+    assert re.findall(r'"([^"]+)"', match.group(1)) == [
+        "packages/karakara",
+        "packages/karakara-gui",
+        "packages/karakara-runtime",
+    ]
+    assert "workers" not in match.group(1), (
         "workers/ 不该出现在 workspace 的 members 里"
+    )
+    assert "karakara-engine" not in match.group(1), (
+        "engine 是独立 project，不是 workspace 成员"
     )
 
 

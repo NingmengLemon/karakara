@@ -1,0 +1,71 @@
+# karakara-engine
+
+把 `karakara` core 的对齐能力暴露成**无状态 HTTP job API** 的 FastAPI 后端。app 通过它
+提交音频 + 行级 LRC，轮询/订阅进度，下载逐字 LRC 与逐行报告；engine 自己不保存工程、
+音频库或数据库。
+
+设计与取舍见 [引擎拆分设计](../../docs/design/2026-12-08-engine-app-refactor.md) §6；环境与
+代码位置见 [environments.md](../../docs/current/environments.md) 与
+[pipeline.md](../../docs/current/pipeline.md)。
+
+## 环境与启动
+
+engine 是**独立 uv project**（不是 workspace 成员），有自己的 `uv.lock` 与 `.venv`：
+
+```bash
+uv sync --project packages/karakara-engine
+uv run --project packages/karakara-engine karakara-engine
+# 等价于
+uv --project packages/karakara-engine run python -m karakara_engine
+```
+
+默认 `127.0.0.1:8790`。跨机监听 `0.0.0.0` 等于暴露无鉴权的计算接口，需自行承担。
+
+环境变量：
+
+| 变量 | 默认值 | 作用 |
+|---|---|---|
+| `KARAKARA_ENGINE_HOST` | `127.0.0.1` | 绑定地址 |
+| `KARAKARA_ENGINE_PORT` | `8790` | 端口 |
+| `KARAKARA_TEMP_DIR` | 系统临时目录下的 `karakara-engine` | job 临时目录根 |
+| `KARAKARA_ALIGNER_URL` | 按后端默认值 | 默认对齐服务地址 |
+| `KARAKARA_CONCURRENCY` | `1` | 同时执行的 job 数 |
+| `KARAKARA_MAX_ACTIVE_JOBS` | `16` | queued + running 上限，超出 429 |
+| `KARAKARA_JOB_TTL_S` | `1800` | 结束后产物保留秒数 |
+| `KARAKARA_ALIGNER_TIMEOUT` | `120` | 对齐 HTTP 请求超时（`<=0` 不超时） |
+| `KARAKARA_SEPARATOR_TIMEOUT` | `900` | 单次分离请求超时（`<=0` 不超时） |
+| `KARAKARA_LOG_LEVEL` | `info` | uvicorn 日志级别 |
+
+## API
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/v1/health` | 存活与版本 |
+| GET | `/v1/version` | 名称、版本、API 版本 |
+| GET | `/v1/engine_manifest` | `engine_manifest.json`：能力、默认值、端口 |
+| GET | `/openapi.json` | FastAPI 生成的 OpenAPI |
+| POST | `/v1/align` | multipart `audio` / `lyrics` / `options`，返回 202 + job 状态 |
+| GET | `/v1/jobs/{job_id}` | 状态、阶段、进度、错误 |
+| GET | `/v1/jobs/{job_id}/events` | SSE，每行 `data: <json>` |
+| POST | `/v1/jobs/{job_id}/cancel` | 协作式取消，返回 202 |
+| GET | `/v1/jobs/{job_id}/result` | 成功时返回 `lrc`、`report`、`duration_ms` |
+| GET | `/v1/jobs/{job_id}/artifacts/{name}` | `lyrics.lrc` / `report.json` |
+
+`options` 是 `AlignOptionsModel` 的 JSON 字符串，支持 `aligner_backend` /
+`aligner_url` / `aligner_timeout` / `separator_backend` / `separator_model` /
+`separator_device` / `language` / `target_lang` / `ja_granularity` / `offset_ms` /
+`estimate_offset` / `min_vocal_activity` / `existing_byword_policy` /
+`refine_collapsed_words` / `trim_line_tail`。`metadata_filter` 暂不支持，engine 固定传
+`None`。
+
+所有非 2xx 响应使用同一形状：
+`{"code", "message", "detail", "remediation"}`；失败 job 的 `error` 还可能在 core 异常
+自带报告时附加 `report`。
+
+## 当前边界
+
+- 只实现 align job；`separate` / `analyze` / `only_lines` 与工程持久化尚未实现。
+- 取消是协作式的：core 在阶段/行之间检查 token；分离 worker 或对齐服务卡在模型推理里时
+  本轮不做强杀。
+- job 表在内存里，重启后旧 job 丢失；产物按 TTL 清理，app 需要自己保存结果。
+- 默认并发 1；模型与 worker 拉起方式沿用 core 的登记表（`karakara/backends.py`）。

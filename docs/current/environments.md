@@ -7,13 +7,18 @@
 | 核心 `karakara` | 根 `.venv`（`uv sync`，editable） | **不需要** |
 | 图形工具 `karakara-gui` | 同上 | **不需要** |
 | 共用底座 `karakara-runtime` | 同上（只有标准库） | **不需要** |
+| 引擎 `karakara-engine` | `packages/karakara-engine` 自己的 `.venv`（`uv sync --project packages/karakara-engine`） | **不需要** |
 | 打轴 app `karakara-app` | `app/` 自己的 `.venv`（`uv sync --project app`） | **不需要** |
 | 分离 worker（`demucs`） | `workers/separator-demucs` 自己的 `.venv` | 需要（CUDA 版） |
 | 分离 worker（`audio-separator`） | `workers/separator-audio-separator` 自己的 `.venv` | 需要（**CPU** 版） |
 | 对齐服务（`hfa`） | `workers/aligner-hfa` 自己的 `.venv` | **不需要**：走 onnxruntime，且是 **CPU** 版 |
 | 对齐服务（`qwen3`） | `workers/aligner-qwen3` 自己的 `.venv` | 需要（CUDA 版） |
 
-- **`packages/*` 是 uv workspace 的成员**，共享一个 lockfile 与一个根 `.venv`。
+- **workspace 的成员在根 `pyproject.toml` 里明确列成三个**：`packages/karakara`、
+  `packages/karakara-gui`、`packages/karakara-runtime`，共享一个 lockfile 与一个根 `.venv`。
+- **`packages/karakara-engine` 不是成员**，是独立的 FastAPI project：自己的
+  `pyproject.toml`、`uv.lock`、`.venv`。它只依赖 core/runtime 与 FastAPI，测试要启动
+  TestClient，不应该把 FastAPI/uvicorn 塞进根环境。
 - **`app/` 不是成员**，是独立的 PySide6 project：自己的 `pyproject.toml`、`uv.lock`、
   `.venv`。PySide6 不进根环境。
 - **`workers/*` 不是成员**，各自一个独立 project：自己的 `pyproject.toml`、自己的
@@ -32,7 +37,7 @@
 这一节的命令也记在仓库根的 `justfile` 里（`just` 列出全部；`just aligner`、`just sep-info`
 之类）。下面写的是它们的原始形态，不装 `just` 时照抄即可。
 
-主程序与图形工具：
+主程序、图形工具与引擎：
 
 ```bash
 uv sync                          # 装三个成员
@@ -41,6 +46,10 @@ uv run karakara -l song.lrc -a song.flac -o song.kara.lrc
 # app 骨架：独立 project，第一次要 sync
 uv sync --project app
 uv run --project app karakara-app --audio song.flac --lyrics song.lrc
+
+# engine：独立 project，第一次要 sync；默认 127.0.0.1:8790
+uv sync --project packages/karakara-engine
+uv run --project packages/karakara-engine karakara-engine
 ```
 
 worker 与服务：它们不在根 `.venv` 里，所以命令要带 `--project`：
@@ -152,8 +161,8 @@ pypinyin / regex / requests / soundfile / typing-extensions / zhconv
 ```
 
 图形的包另外要 `numpy`、`lemony-lrc-parser`（都已在上面的闭包里）与可选的 `sounddevice`。
-开发工具（`ruff` / `ty` / `pytest`）在虚拟根的 dev 依赖组里，四个 worker project 也各自带了
-一份（这样每个环境能自己跑 pytest 与 ty）。
+开发工具（`ruff` / `ty` / `pytest`）在虚拟根的 dev 依赖组里，四个 worker project、app 与
+engine 也各自带了一份（这样每个环境能自己跑 pytest 与 ty）。
 
 一次跑完所有环境的检查：
 
