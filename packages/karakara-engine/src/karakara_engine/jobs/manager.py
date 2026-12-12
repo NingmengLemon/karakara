@@ -185,7 +185,7 @@ class JobManager:
 
     def get_with_revision(self, job_id: str) -> tuple[JobState, int] | None:
         """状态 + 内部 revision；SSE 用它去重。"""
-        self._cleanup()
+        # SSE 在事件循环里调用，不能在这里做可能很慢的目录清理。
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None:
