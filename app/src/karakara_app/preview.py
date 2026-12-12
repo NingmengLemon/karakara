@@ -45,21 +45,52 @@ class LyricsPreview(QWidget):
             index = 0
         return self.project.lyric_tracks[index]
 
-    def _nearest_line(self) -> tuple[LyricLine | None, int]:
+    def _context(
+        self,
+    ) -> tuple[
+        LyricLine | None,
+        LyricLine | None,
+        LyricLine | None,
+        int,
+        float | None,
+    ]:
+        """返回 (上一行, 当前行, 下一行, 下一行索引, 间隙毫秒)。
+
+        当前行只在播放头真正落在行区间里时存在；落在块间间隙时当前行为
+        ``None``，这样预览就不会把下一行伪装成正在唱的行。
+        """
         track = self._track()
         if track is None or not track.lines:
-            return None, -1
+            return None, None, None, -1, None
         lines = track.lines
         for index, line in enumerate(lines):
             if line.start_ms <= self.position_ms < line.end_ms:
-                return line, index
+                previous = lines[index - 1] if index > 0 else None
+                following = lines[index + 1] if index + 1 < len(lines) else None
+                return previous, line, following, index + 1, None
         candidates = [
             i for i, line in enumerate(lines) if line.start_ms >= self.position_ms
         ]
         if candidates:
             index = candidates[0]
-            return lines[index], index
-        return lines[-1], len(lines) - 1
+            previous = lines[index - 1] if index > 0 else None
+            gap = (
+                lines[index].start_ms - previous.end_ms
+                if previous is not None
+                else None
+            )
+            return previous, None, lines[index], index, gap
+        return lines[-1], None, None, len(lines), None
+
+    def _nearest_line(self) -> tuple[LyricLine | None, int]:
+        """兼容测试/调用方：返回播放头所在行；间隙时返回下一行。"""
+        _, current, following, next_index, _ = self._context()
+        if current is not None:
+            track = self._track()
+            if track is None:
+                return None, -1
+            return current, track.lines.index(current)
+        return following, next_index
 
     def _paint_line(
         self,
@@ -113,23 +144,35 @@ class LyricsPreview(QWidget):
             )
             return
 
-        line, index = self._nearest_line()
-        if line is None:
-            return
+        previous, current, following, _next_index, gap = self._context()
         width = max(100.0, self.width() - 48)
-        lines = track.lines
-        if index > 0:
-            self._paint_line(painter, lines[index - 1], 34, active=False, width=width)
-        self._paint_line(painter, line, 58, active=True, width=width)
-        if line.translation:
-            painter.setPen(QColor(MUTED))
-            painter.setFont(QFont("Segoe UI", 10))
-            painter.drawText(
-                QRectF(24, 92, width, 20),
-                line.translation,
-            )
-        if index + 1 < len(lines):
-            self._paint_line(painter, lines[index + 1], 118, active=False, width=width)
-        painter.setPen(QColor(ACCENT))
-        painter.setBrush(QColor(ACCENT))
-        painter.drawEllipse(QRectF(10, 66, 5, 5))
+        if previous is not None:
+            self._paint_line(painter, previous, 34, active=False, width=width)
+        if current is not None:
+            self._paint_line(painter, current, 58, active=True, width=width)
+            if current.translation:
+                painter.setPen(QColor(MUTED))
+                painter.setFont(QFont("Segoe UI", 10))
+                painter.drawText(QRectF(24, 92, width, 20), current.translation)
+            if following is not None:
+                self._paint_line(painter, following, 118, active=False, width=width)
+            painter.setPen(QColor(ACCENT))
+            painter.setBrush(QColor(ACCENT))
+            painter.drawEllipse(QRectF(10, 66, 5, 5))
+            return
+
+        if following is not None:
+            self._paint_line(painter, following, 108, active=False, width=width)
+        painter.setPen(QColor(MUTED))
+        painter.setFont(QFont("Segoe UI", 10))
+        if gap is not None:
+            text = f"gap {gap / 1000.0:.2f}s"
+        elif previous is None and following is not None:
+            text = "before first line"
+        else:
+            text = "after last line"
+        painter.drawText(
+            QRectF(24, 70, width, 22),
+            Qt.AlignmentFlag.AlignHCenter,
+            text,
+        )

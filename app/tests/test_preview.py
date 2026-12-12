@@ -12,7 +12,7 @@ def test_preview_follows_playhead_and_active_track(qapp: QApplication) -> None:
         Word(new_id("word"), "first ", 1_000, 2_000),
         Word(new_id("word"), "line", 2_000, 3_000),
     ]
-    second = LyricLine(new_id("line"), "second line", 3_000, 5_000)
+    second = LyricLine(new_id("line"), "second line", 3_500, 5_500)
     track = project.lyric_tracks[0]
     track.lines = [first, second]
     other = LyricTrack(id=new_id("track"), name="Other")
@@ -23,6 +23,13 @@ def test_preview_follows_playhead_and_active_track(qapp: QApplication) -> None:
     line, index = preview._nearest_line()
     assert line is first
     assert index == 0
+
+    preview.set_position(3_200)
+    previous, current, following, _next_index, gap = preview._context()
+    assert previous is first
+    assert current is None
+    assert following is second
+    assert gap == 500.0
 
     preview.set_position(4_000)
     line, index = preview._nearest_line()

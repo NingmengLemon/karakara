@@ -6,7 +6,7 @@ from typing import Any, cast
 import pytest
 from karakara_app.main_window import MainWindow, apply_dark_theme
 from karakara_app.model import LyricLine, Project, Word, new_id
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 
 def _project() -> tuple[Project, LyricLine]:
@@ -140,6 +140,38 @@ def test_close_cancel_keeps_player(qapp: QApplication, monkeypatch) -> None:  # 
     )
     window.close()
     assert not window.player.closed
+    window.history.mark_saved()
+    window.close()
+
+
+def test_open_audio_does_not_prompt_after_loading_lyrics(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sample_lrc = (
+        Path(__file__).resolve().parents[2] / "samples" / "whisper_a_secret_to_me.lrc"
+    )
+    sample_audio = (
+        Path(__file__).resolve().parents[2] / "samples" / "whisper_a_secret_to_me.mp3"
+    )
+    window = MainWindow(Project.empty())
+    window.load_lyrics_path(sample_lrc)
+    assert window._lyrics_dirty
+
+    called = False
+
+    def fail_question(*_args: Any, **_kwargs: Any) -> QMessageBox.StandardButton:
+        nonlocal called
+        called = True
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", fail_question)
+    monkeypatch.setattr(
+        QFileDialog,
+        "getOpenFileName",
+        lambda *args, **kwargs: (str(sample_audio), "Audio"),
+    )
+    window.open_audio()
+    assert not called
     window.history.mark_saved()
     window.close()
 

@@ -674,8 +674,7 @@ class MainWindow(QMainWindow):
         self._refresh_all()
 
     def open_audio(self) -> None:
-        if not self._confirm_discard():
-            return
+        # 打开音频不会清掉歌词；即使歌词有未保存修改，也不该在这里打断。
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Open Audio",
