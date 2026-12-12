@@ -1312,7 +1312,8 @@ class MainWindow(QMainWindow):
         old_start = item.start_ms
         old_end = item.end_ms
         new_start = max(0.0, old_start + delta_ms)
-        new_end = max(new_start + 1.0, old_end + delta_ms)
+        applied_delta = new_start - old_start
+        new_end = max(new_start + 1.0, old_end + applied_delta)
         if word is None and self._line_start_taken(line, new_start):
             self.statusBar().showMessage("Another line already starts here.")
             return

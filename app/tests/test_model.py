@@ -376,6 +376,20 @@ def test_nudging_a_line_moves_its_words_and_undoes_them() -> None:
     assert (word.start_ms, word.end_ms) == (1_000, 2_000)
 
 
+def test_nudge_negative_clamps_line_and_words_together() -> None:
+    project, line = _project()
+    line.start_ms = 5
+    line.words = [Word("w", "hello", 5, 1_000)]
+    history = History()
+
+    shift = ShiftLineCommand(line.id, 5, 1_000, 0, 990)
+    assert history.execute(shift, project)
+
+    assert line.start_ms == 0
+    assert line.end_ms >= line.words[0].end_ms
+    validate_project(project)
+
+
 def test_word_boundary_commands_clamp_to_the_line() -> None:
     project, line = _project()
     word = Word("w", "hello", 1_000, 2_000)

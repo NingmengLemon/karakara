@@ -805,6 +805,9 @@ class ShiftLineCommand:
             for word in line.words:
                 word.start_ms = max(0.0, word.start_ms + delta)
                 word.end_ms = max(word.start_ms + 1.0, word.end_ms + delta)
+            if line.words:
+                line.start_ms = min(line.start_ms, min(w.start_ms for w in line.words))
+                line.end_ms = max(line.end_ms, max(w.end_ms for w in line.words))
             sort_track_lines(found[0])
 
     def undo(self, project: Project) -> None:
@@ -817,6 +820,9 @@ class ShiftLineCommand:
             for word in line.words:
                 word.start_ms = max(0.0, word.start_ms + delta)
                 word.end_ms = max(word.start_ms + 1.0, word.end_ms + delta)
+            if line.words:
+                line.start_ms = min(line.start_ms, min(w.start_ms for w in line.words))
+                line.end_ms = max(line.end_ms, max(w.end_ms for w in line.words))
             sort_track_lines(found[0])
 
 
