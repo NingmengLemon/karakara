@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from typing import Literal
 
@@ -31,6 +32,7 @@ from karakara_app.model import (
     LyricLine,
     LyricTrack,
     Project,
+    ReplaceLinesCommand,
     SetLineBoundaryCommand,
     SetTrackFlagCommand,
     SetTrackHeightCommand,
@@ -103,12 +105,15 @@ class Selection:
 @dataclass
 class _Drag:
     selection: Selection
-    edge: Literal["start", "end"]
+    edge: Literal["start", "end", "body"]
     press_x: float
     old_ms: float
     line_id: str
     word_id: str | None
     old_end_explicit: bool = True
+    old_start_ms: float = 0.0
+    old_end_ms: float = 0.0
+    old_lines: list[LyricLine] | None = None
 
 
 @dataclass
@@ -134,6 +139,8 @@ class TimelineWidget(QWidget):
     status_message = Signal(str)
     track_selected = Signal(object)
     track_properties_requested = Signal(object)
+    line_edit_requested = Signal(str)
+    word_edit_requested = Signal(str, str)
 
     def __init__(
         self,
@@ -208,16 +215,7 @@ class TimelineWidget(QWidget):
     def refresh(self) -> None:
         self._rebuild_tracks()
         self._clamp_active_track()
-        self.ensure_tail()
         self.update()
-
-    def ensure_tail(self) -> None:
-        """保证视窗右侧始终有编辑余量，但不把用户缩小后的视窗撑大。"""
-        self.view_end_ms = max(
-            self.view_end_ms,
-            self.project.duration_ms() + VIEW_TAIL_MS,
-            MIN_SPAN_MS,
-        )
 
     def _view_duration(self) -> float:
         return max(self.project.duration_ms() + VIEW_TAIL_MS, MIN_SPAN_MS)
@@ -275,10 +273,13 @@ class TimelineWidget(QWidget):
         self.update()
 
     def zoom_at(self, x: float, factor: float) -> None:
+        self.zoom_around(self.x_to_ms(x), factor)
+
+    def zoom_around(self, anchor_ms: float, factor: float) -> None:
         span = self._span()
         duration = self._view_duration()
         new_span = max(MIN_SPAN_MS, min(duration, span * factor))
-        anchor = self.x_to_ms(x)
+        anchor = max(self.view_start_ms, min(anchor_ms, self.view_end_ms))
         ratio = (anchor - self.view_start_ms) / span
         new_start = anchor - ratio * new_span
         new_start = max(0.0, min(new_start, duration - new_span))
@@ -374,9 +375,7 @@ class TimelineWidget(QWidget):
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
-        if x >= HEADER_W and (
-            y <= RULER_H or abs(x - self.ms_to_x(self.playhead_ms)) <= PLAYHEAD_HIT_PX
-        ):
+        if y <= RULER_H:
             self._playhead_drag = True
             self.setCursor(Qt.CursorShape.SizeHorCursor)
             self.seek_requested.emit(max(0.0, self.x_to_ms(x)))
@@ -392,11 +391,11 @@ class TimelineWidget(QWidget):
             self._emit_selection()
             self.setFocus()
             self.update()
-            if hit.edge in ("start", "end"):
-                line = self.selected_line()
-                word = self.selected_word()
-                target = word if word is not None else line
-                if target is not None and not target.locked:
+            line = self.selected_line()
+            word = self.selected_word()
+            target = word if word is not None else line
+            if target is not None and hit.edge in ("start", "end"):
+                if not target.locked:
                     old_ms = target.start_ms if hit.edge == "start" else target.end_ms
                     self._drag = _Drag(
                         selection=hit,
@@ -409,8 +408,32 @@ class TimelineWidget(QWidget):
                         if line is not None
                         else True,
                     )
-        else:
+            elif (
+                hit.edge == "body"
+                and hit.word_id is None
+                and line is not None
+                and not line.locked
+                and found is not None
+            ):
+                self._drag = _Drag(
+                    selection=hit,
+                    edge="body",
+                    press_x=x,
+                    old_ms=line.start_ms,
+                    line_id=hit.line_id,
+                    word_id=None,
+                    old_end_explicit=line.end_explicit,
+                    old_start_ms=line.start_ms,
+                    old_end_ms=line.end_ms,
+                    old_lines=copy.deepcopy(found[0].lines),
+                )
+            return None
+        if abs(x - self.ms_to_x(self.playhead_ms)) <= PLAYHEAD_HIT_PX:
+            self._playhead_drag = True
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
             self.seek_requested.emit(max(0.0, self.x_to_ms(x)))
+            return
+        self.seek_requested.emit(max(0.0, self.x_to_ms(x)))
         return None
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
@@ -423,6 +446,19 @@ class TimelineWidget(QWidget):
                 track = header[1]
                 self.select_track(track.kind, track.index)
                 self.track_properties_requested.emit((track.kind, track.index))
+                return
+        if (
+            event.button() == Qt.MouseButton.LeftButton
+            and event.position().x() >= HEADER_W
+        ):
+            hit = self._hit_test(event.position().x(), event.position().y())
+            if isinstance(hit, Selection):
+                self.select_line(hit.line_id)
+                if hit.word_id is not None:
+                    self.select_word(hit.line_id, hit.word_id)
+                    self.word_edit_requested.emit(hit.line_id, hit.word_id)
+                else:
+                    self.line_edit_requested.emit(hit.line_id)
                 return
         super().mouseDoubleClickEvent(event)
 
@@ -451,6 +487,21 @@ class TimelineWidget(QWidget):
                 / max(self.width() - HEADER_W, 1.0)
                 * self._span()
             )
+            if self._drag.edge == "body":
+                line = self.project.find_line(self._drag.line_id)
+                if line is not None:
+                    target = line[1]
+                    new_start = max(0.0, self._drag.old_start_ms + delta_ms)
+                    applied = new_start - self._drag.old_start_ms
+                    target.start_ms = new_start
+                    target.end_ms = max(
+                        new_start + 1.0, self._drag.old_end_ms + applied
+                    )
+                    for word in target.words:
+                        word.start_ms = max(0.0, word.start_ms + applied)
+                        word.end_ms = max(word.start_ms + 1.0, word.end_ms + applied)
+                    self.update()
+                return
             upper = (
                 self._view_duration()
                 if self._drag.edge == "end"
@@ -552,6 +603,28 @@ class TimelineWidget(QWidget):
             self.setCursor(Qt.CursorShape.ArrowCursor)
             line = self.project.find_line(drag.line_id)
             if line is not None:
+                if drag.edge == "body":
+                    track, target = line
+                    if (
+                        target.start_ms == drag.old_start_ms
+                        and target.end_ms == drag.old_end_ms
+                    ):
+                        return
+                    if self._line_start_taken(track.lines, target.id, target.start_ms):
+                        track.lines = copy.deepcopy(drag.old_lines or [])
+                        self.update()
+                        self.status_message.emit(tr("status.duplicate_line_start"))
+                        return
+                    command = ReplaceLinesCommand(
+                        track.id,
+                        copy.deepcopy(drag.old_lines or []),
+                        copy.deepcopy(track.lines),
+                        "command.shift_line",
+                    )
+                    if self.history.execute(command, self.project):
+                        self.project_edited.emit()
+                        self.status_message.emit(tr(command.label))
+                    return
                 target: LyricLine | Word = line[1]
                 if drag.word_id is not None:
                     found = self.project.find_word(drag.line_id, drag.word_id)
@@ -648,11 +721,14 @@ class TimelineWidget(QWidget):
         if delta == 0:
             return
         modifiers = event.modifiers()
-        if modifiers & (
-            Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.ControlModifier
-        ):
+        ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
+        alt = bool(modifiers & Qt.KeyboardModifier.AltModifier)
+        if ctrl or alt:
             factor = 0.8 if delta > 0 else 1.25
-            self.zoom_at(event.position().x(), factor)
+            if alt and not ctrl:
+                self.zoom_around(self.playhead_ms, factor)
+            else:
+                self.zoom_at(event.position().x(), factor)
             return
         # 无修饰键默认平移：滚轮向上看更早，向下看更晚。
         self.pan_by(-delta / 120.0 * self._span() * 0.12)
@@ -755,24 +831,26 @@ class TimelineWidget(QWidget):
         lyric_track = self.project.lyric_tracks[track.index]
         time_ms = self.x_to_ms(x)
         for line in lyric_track.lines:
-            if (
+            edge = self._edge_at(x, line.start_ms, line.end_ms)
+            if edge == "body" and (
                 time_ms < line.start_ms - HIT_TOLERANCE_MS
                 or time_ms > line.end_ms + HIT_TOLERANCE_MS
             ):
                 continue
-            edge = self._edge_at(x, line.start_ms, line.end_ms)
+            if edge in ("start", "end"):
+                return Selection("line", track.index, line.id, None, edge)
             if (
                 line.words
                 and self._span() / max(self.width() - HEADER_W, 1.0)
                 <= WORD_LOD_MS_PER_PX
             ):
                 for word in line.words:
-                    if (
+                    word_edge = self._edge_at(x, word.start_ms, word.end_ms)
+                    if word_edge in ("start", "end") or (
                         word.start_ms - HIT_TOLERANCE_MS
                         <= time_ms
                         <= word.end_ms + HIT_TOLERANCE_MS
                     ):
-                        word_edge = self._edge_at(x, word.start_ms, word.end_ms)
                         return Selection(
                             "word",
                             track.index,
@@ -878,8 +956,15 @@ class TimelineWidget(QWidget):
     def _line_start_taken(
         self, lines: list[LyricLine], line_id: str, start_ms: float
     ) -> bool:
-        key = round(start_ms)
-        return any(line.id != line_id and round(line.start_ms) == key for line in lines)
+        # 拖拽位置由像素反算，允许一个像素的量化误差，避免看起来已经对齐却漏判。
+        tolerance = max(
+            HIT_TOLERANCE_MS,
+            self._span() / max(self.width() - HEADER_W, 1.0),
+        )
+        return any(
+            line.id != line_id and abs(line.start_ms - start_ms) <= tolerance
+            for line in lines
+        )
 
     def _track_active(self, track: TrackView) -> bool:
         if self.active_track_id is not None:

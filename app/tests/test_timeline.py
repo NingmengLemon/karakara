@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from karakara_app.model import AudioTrack, History, LyricLine, Project, Word, new_id
 from karakara_app.timeline import HEADER_W, VIEW_TAIL_MS, TimelineWidget
 from PySide6.QtCore import QPoint, QPointF, Qt
@@ -228,6 +229,85 @@ def _wheel_event(modifiers: Qt.KeyboardModifier) -> QWheelEvent:
         Qt.ScrollPhase.NoScrollPhase,
         False,
     )
+
+
+def test_block_edge_wins_over_playhead_hit(qapp: QApplication) -> None:
+    project, line = _project()
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    timeline.show()
+    timeline.fit_to_project()
+    timeline.set_playhead(line.start_ms)
+    qapp.processEvents()
+    lyric = next(view for view in timeline.tracks if view.kind == "lyric")
+    x = int(timeline.ms_to_x(line.start_ms))
+    y = int(lyric.y + lyric.height / 2)
+
+    QTest.mousePress(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(x, y),
+    )
+
+    assert timeline._drag is not None
+    assert not timeline._playhead_drag
+
+
+def test_dragging_a_block_body_shifts_the_line(qapp: QApplication) -> None:
+    project, line = _project()
+    history = History()
+    timeline = TimelineWidget(project, history)
+    timeline.resize(1_000, 600)
+    timeline.show()
+    timeline.fit_to_project()
+    qapp.processEvents()
+    lyric = next(view for view in timeline.tracks if view.kind == "lyric")
+    x = int(timeline.ms_to_x((line.start_ms + line.end_ms) / 2))
+    y = int(lyric.y + lyric.height / 2)
+    old_start = line.start_ms
+
+    QTest.mousePress(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(x, y),
+    )
+    QTest.mouseMove(timeline, QPoint(x + 60, y))
+    QTest.mouseRelease(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(x + 60, y),
+    )
+    qapp.processEvents()
+
+    assert line.start_ms > old_start
+    assert history.can_undo
+    history.undo(project)
+    assert project.lyric_tracks[0].lines[0].start_ms == old_start
+
+
+def test_ctrl_and_alt_wheel_zoom_use_different_anchors(
+    qapp: QApplication,
+) -> None:
+    project, _ = _project()
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    timeline.set_playhead(10_000)
+    timeline.view_start_ms = 5_000
+    timeline.view_end_ms = 25_000
+    cursor = 500
+
+    anchor_before = timeline.x_to_ms(cursor)
+    timeline.wheelEvent(_wheel_event(Qt.KeyboardModifier.ControlModifier))
+    assert timeline.x_to_ms(cursor) == pytest.approx(anchor_before)
+
+    timeline.set_playhead(10_000)
+    timeline.view_start_ms = 5_000
+    timeline.view_end_ms = 25_000
+    timeline.wheelEvent(_wheel_event(Qt.KeyboardModifier.AltModifier))
+    assert timeline.x_to_ms(timeline.ms_to_x(10_000)) == pytest.approx(10_000)
 
 
 def test_wheel_pans_and_ctrl_wheel_zooms(qapp: QApplication) -> None:

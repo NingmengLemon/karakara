@@ -16,7 +16,14 @@ from karakara_app.model import (
     Word,
     new_id,
 )
-from PySide6.QtWidgets import QApplication, QFileDialog, QInputDialog, QMessageBox
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QInputDialog,
+    QMessageBox,
+)
 
 
 def _project() -> tuple[Project, LyricLine]:
@@ -216,6 +223,60 @@ def test_undo_track_add_refreshes_timeline(qapp: QApplication) -> None:
     window.close()
 
 
+def test_empty_project_closes_without_a_prompt(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project = Project.empty("empty")
+    window = MainWindow(project)
+    asked: list[object] = []
+    monkeypatch.setattr(
+        QMessageBox,
+        "question",
+        lambda *_args, **_kwargs: (
+            asked.append(object()) or QMessageBox.StandardButton.Discard
+        ),
+    )
+
+    window.close()
+
+    assert not asked
+
+
+def test_inspector_word_buttons_explain_missing_selection(
+    qapp: QApplication,
+) -> None:
+    project, line = _project()
+    window = MainWindow(project)
+    window.timeline.select_line(line.id)
+    window._update_inspector()
+
+    assert window.btn_split.isEnabled()
+    window.btn_split.click()
+
+    assert window.statusBar().currentMessage() == "Select a word first."
+    window.history.mark_saved()
+    window.close()
+
+
+def test_editing_a_boundary_keeps_the_current_zoom(qapp: QApplication) -> None:
+    project, line = _project()
+    window = MainWindow(project)
+    window.timeline.select_line(line.id)
+    window.timeline.set_playhead(2_000)
+    window.timeline.view_start_ms = 500
+    window.timeline.view_end_ms = 3_500
+
+    window.set_boundary("start_ms")
+
+    assert line.start_ms == 2_000
+    assert (window.timeline.view_start_ms, window.timeline.view_end_ms) == (
+        500,
+        3_500,
+    )
+    window.history.mark_saved()
+    window.close()
+
+
 def test_track_flag_status_uses_the_selected_language(qapp: QApplication) -> None:
     from karakara_app.i18n import set_language
 
@@ -253,6 +314,35 @@ def test_language_switch_retranslates_the_window(qapp: QApplication) -> None:
         set_language("en")
         window.history.mark_saved()
         window.close()
+
+
+def test_double_click_block_edits_line_text(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, line = _project()
+    window = MainWindow(project)
+    window.resize(1_200, 700)
+    window.show()
+    window.timeline.fit_to_project()
+    qapp.processEvents()
+    monkeypatch.setattr(
+        QInputDialog, "getText", lambda *_args, **_kwargs: ("changed", True)
+    )
+    lyric = next(view for view in window.timeline.tracks if view.kind == "lyric")
+    x = int(window.timeline.ms_to_x((line.start_ms + line.end_ms) / 2))
+    y = int(lyric.y + lyric.height / 2)
+
+    QTest.mouseDClick(
+        window.timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(x, y),
+    )
+    qapp.processEvents()
+
+    assert project.lyric_tracks[0].lines[0].text == "changed"
+    window.history.mark_saved()
+    window.close()
 
 
 def test_paste_lyrics_creates_placeholder_lines(

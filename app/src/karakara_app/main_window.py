@@ -485,6 +485,10 @@ class MainWindow(QMainWindow):
         self.btn_merge.setText(tr("action.merge"))
         self.btn_delete.setText(tr("action.delete"))
         self.btn_edit.setText(tr("action.edit_text"))
+        self.btn_split.setToolTip(tr("action.split_word"))
+        self.btn_merge.setToolTip(tr("action.merge_word"))
+        self.btn_delete.setToolTip(tr("action.delete_word"))
+        self.btn_edit.setToolTip(tr("action.edit_word"))
         self._update_inspector()
         self._update_preview()
         self.timeline.update()
@@ -581,11 +585,15 @@ class MainWindow(QMainWindow):
         self.btn_split = QPushButton(tr("action.split"))
         self.btn_merge = QPushButton(tr("action.merge"))
         self.btn_delete = QPushButton(tr("action.delete"))
+        self.btn_split.setToolTip(tr("action.split_word"))
+        self.btn_merge.setToolTip(tr("action.merge_word"))
+        self.btn_delete.setToolTip(tr("action.delete_word"))
         word_row.addWidget(self.btn_split)
         word_row.addWidget(self.btn_merge)
         word_row.addWidget(self.btn_delete)
         layout.addLayout(word_row)
         self.btn_edit = QPushButton(tr("action.edit_text"))
+        self.btn_edit.setToolTip(tr("action.edit_word"))
         layout.addWidget(self.btn_edit)
 
         words_title = self.words_title = QLabel(tr("ui.words"))
@@ -613,6 +621,8 @@ class MainWindow(QMainWindow):
         self.timeline.project_edited.connect(self._project_edited)
         self.timeline.status_message.connect(self.statusBar().showMessage)
         self.timeline.track_selected.connect(self._track_selected)
+        self.timeline.line_edit_requested.connect(self._edit_line_from_timeline)
+        self.timeline.word_edit_requested.connect(self._edit_word_from_timeline)
 
     # ------------------------------------------------------------------- state
     def _update_preview(self) -> None:
@@ -657,6 +667,14 @@ class MainWindow(QMainWindow):
             self.preview.set_active_track(track)
         self._update_preview()
 
+    def _edit_line_from_timeline(self, line_id: str) -> None:
+        self.timeline.select_line(line_id)
+        self.edit_selected_line_text()
+
+    def _edit_word_from_timeline(self, line_id: str, word_id: str) -> None:
+        self.timeline.select_word(line_id, word_id)
+        self.edit_selected_word_text()
+
     def _update_inspector(self) -> None:
         line = self.timeline.selected_line()
         word = self.timeline.selected_word()
@@ -692,7 +710,7 @@ class MainWindow(QMainWindow):
             self.btn_delete,
             self.btn_edit,
         ):
-            button.setEnabled(word is not None and not target.locked)
+            button.setEnabled(not target.locked)
         if line is not None:
             self.inspector_line.setText(line.text)
         else:
@@ -769,7 +787,6 @@ class MainWindow(QMainWindow):
     def _project_edited(self) -> None:
         if touches_lyrics(self.history.last_command):
             self._lyrics_dirty = True
-        self.timeline.ensure_tail()
         self._sync_audio_mix()
         self._update_title()
         self._update_inspector()
@@ -1877,7 +1894,10 @@ class MainWindow(QMainWindow):
             )
             event.ignore()
             return
-        if not self.history.dirty:
+        if not self.history.dirty or (
+            not self.project.audio_tracks
+            and not any(track.lines for track in self.project.lyric_tracks)
+        ):
             self.player.close()
             event.accept()
             return
