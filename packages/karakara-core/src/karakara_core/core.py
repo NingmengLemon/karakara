@@ -250,11 +250,21 @@ def _clamp_negative_timestamps(
                 count += 1
         return count
 
+    def clamp_tokens_to_line(words: BasicLyricLine, minimum: int) -> int:
+        count = 0
+        for word in words:
+            if word.start is not None and word.start < minimum:
+                word.start = minimum
+                count += 1
+            if word.end is not None and word.end < minimum:
+                word.end = minimum
+                count += 1
+        return count
+
     clamped = 0
     alignable_lines: list[int] = []
     last_start: int | None = None
     for index, line in enumerate(lyrics):
-        was_negative = line.start < 0
         line_clamped = 0
         if line.start < 0:
             line.start = 0
@@ -263,16 +273,22 @@ def _clamp_negative_timestamps(
             line.end = 0
             line_clamped += 1
         # 两行一起被夹到 0 会产生重复行起点，app 导出时会把它当成翻译行丢掉。
-        # 只在这种「负偏移导致重叠」的情况下把后一行顺延 1ms。
-        if was_negative and last_start is not None and line.start <= last_start:
+        # 行起点顺延后，已夹到 0 的 token 也要跟着顺延，否则词级标签会越界被丢弃。
+        bumped = False
+        if last_start is not None and line.start <= last_start:
             line.start = last_start + 1
             if line.end is not None and line.end < line.start:
                 line.end = line.start
             line_clamped += 1
+            bumped = True
         last_start = line.start
         line_clamped += clamp_tokens(line.content)
         for reference in line.reference_lines:
             line_clamped += clamp_tokens(reference)
+        if bumped:
+            line_clamped += clamp_tokens_to_line(line.content, line.start)
+            for reference in line.reference_lines:
+                line_clamped += clamp_tokens_to_line(reference, line.start)
         if line_clamped:
             clamped += line_clamped
             if line.text and not metadata_filter(line.text):

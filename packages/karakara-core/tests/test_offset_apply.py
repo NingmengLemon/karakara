@@ -111,6 +111,26 @@ def test_negative_offset_does_not_duplicate_line_starts() -> None:
     assert line_starts(lyrics) == [0, 1]
 
 
+def test_negative_offset_keeps_tokens_inside_a_bumped_line() -> None:
+    lyrics = Lyrics.loads("[00:00.000]a[00:00.020]b\n[00:00.050]c[00:00.070]d")
+
+    _apply_offset(
+        lyrics,
+        SILENT,
+        1000,
+        metadata_filter=filter_with_keywords(),
+        offset_ms=-100.0,
+    )
+
+    assert line_starts(lyrics) == [0, 1]
+    for line in lyrics:
+        for token in line.content:
+            if token.start is not None:
+                assert token.start >= line.start
+            if token.end is not None:
+                assert token.end >= line.start
+
+
 def test_clamping_keeps_the_output_serializable() -> None:
     """夹取之后必须还能 dumps：序列化器对负时间戳会直接抛异常。"""
     lyrics = Lyrics.loads("[00:00.000] 作词 : someone\n[00:00.500]short line")
