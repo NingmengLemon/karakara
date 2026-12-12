@@ -1,6 +1,6 @@
 # Engine / App 拆分设计
 
-- 状态：设计稿；阶段 1（core 服务化）、阶段 2（core/cli 包拆分）与 app 骨架、engine align 骨架已落地；旧 `packages/karakara` 兼容层已删除；CLI 命令集收缩与删除 `interactive.py` 尚未做
+- 状态：设计稿；阶段 1（core 服务化）、阶段 2（core/cli 包拆分）与 app 骨架、engine align 骨架已落地；CLI 命令集收缩与删除 `interactive.py` 尚未做
 - 日期：2026-12-08
 - 决策：`core + engine + cli + app` 四块；engine 无状态；工程由 app 持有；app 技术栈待定（PySide6 / 纯 WebUI / Tauri）；CLI 只保留行级歌词逐字化
 - 产品目标：[2026-12-12-product-goal.md](2026-12-12-product-goal.md)
@@ -9,7 +9,7 @@
 
 ## 1. 背景与目标
 
-现在 `packages/karakara` 同时承担领域逻辑、流水线编排、CLI 参数、批处理、交互式 tkinter、后端登记和产物写出。`packages/karakara-gui` 是一个只调全局偏移的临时工具，还在 import core 内部模块。
+拆分前，`packages/karakara` 同时承担领域逻辑、流水线编排、CLI 参数、批处理、交互式 tkinter、后端登记和产物写出。`packages/karakara-gui` 是一个只调全局偏移的临时工具，还在 import core 内部模块。
 
 产品目标：app 为主，CLI 只保留「行级 LRC -> 逐字 LRC」。这要求结构做四件事：
 
@@ -24,7 +24,7 @@ workers 保持独立 uv project；runtime 保持共用底座。
 
 - 不在本轮重写分离/对齐算法，也不改 HFA、Qwen3、Demucs、audio-separator 的模型选择。
 - 不把 engine 做成多用户服务：默认 localhost，不做鉴权、账号、配额、数据库。
-- 不承诺 Python 包 `karakara` 的 import 兼容；CLI 命令与参数体验另算。
+- 不承诺旧 `karakara` import 路径的兼容；CLI 命令与参数体验另算。
 - 不在本文定 app 的框架（PySide6 / Electron / Tauri / Web / 原生都行），只定它需要的契约。
 - 不在本文展开 app 的交互细节；产品路径、界面模型、编辑能力见[产品目标](2026-12-12-product-goal.md)。
 - 不把 GUI 代码迁进 engine；app 与 engine 是两个进程、两个构建。
@@ -62,7 +62,7 @@ docs/
   archive/             # 历史
 ```
 
-旧的 `packages/karakara` 已删除；`packages/karakara-gui` 仍在过渡。`karakara` 命令名保留，Python import 名改为 `karakara_cli` / `karakara_core` / `karakara_engine` / `karakara_runtime`。
+workspace 现在有四个成员：core、cli、gui、runtime；`packages/karakara-gui` 仍是临时的偏移工具。`karakara` 命令名保留，Python import 名是 `karakara_cli` / `karakara_core` / `karakara_engine` / `karakara_runtime`。
 
 app 是主产品，但独立构建：是否进 uv workspace、是否分仓，取决于技术栈与发布方式，在阶段 6 再评估。
 
@@ -87,7 +87,7 @@ app -> core（Python 栈，engine 可选）
 workers -> runtime
 ```
 
-core 不 import FastAPI、pydantic、uvicorn、argparse、tkinter，也不 import engine/cli/app。建议加一个 `tests/test_architecture.py` 用 AST 检查这些边界，防止以后回流。
+core 不 import FastAPI、pydantic、uvicorn、argparse、tkinter，也不 import engine/cli/app。架构闸门在 `packages/karakara-core/tests/test_architecture.py`，用 AST 检查这些边界，防止以后回流。
 
 core 的依赖也要顺手收缩：`pydantic`、`pypinyin`、`zhconv`、`regex`、`eval-type-backport` 不属于 core 的运行时依赖；`soundfile` 只在测试/worker/GUI 用。engine 需要 pydantic，worker 需要各自的重依赖，各自声明。
 
@@ -419,7 +419,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - cli：进程内核心测试；退出码、JSON 输出、`align`/`batch`/`doctor`/`version`；不测 engine 模式（不存在）。
 - app：时间轴/工程/撤销/序列化的单元测试；LRC golden fixtures；手动模式不启动 engine 的 E2E；接 engine 的 aligner 路径 E2E。
 - workers：现有测试保留；契约测试加真 multipart，不只调路由函数。
-- 架构闸门：`tests/test_architecture.py` 检查 core 不 import argparse/tkinter/FastAPI/engine/cli；若 app 非 Python，不 import Python；若 app 是 PySide6，只允许 import core 公开 API，不 import engine/cli；engine 不 import cli。
+- 架构闸门：`packages/karakara-core/tests/test_architecture.py` 检查 core 不 import argparse/tkinter/FastAPI/engine/cli；若 app 非 Python，不 import Python；若 app 是 PySide6，只允许 import core 公开 API，不 import engine/cli；engine 不 import cli。
 - 质量闸门：`just check` 扩到 core/engine/cli/runtime/workers；加 timeout、coverage 门槛、OpenAPI 快照检查、Windows CI。
 - 现有 `test_docs` 继续查链接；设计稿实现后把行为写进 `docs/current`，把迁移历史写进 `docs/archive/changelog.md`。
 
@@ -473,7 +473,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - aligner 先行：逐字初稿、逐行报告、应用/撤销。
 - 粗打后逐字化：完整 LRC + `only_lines` 只列选中未锁定行，保留锁定行与未选中行。
 - 分离结果缓存；重对齐不重复分离。
-- 删除旧 `karakara-gui`；`packages/karakara` 兼容层已经删除。
+- 删除旧 `karakara-gui`。
 
 ### 阶段 6：格式、多轨与打磨
 

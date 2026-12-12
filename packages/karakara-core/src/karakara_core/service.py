@@ -4,8 +4,8 @@
 走 :mod:`karakara_core.core` 里已经稳定的实现，服务层负责的是编排与**可观测性**——
 进度、取消、逐行状态和整次运行报告。
 
-``gen_kara`` 保留为兼容包装，内部转调这里的 :meth:`KaraokeService.align`；CLI 与将来
-的 engine/app 直接拿 :class:`AlignResult`，不再从日志里猜发生了什么。
+``gen_kara`` 保留为兼容包装，内部转调这里的 :meth:`KaraokeService.align`；CLI、engine
+与 app 直接拿 :class:`AlignResult`，不再从日志里猜发生了什么。
 
 设计依据见 ``docs/design/2026-12-08-engine-app-refactor.md`` §5.2 与 §9.1。
 """

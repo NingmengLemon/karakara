@@ -28,7 +28,7 @@ CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
 
 ## 跑起来
 
-下面是 CLI 与临时偏移 GUI 的用法；app 骨架的用法见上文。
+下面是 CLI 与临时偏移 GUI 的用法；app 骨架的用法见下文。
 
 需要 `uv`、一块能跑 Demucs 的机器（CPU 也行，慢），以及对齐服务要用的模型。
 仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好四个包
@@ -157,10 +157,9 @@ just test -q tests/test_docs.py
 | `tests/` | 仓库级检查：文档链接、入口一致性、worker project 的结构闸门 |
 | `scripts/`、`third_party/`、`models/`、`samples/`、`docs/` | 开发脚本、上游代码、模型、样本、文档 |
 
-上表是现状。阶段 2 的包拆分已经落地：core 与 cli 是独立发行版，旧 `karakara`
-兼容包已删除，`python -m karakara` 不再存在，改用 `karakara` 或
-`python -m karakara_cli`。目标结构与剩余阶段见
-[docs/design/2026-12-08-engine-app-refactor.md](docs/design/2026-12-08-engine-app-refactor.md)。
+上表是现状：workspace 成员是 core / cli / gui / runtime 四个包，app 与 engine 各有
+独立的 uv project；CLI 入口是 `karakara` 或 `python -m karakara_cli`。目标结构与
+剩余阶段见 [docs/design/2026-12-08-engine-app-refactor.md](docs/design/2026-12-08-engine-app-refactor.md)。
 
 为什么这么分、每个环境从哪来，见 [docs/current/environments.md](docs/current/environments.md)。
 

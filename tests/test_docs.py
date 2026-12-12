@@ -44,7 +44,7 @@ _TRACKED_PREFIXES = ("scripts", "packages", "workers", "tests", "docs")
 def _package_roots() -> dict[str, Path]:
     """``导入名 -> 包目录`` 的映射（``packages/*/src/<导入名>``）。
 
-    文档里提到包内模块时写的是导入名（``karakara/cli.py``），相对仓库根并不存在，所以
+    文档里提到包内模块时写的是导入名（``karakara_cli/cli.py``），相对仓库根并不存在，所以
     不能只用顶层前缀去查。这里把它解析到真正的包目录上，于是「模块搬去别的发行版之后
     文档没跟着改」这类腐烂也能被抓住。
     """
@@ -136,7 +136,7 @@ def test_current_docs_do_not_teach_the_old_entry_points(stale: str) -> None:
 
 @pytest.mark.parametrize("stale", ["main.py", "scripts/offset_gui.py"])
 def test_moved_entry_point_files_are_gone(stale: str) -> None:
-    """文件本身也没了：CLI 在 `karakara/cli.py`，图形工具在 `karakara_gui/cli.py`。"""
+    """文件本身也没了：CLI 在 `karakara_cli/cli.py`，图形工具在 `karakara_gui/cli.py`。"""
     assert not (ROOT / stale).exists()
 
     assert not (ROOT / "src").exists(), "旧布局的 src/ 不该还在"
@@ -165,9 +165,9 @@ def test_referenced_repo_paths_exist() -> None:
     文档里仍写着 `tests/test_xxx.py` 的地方一次就有五处，`tests/test_languages.py`
     更是一个从来没存在过的文件。这类腐烂不会让任何测试变红，只会让人按图索骥找不到东西。
 
-    包内模块路径（``karakara/cli.py`` 这种写法）也查，解析到 `packages/*/src/<导入名>`：
-    `karakara/paths.py` 与 `karakara/logging.py` 搬去 `karakara-runtime` 之后，现状文档的
-    模块表就一直指着不存在的文件。
+    包内模块路径（``karakara_cli/cli.py`` 这种写法）也查，解析到 `packages/*/src/<导入名>`：
+    `paths.py` 与 `logging.py` 搬去 `karakara-runtime` 之后，现状文档的模块表就一直指着
+    不存在的文件。
     """
     missing: list[str] = []
     for path in _referencing_files():

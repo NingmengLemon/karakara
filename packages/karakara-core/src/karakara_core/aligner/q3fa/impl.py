@@ -73,7 +73,7 @@ class HttpAligner(AbstractAligner):
 
     模块路径里的 ``q3fa`` 是历史名字：这个适配器**不绑定具体后端**——Qwen3-ForcedAligner
     与 HubertFA 的服务提供同一套契约（音频 + 文本 + 语言 → 逐单元 `(text, start, end)`），
-    由 ``main.py --aligner-backend`` 决定连哪个端口。旧类名 :class:`Qwen3ForcedAligner`
+    由 ``karakara --aligner-backend`` / ``--aligner-url`` 决定连哪个地址。旧类名 :class:`Qwen3ForcedAligner`
     保留为别名。
     """
 

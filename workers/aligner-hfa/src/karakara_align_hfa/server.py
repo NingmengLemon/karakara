@@ -73,7 +73,7 @@ def align(
     """对音频和文本做强制对齐，返回逐单元的 `(text, start, end)`。
 
      契约与 Qwen 服务一致：**单文件返回对象，多文件返回数组**（详见
-     `qwen3aligner_server.py` 的说明）。`language` 既接受 Qwen 那套名字也接受短代码。
+     `workers/aligner-qwen3/src/karakara_align_qwen3/server.py` 的说明）。`language` 既接受 Qwen 那套名字也接受短代码。
 
      `ja_granularity="char"` 把日文片段从 pykakasi 的分词细到**字符**：模型给的是
     モーラ级区间，这里只改「把モーラ归回哪一段」。``.lab`` 不变，所以对齐结果与耗时

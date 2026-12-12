@@ -1,8 +1,8 @@
 """``karakara_gui``：与 CLI 并列的图形工具（人工对照波形与歌词调偏移）。
 
-它是**独立的发行版**（`packages/karakara-gui`），只依赖 `karakara` 这个包，
-所以导入名与核心分开，不占 ``karakara`` 的子目录（两个发行版各往
-``karakara/`` 里塞东西会让 editable 安装互相打架）。
+它是**独立的发行版**（`packages/karakara-gui`），依赖 `karakara-core` / `karakara-cli` /
+`karakara-runtime`，导入名单独用 ``karakara_gui``，不占核心包的子目录（多个发行版各往
+同一个导入名里塞东西会让 editable 安装互相打架）。
 
 子模块分工：
 

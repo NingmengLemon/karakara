@@ -233,7 +233,7 @@ def _pick_device(requested: str | None) -> str:
         return requested
     if available:
         return "cuda:0"
-    # 与 separator_worker 同样的坑：worker/服务各自跑在独立环境里，torch 从 PyPI
+    # 与分离 worker 同样的坑：worker/服务各自跑在独立环境里，torch 从 PyPI
     # 解析时会拿到 CPU 版，GPU 机器上也会悄悄跑在 CPU 上。
     logger.warning(
         "CUDA 不可用，对齐将在 CPU 上运行（会慢很多）。当前 torch=%s。"
