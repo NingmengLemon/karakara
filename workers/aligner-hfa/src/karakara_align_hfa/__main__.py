@@ -33,7 +33,12 @@ def main(argv: list[str] | None = None) -> int:
 
     setup_worker_logging("hfa", verbose=args.verbose, log_file=args.log_file)
     if args.preload:
-        _load_inference()
+        try:
+            _load_inference()
+        except Exception as exc:  # noqa: BLE001 - 顶层入口要把任何加载失败变成退出码
+            detail = getattr(exc, "detail", str(exc) or type(exc).__name__)
+            logger.error("预加载模型失败：%s", detail)
+            return 1
     logger.info("serving on http://%s:%d", args.host, args.port)
     uvicorn.run(app, host=args.host, port=args.port, log_level="info")
     return 0

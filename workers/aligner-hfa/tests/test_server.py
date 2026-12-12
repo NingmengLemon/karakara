@@ -520,6 +520,19 @@ def test_supported_languages_matches_the_alias_values() -> None:
     )
 
 
+def test_preload_failure_returns_nonzero(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from karakara_align_hfa import __main__ as entry
+
+    def fail() -> None:
+        raise RuntimeError("model missing")
+
+    monkeypatch.setattr(entry, "_load_inference", fail)
+
+    assert entry.main(["--preload"]) == 1
+
+
 def test_missing_model_reports_where_to_download(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
