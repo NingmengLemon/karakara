@@ -139,7 +139,7 @@ class LyricsPreview(QWidget):
             )
             return
 
-        previous, current, following, _next_index, gap = self._context()
+        previous, current, following, _next_index, _gap = self._context()
         width = max(100.0, self.width() - 48)
         if previous is not None:
             self._paint_line(painter, previous, 34, active=False, width=width)
@@ -158,16 +158,4 @@ class LyricsPreview(QWidget):
 
         if following is not None:
             self._paint_line(painter, following, 108, active=False, width=width)
-        painter.setPen(QColor(MUTED))
-        painter.setFont(QFont("Segoe UI", 10))
-        if gap is not None:
-            text = f"{tr('gap')} {gap / 1000.0:.2f}s"
-        elif previous is None and following is not None:
-            text = tr("ui.before_first_line")
-        else:
-            text = tr("ui.after_last_line")
-        painter.drawText(
-            QRectF(24, 70, width, 22),
-            Qt.AlignmentFlag.AlignLeft,
-            text,
-        )
+        # 块间间隙与首行前/末行后不画提示文字，保留为空白行。

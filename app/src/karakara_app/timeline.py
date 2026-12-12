@@ -899,8 +899,9 @@ class TimelineWidget(QWidget):
         painter.drawText(QRectF(14, track.y + 30, HEADER_W - 24, 18), subtitle)
 
         mute, solo = self._track_flags(track)
+        mute_label = "H" if track.kind == "lyric" else "M"
         for name, rect, active in (
-            ("M", self._track_button_rects(track)["mute"], mute),
+            (mute_label, self._track_button_rects(track)["mute"], mute),
             ("S", self._track_button_rects(track)["solo"], solo),
         ):
             painter.setPen(QPen(QColor(SELECTED if active else LINE_COLOR), 1))
@@ -930,13 +931,12 @@ class TimelineWidget(QWidget):
             )
             return
         any_solo = any(item.solo for item in self.project.audio_tracks)
-        if getattr(track.data, "mute", False) or (
+        muted = getattr(track.data, "mute", False) or (
             any_solo and not getattr(track.data, "solo", False)
-        ):
-            painter.setPen(QPen(QColor(MUTED), 1))
-            painter.setFont(QFont("Segoe UI", 9))
-            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, tr("ui.muted"))
-            return
+        )
+        painter.save()
+        if muted:
+            painter.setOpacity(0.35)
         center = track.y + track.height / 2
         amplitude = track.height / 2 - 12
         width = int(self.width() - HEADER_W)
@@ -969,13 +969,18 @@ class TimelineWidget(QWidget):
         ]
         painter.setPen(
             QPen(
-                QColor(track.color or default_track_color("audio", track.index)),
+                QColor(
+                    MUTED
+                    if muted
+                    else track.color or default_track_color("audio", track.index)
+                ),
                 1,
             )
         )
         painter.drawLines(lines)
         painter.setPen(QPen(QColor(GRID), 1))
         painter.drawLine(QLineF(HEADER_W, center, self.width(), center))
+        painter.restore()
 
     def _paint_lyric_track(self, painter: QPainter, track: TrackView) -> None:
         lyric_track: LyricTrack = self.project.lyric_tracks[track.index]
@@ -983,10 +988,11 @@ class TimelineWidget(QWidget):
         rect = QRectF(HEADER_W, track.y, self.width() - HEADER_W, track.height)
         painter.fillRect(rect, QColor(PANEL_ALT))
         any_solo = any(item.solo for item in self.project.lyric_tracks)
-        if lyric_track.mute or (any_solo and not lyric_track.solo):
-            return
+        muted = lyric_track.mute or (any_solo and not lyric_track.solo)
         painter.save()
         painter.setClipRect(rect)
+        if muted:
+            painter.setOpacity(0.35)
         span = self._span()
         ms_per_px = span / max(self.width() - HEADER_W, 1.0)
         for line in lyric_track.lines:
@@ -995,7 +1001,7 @@ class TimelineWidget(QWidget):
             x1 = self.ms_to_x(line.start_ms)
             x2 = max(self.ms_to_x(line.end_ms), x1 + 1)
             block = QRectF(x1, track.y + 12, x2 - x1, track.height - 24)
-            color = QColor(track.color)
+            color = QColor(MUTED if muted else track.color)
             color.setAlpha(38)
             painter.setPen(QPen(QColor(LINE_COLOR), 1))
             painter.setBrush(color)
@@ -1005,7 +1011,7 @@ class TimelineWidget(QWidget):
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRoundedRect(block, 3, 3)
             if x2 - x1 > LINE_LABEL_MIN_WIDTH_PX:
-                painter.setPen(QPen(QColor(TEXT), 1))
+                painter.setPen(QPen(QColor(MUTED if muted else TEXT), 1))
                 painter.setFont(QFont("Segoe UI", 9))
                 flags = int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
                 text_rect = block.adjusted(5, 0, -5, 0)
@@ -1020,7 +1026,7 @@ class TimelineWidget(QWidget):
                     wx2 = max(self.ms_to_x(word.end_ms), wx1 + 1)
                     word_rect = QRectF(wx1 + 1, track.y + 44, max(wx2 - wx1 - 2, 1), 58)
                     painter.setPen(Qt.PenStyle.NoPen)
-                    painter.setBrush(QColor(track.color))
+                    painter.setBrush(QColor(MUTED if muted else track.color))
                     painter.drawRoundedRect(word_rect, 2, 2)
                     if word.id == self.selected_word_id:
                         painter.setPen(QPen(QColor(SELECTED), 2))
