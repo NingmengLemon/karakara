@@ -144,6 +144,7 @@ class TimelineWidget(QWidget):
         self._drag: _Drag | None = None
         self._pan: _Pan | None = None
         self._track_resize: _TrackResize | None = None
+        self._playhead_drag = False
         self.active_track: tuple[TrackKind, int] | None = None
         self.setMinimumHeight(360)
         self.setMouseTracking(True)
@@ -320,6 +321,13 @@ class TimelineWidget(QWidget):
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
+        if x >= HEADER_W and (
+            y <= RULER_H or abs(x - self.ms_to_x(self.playhead_ms)) <= 8
+        ):
+            self._playhead_drag = True
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+            self.seek_requested.emit(max(0.0, self.x_to_ms(x)))
+            return
         hit = self._hit_test(x, y)
         if isinstance(hit, Selection):
             found = self.project.find_line(hit.line_id)
@@ -366,6 +374,9 @@ class TimelineWidget(QWidget):
         super().mouseDoubleClickEvent(event)
 
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
+        if self._playhead_drag:
+            self.seek_requested.emit(max(0.0, self.x_to_ms(event.position().x())))
+            return
         if self._track_resize is not None:
             resize = self._track_resize
             track = self.project.find_track_any(resize.kind, resize.track_id)
@@ -435,6 +446,9 @@ class TimelineWidget(QWidget):
             else:
                 self.setCursor(Qt.CursorShape.ArrowCursor)
             return
+        if abs(event.position().x() - self.ms_to_x(self.playhead_ms)) <= 8:
+            self.setCursor(Qt.CursorShape.SizeHorCursor)
+            return
         hit = self._hit_test(event.position().x(), event.position().y())
         if isinstance(hit, Selection) and hit.edge in ("start", "end"):
             self.setCursor(Qt.CursorShape.SizeHorCursor)
@@ -442,6 +456,10 @@ class TimelineWidget(QWidget):
             self.setCursor(Qt.CursorShape.ArrowCursor)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._playhead_drag:
+            self._playhead_drag = False
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
         if self._track_resize is not None:
             self._finish_track_resize()
             return

@@ -74,6 +74,7 @@ from karakara_app.model import (
     split_line_into_words,
     split_word,
 )
+from karakara_app.preview import LyricsPreview
 from karakara_app.report_dialog import ReportDialog
 from karakara_app.timeline import Selection, TimelineWidget
 from karakara_app.track_properties_dialog import TrackPropertiesDialog
@@ -336,8 +337,17 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.action_report)
         self.addToolBar(toolbar)
 
+        self.preview = LyricsPreview(self.project, self)
+        self.preview.set_active_track(self.timeline.active_track)
+        self.left_splitter = QSplitter(Qt.Orientation.Vertical, self)
+        self.left_splitter.addWidget(self.timeline)
+        self.left_splitter.addWidget(self.preview)
+        self.left_splitter.setStretchFactor(0, 1)
+        self.left_splitter.setStretchFactor(1, 0)
+        self.left_splitter.setSizes([650, 170])
+
         self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
-        self.splitter.addWidget(self.timeline)
+        self.splitter.addWidget(self.left_splitter)
         self.splitter.addWidget(self._build_inspector())
         self.splitter.setStretchFactor(0, 1)
         self.splitter.setStretchFactor(1, 0)
@@ -453,13 +463,20 @@ class MainWindow(QMainWindow):
         self.timeline.play_toggle_requested.connect(self.toggle_play)
         self.timeline.project_edited.connect(self._project_edited)
         self.timeline.status_message.connect(self.statusBar().showMessage)
+        self.timeline.track_selected.connect(self._track_selected)
 
     # ------------------------------------------------------------------- state
+    def _update_preview(self) -> None:
+        self.preview.set_project(self.project)
+        self.preview.set_position(self.timeline.playhead_ms)
+        self.preview.set_active_track(self.timeline.active_track)
+
     def _refresh_all(self) -> None:
         self.timeline.refresh()
         self._update_title()
         self._update_inspector()
         self._update_time()
+        self._update_preview()
 
     def _update_title(self) -> None:
         mask = " *" if self.history.dirty else ""
@@ -478,11 +495,18 @@ class MainWindow(QMainWindow):
             self.action_play.setText(tr("Pause"))
         else:
             self.action_play.setText(tr("Play"))
+        self.preview.set_position(self.timeline.playhead_ms)
 
     def _selection_changed(self, selection: Selection | None) -> None:
         self._current_line_id = selection.line_id if selection is not None else None
         self._current_word_id = selection.word_id if selection is not None else None
         self._update_inspector()
+        self._update_preview()
+
+    def _track_selected(self, track: object) -> None:
+        if isinstance(track, tuple):
+            self.preview.set_active_track(track)
+        self._update_preview()
 
     def _update_inspector(self) -> None:
         line = self.timeline.selected_line()
@@ -587,6 +611,7 @@ class MainWindow(QMainWindow):
         self._sync_audio_mix()
         self._update_title()
         self._update_inspector()
+        self._update_preview()
         self.timeline.update()
 
     # -------------------------------------------------------------------- file
@@ -947,11 +972,13 @@ class MainWindow(QMainWindow):
         self.player.seek(0.0)
         self.timeline.set_playhead(0.0)
         self._update_time()
+        self._update_preview()
 
     def seek(self, position_ms: float) -> None:
         self.player.seek(position_ms)
         self.timeline.set_playhead(position_ms)
         self._update_time()
+        self._update_preview()
 
     # ------------------------------------------------------------------- align
     def align_selected(self) -> None:
@@ -1093,6 +1120,7 @@ class MainWindow(QMainWindow):
             self.timeline.select_line(line.id)
             self.timeline.set_playhead(line.start_ms)
             self._update_inspector()
+            self._update_preview()
         dialog.accept()
 
     def _on_align_failed(self, message: str) -> None:

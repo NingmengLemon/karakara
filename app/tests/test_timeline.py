@@ -118,6 +118,33 @@ def test_track_height_and_mute_controls(qapp: QApplication) -> None:
     assert timeline.active_track == ("lyric", 0)
 
 
+def test_playhead_can_be_dragged(qapp: QApplication) -> None:
+    project, _line = _project()
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    timeline.show()
+    qapp.processEvents()
+    timeline.set_playhead(3_000)
+    seeked: list[float] = []
+    timeline.seek_requested.connect(seeked.append)
+    start = QPoint(int(timeline.ms_to_x(3_000)), 10)
+    QTest.mousePress(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        start,
+    )
+    QTest.mouseMove(timeline, QPoint(start.x() + 80, start.y()))
+    QTest.mouseRelease(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(start.x() + 80, start.y()),
+    )
+    assert seeked
+    assert seeked[-1] > 3_000
+
+
 def _wheel_event(modifiers: Qt.KeyboardModifier) -> QWheelEvent:
     position = QPointF(500, 300)
     return QWheelEvent(
