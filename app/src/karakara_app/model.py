@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import os
 import shutil
@@ -201,6 +202,12 @@ class Project:
 
     def iter_lines(self) -> list[LyricLine]:
         return [line for track in self.lyric_tracks for line in track.lines]
+
+    def find_track(self, track_id: str) -> LyricTrack | None:
+        for track in self.lyric_tracks:
+            if track.id == track_id:
+                return track
+        return None
 
     def find_line(self, line_id: str) -> tuple[LyricTrack, LyricLine] | None:
         for track in self.lyric_tracks:
@@ -438,6 +445,24 @@ class ShiftWordCommand:
         if found is not None:
             found[1].start_ms = self.old_start_ms
             found[1].end_ms = self.old_end_ms
+
+
+@dataclass
+class ReplaceLinesCommand:
+    track_id: str
+    old_lines: list[LyricLine]
+    new_lines: list[LyricLine]
+    label: str = "应用对齐结果"
+
+    def apply(self, project: Project) -> None:
+        track = project.find_track(self.track_id)
+        if track is not None:
+            track.lines = copy.deepcopy(self.new_lines)
+
+    def undo(self, project: Project) -> None:
+        track = project.find_track(self.track_id)
+        if track is not None:
+            track.lines = copy.deepcopy(self.old_lines)
 
 
 class History:

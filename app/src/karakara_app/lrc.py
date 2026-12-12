@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import shutil
 import tempfile
@@ -23,7 +24,7 @@ from lemony_lrc_parser import (
 )
 
 from karakara_app.model import LyricLine as AppLine
-from karakara_app.model import LyricTrack, Project, Word, new_id
+from karakara_app.model import LyricTrack, Project, Source, Word, new_id
 
 SERIALIZE = SerializationOptions(
     use_bracket_for_byword_tag=True,
@@ -66,6 +67,43 @@ def _line_end(lines: list[LyricLine], index: int, start: float) -> float:
     return start + 1_000.0
 
 
+def _tokens_to_words(
+    tokens: list[LyricToken],
+    line_start: float,
+    line_end: float,
+    *,
+    source: Source = "import",
+) -> list[Word]:
+    if not any(token.start is not None for token in tokens):
+        return []
+    words: list[Word] = []
+    previous_end: float | None = None
+    for index, token in enumerate(tokens):
+        word_start = token.start
+        if word_start is None:
+            word_start = previous_end if previous_end is not None else line_start
+        word_end = token.end
+        if word_end is None:
+            if index + 1 < len(tokens):
+                next_start = tokens[index + 1].start
+                word_end = next_start if next_start is not None else line_end
+            else:
+                word_end = line_end
+        word_start = max(float(word_start), line_start)
+        word_end = max(float(word_end), word_start)
+        previous_end = word_end
+        words.append(
+            Word(
+                id=new_id("word"),
+                text=token.content,
+                start_ms=word_start,
+                end_ms=word_end,
+                source=source,
+            )
+        )
+    return words
+
+
 def import_lrc(path: str | Path) -> LrcImport:
     source = Path(path)
     lyrics = loads(_read_text(source))
@@ -86,33 +124,8 @@ def import_lrc(path: str | Path) -> LrcImport:
         references = [text for text in references if text]
         tokens = list(line.content)
         has_word_times = any(token.start is not None for token in tokens)
-        words: list[Word] = []
-        if has_word_times:
-            previous_end: float | None = None
-            for token_index, token in enumerate(tokens):
-                word_start = token.start
-                if word_start is None:
-                    word_start = previous_end if previous_end is not None else start
-                word_end = token.end
-                if word_end is None:
-                    if token_index + 1 < len(tokens):
-                        next_start = tokens[token_index + 1].start
-                        word_end = next_start if next_start is not None else end
-                    else:
-                        word_end = end
-                word_start = max(float(word_start), start)
-                word_end = max(float(word_end), word_start)
-                previous_end = word_end
-                words.append(
-                    Word(
-                        id=new_id("word"),
-                        text=token.content,
-                        start_ms=word_start,
-                        end_ms=word_end,
-                        source="import",
-                    )
-                )
-        elif any(token.start is None for token in tokens) and len(tokens) > 1:
+        words = _tokens_to_words(tokens, start, end)
+        if not has_word_times and len(tokens) > 1:
             result.warnings.append(f"第 {index + 1} 行有多个 token 但没有词级时间")
 
         text = line.text or "".join(token.content for token in tokens)
@@ -140,6 +153,54 @@ def apply_import(
     track.lines = imported.lines
     project.metadata = dict(imported.metadata)
     return track
+
+
+def lines_from_lyrics(
+    lyrics: Lyrics,
+    existing_lines: list[AppLine] | None = None,
+) -> list[AppLine]:
+    """把 core 的对齐结果映射回 app 模型；锁定行整行保留。"""
+    existing = existing_lines or []
+    result: list[AppLine] = []
+    parsed = list(lyrics)
+    for index, line in enumerate(parsed):
+        old = existing[index] if index < len(existing) else None
+        if old is not None and old.locked:
+            result.append(copy.deepcopy(old))
+            continue
+        start = float(line.start)
+        end_explicit = line.end is not None
+        end = (
+            float(line.end) if line.end is not None else _line_end(parsed, index, start)
+        )
+        references = [
+            "".join(token.content for token in reference)
+            for reference in line.reference_lines
+        ]
+        references = [text for text in references if text]
+        if not references and old is not None:
+            references = list(old.references)
+        tokens = list(line.content)
+        words = _tokens_to_words(tokens, start, end, source="aligner")
+        if not words and old is not None and old.words:
+            words = copy.deepcopy(old.words)
+        result.append(
+            AppLine(
+                id=old.id if old is not None else new_id("line"),
+                text=line.text or (old.text if old is not None else ""),
+                start_ms=start,
+                end_ms=end,
+                words=words,
+                translation=references[0] if references else "",
+                references=references,
+                end_explicit=end_explicit,
+                locked=False,
+                source="aligner"
+                if words
+                else (old.source if old is not None else "import"),
+            )
+        )
+    return result
 
 
 def validate_project(project: Project) -> None:

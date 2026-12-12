@@ -129,7 +129,7 @@ CLI 只做参数解析与装配，逻辑都在包里，因此都能被直接测�
 | `karakara_runtime/` | 核心与 worker 共用的底座（独立发行版，只有标准库）：仓库定位、日志配置、worker 行协议，见 [logging.md](logging.md) 与 [environments.md](environments.md) |
 | `karakara/interactive.py` | 交互模式的文件对话框（tkinter，只在交互模式 import） |
 | `karakara_gui/cli.py` | 图形工具的入口（命令名 `karakara-gui`，见 [offset-gui.md](offset-gui.md)） |
-| `karakara_app/` | app 骨架：工程/撤销、LRC、音频、时间轴、主窗口；入口 `uv run --project app karakara-app`，见 [app/README.md](../../app/README.md) |
+| `karakara_app/` | app 骨架：工程/撤销、LRC、音频、时间轴、主窗口、进程内 `KaraokeService` 对齐；入口 `uv run --project app karakara-app`，见 [app/README.md](../../app/README.md) |
 | `workers/*/` | 重依赖的 worker 与服务：**独立 uv project**（各自 lock 与 `.venv`），通过路径依赖共用 `karakara-runtime`；启动命令由 `karakara/backends.py` 的登记表给出 |
 | `scripts/check_all.py` | 一次跑完所有环境的闸门（ruff + 每个环境各自的 ty 与 pytest）；project 清单按目录扫描 |
 | `third_party/` | 上游代码的 git submodule（HubertFA；权重在 gitignored 的 `models/`） |

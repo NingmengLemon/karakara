@@ -5,12 +5,18 @@ description = "karakara 的多轨歌词打轴 app（PySide6 骨架）"
 requires-python = "==3.12.*"
 dependencies = [
     "charset-normalizer>=3.4",
+    "karakara",
+    "karakara-runtime",
     "lemony-lrc-parser>=0.6.0,<0.7.0",
     "numpy<2",
     "pyside6-essentials>=6.12",
     "sounddevice>=0.5.1",
     "soundfile>=0.13.1",
 ]
+
+[tool.uv.sources]
+karakara = { path = "../packages/karakara", editable = true }
+karakara-runtime = { path = "../packages/karakara-runtime", editable = true }
 
 [project.scripts]
 karakara-app = "karakara_app.__main__:main"

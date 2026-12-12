@@ -50,8 +50,9 @@
 
 ## 工程
 
-- **app 骨架还没有接 aligner。** 当前只能在 app 里手动打行级轴、显示和微调已有的逐字
-  LRC；分离、对齐、逐词生成都还要走 CLI。见 [app/README.md](../../app/README.md)。
+- **app 只接了进程内 core，没有 engine/远程模式。** 当前可以在 app 里手动打行级轴、
+  调 aligner 做分离/对齐，但只有状态栏摘要，没有逐行报告 UI；逐词生成仍受 core 的
+  “没有词级时间就报错”约束。见 [app/README.md](../../app/README.md)。
 - **没有 CI。** `ruff` / `ty` / `pytest` 都配好了，一次跑完用 `just check`（它调
   `scripts/check_all.py`，覆盖 6 个环境共 14 步），但仓库里没有 workflow，
   所以每次都得手动触发。

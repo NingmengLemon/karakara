@@ -8,8 +8,9 @@ CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
 
 > **Kara**oke & [**KARA**KARA](https://moegirl.icu/KARAKARA)。
 
-当前有一个 PySide6 app 骨架：工程、时间轴、波形、播放、手动行级打轴和 LRC 导入导出已经
-可用；完整的 aligner 接入、逐词编辑和多轨还在做。CLI 仍是完整的逐字化入口。产品目标、
+当前有一个 PySide6 app 骨架：工程、时间轴、波形、播放、手动行级打轴、LRC 导入导出，
+以及进程内调用 core 做分离/对齐已经可用；engine、逐行报告 UI、逐词编辑和多轨还在做。
+CLI 仍是完整的自动逐字化入口。产品目标、
 三条人工打轴路径与 CLI 范围见 [产品目标](docs/design/2026-12-12-product-goal.md)，结构拆分见
 [engine/app 拆分](docs/design/2026-12-08-engine-app-refactor.md)。
 
@@ -68,8 +69,9 @@ uv run --group gui karakara-gui song.lrc --audio song.flac
 uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 ```
 
-它已经有工程/轨道模型、时间轴、波形、播放、手动行级打轴、撤销/重做、LRC 导入导出和
-工程 JSON。还没有接 aligner，逐词编辑和多轨也还在后面。
+它已经有工程/轨道模型、时间轴、波形、播放、手动行级打轴、撤销/重做、LRC 导入导出、
+工程 JSON，以及 `Timing -> Align All...` 的进程内分离/对齐。engine、逐行报告 UI、
+逐词编辑和多轨还在后面；Align 需要外部先起对齐服务与分离 worker。
 
 ## CLI 常用开关
 
@@ -93,7 +95,7 @@ uv run --project app karakara-app --audio song.flac --lyrics song.lrc
 
 ## 现在到哪了
 
-- **当前有 CLI、临时偏移 GUI 和 PySide6 app 骨架。** app 已能手动打行级轴和导入导出 LRC；aligner 接入与逐词编辑还没做。CLI 仍是唯一完整的自动逐字化入口。
+- **当前有 CLI、临时偏移 GUI 和 PySide6 app 骨架。** app 已能手动打行级轴、导入导出 LRC，并进程内调 core 做分离/对齐；engine、逐行报告 UI 与逐词编辑还没做。
 - **默认对齐后端是 HubertFA**（为歌声训练，10ms 帧）。日文实测零长度单元 1.9%、行区间覆盖率
   88.8%；代价是日文路径会丢促音、汉字读音靠猜。可选的 `qwen3` 后端量化在 80ms、零长度单元
   22.5%（最高一首 41.8%）。

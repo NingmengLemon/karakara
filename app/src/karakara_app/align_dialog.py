@@ -1,0 +1,150 @@
+"""对齐选项对话框和 app 侧设置。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal, cast
+
+from karakara.backends import (
+    ALIGNER_BACKENDS,
+    DEFAULT_ALIGNER_BACKEND,
+    DEFAULT_SEPARATOR_BACKEND,
+    SEPARATOR_BACKENDS,
+    resolve_aligner_url,
+    resolve_granularity,
+)
+from karakara.service import AlignOptions
+from karakara.trim import TailTrimConfig
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
+    QDoubleSpinBox,
+    QFormLayout,
+    QLineEdit,
+    QVBoxLayout,
+    QWidget,
+)
+
+LANGUAGES = ("auto", "zh", "ja", "en", "yue", "ko")
+POLICIES = ("realign", "preserve")
+
+
+@dataclass(frozen=True)
+class AlignSettings:
+    aligner_backend: str = DEFAULT_ALIGNER_BACKEND
+    aligner_url: str = ""
+    aligner_language: str = "auto"
+    separator_backend: str = DEFAULT_SEPARATOR_BACKEND
+    separator_model: str = ""
+    offset_ms: float = 0.0
+    min_vocal_activity: float = 0.01
+    existing_byword_policy: str = "realign"
+    trim_line_tail: bool = False
+
+    def resolved_aligner_url(self) -> str:
+        return self.aligner_url.strip() or resolve_aligner_url(self.aligner_backend)
+
+    def to_options(self) -> AlignOptions:
+        return AlignOptions(
+            aligner_language=cast(Any, self.aligner_language),
+            ja_granularity=resolve_granularity(self.aligner_backend, None),
+            offset_ms=self.offset_ms,
+            min_vocal_activity=self.min_vocal_activity,
+            existing_byword_policy=cast(
+                Literal["realign", "preserve"], self.existing_byword_policy
+            ),
+            trim_line_tail=TailTrimConfig() if self.trim_line_tail else None,
+            aligner_backend=self.aligner_backend,
+            separator_backend=self.separator_backend,
+            separator_model=self.separator_model or None,
+        )
+
+
+class AlignDialog(QDialog):
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Align Lyrics")
+        self.setMinimumWidth(420)
+        layout = QVBoxLayout(self)
+        form = QFormLayout()
+
+        self.aligner_backend = QComboBox()
+        for name, backend in ALIGNER_BACKENDS.items():
+            self.aligner_backend.addItem(name)
+            self.aligner_backend.setItemData(
+                self.aligner_backend.count() - 1, backend.description, 3
+            )
+        self.aligner_backend.setCurrentText(DEFAULT_ALIGNER_BACKEND)
+        form.addRow("Aligner backend", self.aligner_backend)
+
+        self.aligner_url = QLineEdit()
+        self._update_url_placeholder()
+        self.aligner_backend.currentTextChanged.connect(
+            lambda _text: self._update_url_placeholder()
+        )
+        form.addRow("Aligner URL", self.aligner_url)
+
+        self.language = QComboBox()
+        self.language.addItems(LANGUAGES)
+        form.addRow("Language", self.language)
+
+        self.separator_backend = QComboBox()
+        for name, backend in SEPARATOR_BACKENDS.items():
+            self.separator_backend.addItem(name)
+            self.separator_backend.setItemData(
+                self.separator_backend.count() - 1, backend.description, 3
+            )
+        self.separator_backend.setCurrentText(DEFAULT_SEPARATOR_BACKEND)
+        form.addRow("Separator backend", self.separator_backend)
+
+        self.separator_model = QLineEdit()
+        self.separator_model.setPlaceholderText("UVR_Demucs_Model_1")
+        form.addRow("Separator model", self.separator_model)
+
+        self.offset = QDoubleSpinBox()
+        self.offset.setRange(-30_000, 30_000)
+        self.offset.setDecimals(0)
+        self.offset.setSuffix(" ms")
+        form.addRow("Manual offset", self.offset)
+
+        self.min_activity = QDoubleSpinBox()
+        self.min_activity.setRange(0.0, 1.0)
+        self.min_activity.setDecimals(3)
+        self.min_activity.setSingleStep(0.01)
+        self.min_activity.setValue(0.01)
+        form.addRow("Min vocal activity", self.min_activity)
+
+        self.policy = QComboBox()
+        self.policy.addItems(POLICIES)
+        form.addRow("Existing byword", self.policy)
+
+        self.trim = QCheckBox("Trim line tail to vocal end + 300ms")
+        form.addRow("", self.trim)
+
+        layout.addLayout(form)
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _update_url_placeholder(self) -> None:
+        self.aligner_url.setPlaceholderText(
+            resolve_aligner_url(self.aligner_backend.currentText())
+        )
+
+    def settings(self) -> AlignSettings:
+        return AlignSettings(
+            aligner_backend=self.aligner_backend.currentText(),
+            aligner_url=self.aligner_url.text(),
+            aligner_language=self.language.currentText(),
+            separator_backend=self.separator_backend.currentText(),
+            separator_model=self.separator_model.text(),
+            offset_ms=self.offset.value(),
+            min_vocal_activity=self.min_activity.value(),
+            existing_byword_policy=self.policy.currentText(),
+            trim_line_tail=self.trim.isChecked(),
+        )

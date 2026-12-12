@@ -6,7 +6,10 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
-from PySide6.QtCore import QSignalBlocker, Qt, QTimer
+from karakara.reports import ProgressEvent
+from karakara.service import AlignResult
+from lemony_lrc_parser import Lyrics
+from PySide6.QtCore import QSignalBlocker, Qt, QThread, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -17,6 +20,7 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMainWindow,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QSplitter,
     QToolBar,
@@ -24,13 +28,21 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from karakara_app.align_dialog import AlignDialog, AlignSettings
+from karakara_app.align_worker import AlignWorker
 from karakara_app.audio import AudioData, AudioPlayer, load_audio
-from karakara_app.lrc import import_into_project, write_lrc
+from karakara_app.lrc import (
+    import_into_project,
+    lines_from_lyrics,
+    project_to_lyrics,
+    write_lrc,
+)
 from karakara_app.model import (
     AudioTrack,
     History,
     LyricLine,
     Project,
+    ReplaceLinesCommand,
     SetLineBoundaryCommand,
     SetLockedCommand,
     SetWordBoundaryCommand,
@@ -91,6 +103,10 @@ class MainWindow(QMainWindow):
         self.timeline = TimelineWidget(self.project, self.history, audio)
         self._current_line_id: str | None = None
         self._current_word_id: str | None = None
+        self._align_thread: QThread | None = None
+        self._align_worker: AlignWorker | None = None
+        self._align_progress: QProgressDialog | None = None
+        self._last_align_settings = AlignSettings()
         self._build_actions()
         self._build_ui()
         self._connect()
@@ -154,6 +170,9 @@ class MainWindow(QMainWindow):
             "Set End", shortcut="Shift+T", slot=self._set_end
         )
         self.action_lock = self._action("Lock", slot=self.toggle_lock)
+        self.action_align = self._action(
+            "Align All...", shortcut="Ctrl+Return", slot=self.open_align_dialog
+        )
 
         file_menu = self.menuBar().addMenu("&File")
         file_menu.addAction(self.action_open_project)
@@ -171,6 +190,8 @@ class MainWindow(QMainWindow):
         edit_menu.addAction(self.action_redo)
 
         timing_menu = self.menuBar().addMenu("&Timing")
+        timing_menu.addAction(self.action_align)
+        timing_menu.addSeparator()
         timing_menu.addAction(self.action_set_start)
         timing_menu.addAction(self.action_set_end)
         timing_menu.addAction(self.action_lock)
@@ -195,6 +216,8 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.time_label)
         toolbar.addSeparator()
         toolbar.addAction(self.action_fit)
+        toolbar.addSeparator()
+        toolbar.addAction(self.action_align)
         self.addToolBar(toolbar)
 
         self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
@@ -554,6 +577,129 @@ class MainWindow(QMainWindow):
         self.timeline.set_playhead(position_ms)
         self._update_time()
 
+    # ------------------------------------------------------------------- align
+    def open_align_dialog(self) -> None:
+        if self._align_thread is not None:
+            self.statusBar().showMessage("Alignment is already running.")
+            return
+        if self.audio is None or not self.project.audio_tracks:
+            self.statusBar().showMessage("Open audio first.")
+            return
+        if not self.project.iter_lines():
+            self.statusBar().showMessage("Import lyrics first.")
+            return
+        dialog = AlignDialog(self)
+        if not dialog.exec():
+            return
+        settings = dialog.settings()
+        self._last_align_settings = settings
+        try:
+            lyrics = project_to_lyrics(self.project)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "Align", str(exc))
+            return
+        self._start_align(self.audio.path, lyrics, settings)
+
+    def _start_align(
+        self, audio_path: Path, lyrics: Lyrics, settings: AlignSettings
+    ) -> None:
+        thread = QThread(self)
+        worker = AlignWorker(audio_path, lyrics, settings)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_align_progress)
+        worker.finished.connect(self._on_align_finished)
+        worker.failed.connect(self._on_align_failed)
+        worker.cancelled.connect(self._on_align_cancelled)
+        for signal in (worker.finished, worker.failed, worker.cancelled):
+            signal.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._on_align_thread_finished)
+        self._align_thread = thread
+        self._align_worker = worker
+        progress = QProgressDialog("Starting alignment...", "Cancel", 0, 0, self)
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.canceled.connect(self._cancel_align)
+        progress.show()
+        self._align_progress = progress
+        self.action_align.setEnabled(False)
+        thread.start()
+
+    def _cancel_align(self) -> None:
+        if self._align_worker is not None:
+            self._align_worker.request_cancel()
+        if self._align_progress is not None:
+            self._align_progress.setLabelText("Cancelling...")
+
+    def _on_align_progress(self, event: ProgressEvent) -> None:
+        stage = getattr(event, "stage", "")
+        current = getattr(event, "current", 0)
+        total = getattr(event, "total", 0)
+        message = getattr(event, "message", "")
+        if self._align_progress is not None:
+            self._align_progress.setRange(0, max(0, total))
+            if total:
+                self._align_progress.setValue(min(current, total))
+            label = f"{stage} {current}/{total}".strip()
+            if message:
+                label = f"{label}  {message}"
+            self._align_progress.setLabelText(label)
+        self.statusBar().showMessage(f"{stage} {current}/{total} {message}".strip())
+
+    def _close_align_progress(self) -> None:
+        if self._align_progress is not None:
+            self._align_progress.close()
+            self._align_progress = None
+
+    def _on_align_finished(self, result: AlignResult) -> None:
+        self._close_align_progress()
+        track = self.project.ensure_lyric_track()
+        old_lines = list(track.lines)
+        new_lines = lines_from_lyrics(result.lyrics, old_lines)
+        command = ReplaceLinesCommand(track.id, old_lines, new_lines)
+        if self.history.execute(command, self.project):
+            self.timeline.refresh()
+            self._project_edited()
+            self._update_inspector()
+        counts = result.report.counts
+        summary = (
+            f"aligned {counts.aligned}/{counts.total_lines}, "
+            f"preserved {counts.preserved}, skipped {counts.skipped}, "
+            f"failed {counts.failed}; units {counts.units}, "
+            f"zero-length {counts.zero_length}"
+        )
+        self.statusBar().showMessage(summary)
+        if counts.failed or counts.skipped or result.report.warnings:
+            QMessageBox.information(
+                self,
+                "Alignment finished",
+                summary
+                + (
+                    "\n\n" + "\n".join(result.report.warnings)
+                    if result.report.warnings
+                    else ""
+                ),
+            )
+
+    def _on_align_failed(self, message: str) -> None:
+        self._close_align_progress()
+        self.statusBar().showMessage("Alignment failed")
+        QMessageBox.critical(self, "Alignment failed", message)
+
+    def _on_align_cancelled(self, message: str) -> None:
+        self._close_align_progress()
+        self.statusBar().showMessage(f"Alignment cancelled: {message}")
+
+    def _on_align_thread_finished(self) -> None:
+        self._close_align_progress()
+        self._align_worker = None
+        self._align_thread = None
+        self.action_align.setEnabled(True)
+
     # ------------------------------------------------------------------ timing
     def _selected_target(self) -> tuple[LyricLine, Word | None] | None:
         line = self.timeline.selected_line()
@@ -635,6 +781,12 @@ class MainWindow(QMainWindow):
 
     # -------------------------------------------------------------------- close
     def closeEvent(self, event: QCloseEvent) -> None:
+        if self._align_thread is not None:
+            QMessageBox.information(
+                self, "Alignment running", "Cancel the alignment before closing."
+            )
+            event.ignore()
+            return
         if not self.history.dirty:
             self.player.close()
             event.accept()
