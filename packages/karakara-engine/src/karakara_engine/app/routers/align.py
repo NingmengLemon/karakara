@@ -131,7 +131,7 @@ async def submit_align(
     validate_aligner_url(options_model.aligner_url, settings)
 
     try:
-        manager.ensure_capacity()
+        reservation = manager.reserve_capacity()
     except JobQueueFull as exc:
         raise ApiError(
             429,
@@ -140,7 +140,11 @@ async def submit_align(
             remediation="等正在运行的 job 结束或调大 KARAKARA_MAX_ACTIVE_JOBS。",
         ) from exc
 
-    job_id, work_dir = manager.new_work_dir()
+    try:
+        job_id, work_dir = manager.new_work_dir()
+    except Exception:
+        reservation.release()
+        raise
     submitted = False
     try:
         audio_path = await _save_upload(audio, work_dir)
@@ -155,6 +159,7 @@ async def submit_align(
                 job_id=job_id,
                 work_dir=work_dir,
                 payload=payload,
+                reserved=True,
             )
         except JobQueueFull as exc:
             raise ApiError(
@@ -166,5 +171,8 @@ async def submit_align(
         submitted = True
         return state
     finally:
-        if not submitted:
+        if submitted:
+            reservation.transfer()
+        else:
+            reservation.release()
             manager.discard_work_dir(work_dir)

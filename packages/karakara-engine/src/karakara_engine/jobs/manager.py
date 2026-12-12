@@ -40,6 +40,23 @@ class JobQueueFull(RuntimeError):
     """queued + running 的 job 已达到上限。"""
 
 
+class CapacityReservation:
+    """上传阶段的容量预留；成功提交后 ``transfer()``，失败则 ``release()``。"""
+
+    def __init__(self, manager: JobManager) -> None:
+        self._manager = manager
+        self._done = False
+
+    def release(self) -> None:
+        if self._done:
+            return
+        self._done = True
+        self._manager.release_reserved()
+
+    def transfer(self) -> None:
+        self._done = True
+
+
 class JobRunner(Protocol):
     """manager 只要求 runner 同步跑完一个 job 或抛异常。"""
 
@@ -76,8 +93,27 @@ class JobManager:
         self._temp_dir.mkdir(parents=True, exist_ok=True)
         self._jobs: dict[str, Job] = {}
         self._lock = threading.Lock()
+        # 上传阶段的预留槽位：请求体落盘可能持续很久，不能等 submit 时才计数。
+        self._in_flight = 0
 
     # -- 提交 -------------------------------------------------------------
+
+    def reserve_capacity(self) -> CapacityReservation:
+        """在读取上传前预留一个容量槽位。
+
+        Returns:
+            必须 ``release()`` 或随成功提交 ``transfer()`` 的预留对象。
+        """
+        with self._lock:
+            self._cleanup_locked()
+            self._ensure_capacity_locked()
+            self._in_flight += 1
+        return CapacityReservation(self)
+
+    def release_reserved(self) -> None:
+        """归还一个上传预留槽位（重复调用安全）。"""
+        with self._lock:
+            self._in_flight = max(0, self._in_flight - 1)
 
     def new_work_dir(self) -> tuple[str, Path]:
         """生成 job_id 与独立临时目录；目录已创建。"""
@@ -86,16 +122,6 @@ class JobManager:
         work_dir.mkdir(parents=True, exist_ok=False)
         return job_id, work_dir
 
-    def ensure_capacity(self) -> None:
-        """在接收上传前先快速检查一次队列上限。
-
-        Raises:
-            JobQueueFull: queued + running 已达 ``max_active_jobs``。
-        """
-        with self._lock:
-            self._cleanup_locked()
-            self._ensure_capacity_locked()
-
     def submit(
         self,
         *,
@@ -103,15 +129,20 @@ class JobManager:
         work_dir: Path,
         payload: AlignJobInput,
         kind: str = "align",
+        reserved: bool = False,
     ) -> JobState:
         """登记 job 并立即返回 queued 状态；真正执行在后台线程。
+
+        ``reserved`` 表示调用方已经通过 :meth:`reserve_capacity` 占了一个槽位，
+        提交成功后由这里归还预留计数。
 
         Raises:
             JobQueueFull: 并发队列已满。
         """
         with self._lock:
-            self._cleanup_locked()
-            self._ensure_capacity_locked()
+            if not reserved:
+                self._cleanup_locked()
+                self._ensure_capacity_locked()
             job = Job(
                 job_id=job_id,
                 kind=kind,
@@ -120,12 +151,18 @@ class JobManager:
             )
             self._jobs[job_id] = job
             state = self._state_locked(job)
-            threading.Thread(
-                target=self._execute,
-                args=(job,),
-                name=f"karakara-job-{job_id[:8]}",
-                daemon=True,
-            ).start()
+            try:
+                threading.Thread(
+                    target=self._execute,
+                    args=(job,),
+                    name=f"karakara-job-{job_id[:8]}",
+                    daemon=True,
+                ).start()
+            except Exception:
+                self._jobs.pop(job_id, None)
+                raise
+            if reserved:
+                self._in_flight = max(0, self._in_flight - 1)
             return state
 
     def discard_work_dir(self, work_dir: Path) -> None:
@@ -209,7 +246,7 @@ class JobManager:
         )
 
     def _ensure_capacity_locked(self) -> None:
-        if self._active_locked() >= self._max_active_jobs:
+        if self._active_locked() + self._in_flight >= self._max_active_jobs:
             raise JobQueueFull(
                 f"engine 的并发队列已满（{self._max_active_jobs} 个 queued/running job）"
             )
