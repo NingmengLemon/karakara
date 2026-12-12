@@ -462,7 +462,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - 并发 1；worker 超时/取消；日志与请求 ID。
 - `TestClient` + OpenAPI 快照；E2E：sample 的 separate -> analyze -> align。
 
-### 阶段 5：app 接 aligner
+### 阶段 5：app 接 aligner（进程内 core 已接，engine 未接）
 
 - app 接计算层：engine 客户端或进程内 core；分离、分析、对齐、进度、取消。
 - aligner 先行：逐字初稿、逐行报告、应用/撤销。
