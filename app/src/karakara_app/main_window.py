@@ -181,13 +181,13 @@ class MainWindow(QMainWindow):
     # ----------------------------------------------------------------- actions
     def _action(
         self,
-        text: str,
+        key: str,
         *,
         shortcut: str | None = None,
         slot: Callable[[], object] | None = None,
         checkable: bool = False,
     ) -> QAction:
-        action = QAction(tr(text), self)
+        action = QAction(tr(key), self)
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
         if checkable:
@@ -198,104 +198,112 @@ class MainWindow(QMainWindow):
 
     def _build_actions(self) -> None:
         self.action_open_project = self._action(
-            "Open Project...", shortcut="Ctrl+O", slot=self.open_project
+            "action.open_project", shortcut="Ctrl+O", slot=self.open_project
         )
         self.action_open_audio = self._action(
-            "Open Audio...", shortcut="Ctrl+Shift+A", slot=self.open_audio
+            "action.import_audio", shortcut="Ctrl+Shift+A", slot=self.open_audio
         )
         self.action_open_reference = self._action(
-            "Add Reference Audio...", slot=self.open_reference_audio
+            "action.import_reference_audio", slot=self.open_reference_audio
         )
         self.action_open_lyrics = self._action(
-            "Open LRC...", shortcut="Ctrl+Shift+L", slot=self.open_lyrics
+            "action.import_lyrics", shortcut="Ctrl+Shift+L", slot=self.open_lyrics
         )
         self.action_save_project = self._action(
-            "Save Project", shortcut="Ctrl+S", slot=self.save_project
+            "action.save_project", shortcut="Ctrl+S", slot=self.save_project
         )
         self.action_save_project_as = self._action(
-            "Save Project As...", shortcut="Ctrl+Shift+S", slot=self.save_project_as
+            "action.save_project_as", shortcut="Ctrl+Shift+S", slot=self.save_project_as
         )
         self.action_export_lrc = self._action(
-            "Export LRC...", shortcut="Ctrl+E", slot=self.export_lrc
+            "action.export_lrc", shortcut="Ctrl+E", slot=self.export_lrc
         )
         self.action_export_all_lrc = self._action(
-            "Export All Lyric Tracks...", slot=self.export_all_lrc
+            "action.export_all_lrc", slot=self.export_all_lrc
         )
-        self.action_quit = self._action("Quit", shortcut="Ctrl+Q", slot=self.close)
-        self.action_undo = self._action("Undo", shortcut="Ctrl+Z", slot=self.undo)
-        self.action_redo = self._action("Redo", shortcut="Ctrl+Shift+Z", slot=self.redo)
+        self.action_quit = self._action(
+            "action.quit", shortcut="Ctrl+Q", slot=self.close
+        )
+        self.action_undo = self._action(
+            "action.undo", shortcut="Ctrl+Z", slot=self.undo
+        )
+        self.action_redo = self._action(
+            "action.redo", shortcut="Ctrl+Shift+Z", slot=self.redo
+        )
         self.action_add_lyric_track = self._action(
-            "Add Lyric Track", slot=self.add_lyric_track
+            "action.add_lyric_track", slot=self.add_lyric_track
         )
         self.action_remove_lyric_track = self._action(
-            "Remove Track", slot=self.remove_active_track
+            "action.remove_track", slot=self.remove_active_track
         )
         self.action_move_track_up = self._action(
-            "Move Track Up",
+            "action.move_track_up",
             shortcut="Ctrl+Alt+Up",
             slot=lambda: self.move_active_track(-1),
         )
         self.action_move_track_down = self._action(
-            "Move Track Down",
+            "action.move_track_down",
             shortcut="Ctrl+Alt+Down",
             slot=lambda: self.move_active_track(1),
         )
         self.action_track_properties = self._action(
-            "Track Properties...",
+            "action.track_properties",
             shortcut="Ctrl+Alt+P",
             slot=self.edit_track_properties,
         )
-        self.action_play = self._action("Play", shortcut="Space", slot=self.toggle_play)
-        self.action_stop = self._action("Stop", slot=self.stop)
+        self.action_play = self._action(
+            "action.play", shortcut="Space", slot=self.toggle_play
+        )
+        self.action_stop = self._action("action.stop", slot=self.stop)
         self.action_fit = self._action(
-            "Fit", shortcut="F", slot=self.timeline.fit_to_project
+            "action.fit", shortcut="F", slot=self.timeline.fit_to_project
         )
         self.action_set_start = self._action(
-            "Set Start", shortcut="T", slot=self._set_start
+            "action.set_start", shortcut="T", slot=self._set_start
         )
         self.action_set_end = self._action(
-            "Set End", shortcut="Shift+T", slot=self._set_end
+            "action.set_end", shortcut="Shift+T", slot=self._set_end
         )
-        self.action_lock = self._action("Lock", slot=self.toggle_lock)
+        self.action_lock = self._action("action.lock", slot=self.toggle_lock)
         self.action_split_line_words = self._action(
-            "Split Line into Words",
+            "action.split_line_words",
             shortcut="Ctrl+Alt+W",
             slot=self.split_selected_line_into_words,
         )
         self.action_split_word = self._action(
-            "Split Word",
+            "action.split_word",
             shortcut="Ctrl+Alt+Return",
             slot=self.split_selected_word,
         )
         self.action_merge_word = self._action(
-            "Merge Word",
+            "action.merge_word",
             shortcut="Ctrl+Alt+M",
             slot=self.merge_selected_word,
         )
         self.action_delete_word = self._action(
-            "Delete Word",
+            "action.delete_word",
             shortcut="Ctrl+Delete",
             slot=self.delete_selected_word,
         )
         self.action_edit_word = self._action(
-            "Edit Word Text...",
+            "action.edit_word",
             shortcut="F2",
             slot=self.edit_selected_word_text,
         )
         self.action_align = self._action(
-            "Align All...", shortcut="Ctrl+Return", slot=self.open_align_dialog
+            "action.align_all", shortcut="Ctrl+Return", slot=self.open_align_dialog
         )
         self.action_align_selected = self._action(
-            "Align Selected...",
+            "action.align_selected",
             shortcut="Ctrl+Shift+Return",
             slot=self.align_selected,
         )
         self.action_report = self._action(
-            "Show Last Report...", shortcut="Ctrl+R", slot=self.show_last_report
+            "action.show_report", shortcut="Ctrl+R", slot=self.show_last_report
         )
         self.action_report.setEnabled(False)
 
-        file_menu = self.menuBar().addMenu(tr("&File"))
+        file_menu = self.menuBar().addMenu(tr("menu.file"))
         file_menu.addAction(self.action_open_project)
         file_menu.addAction(self.action_open_audio)
         file_menu.addAction(self.action_open_lyrics)
@@ -307,11 +315,11 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.action_quit)
 
-        edit_menu = self.menuBar().addMenu(tr("&Edit"))
+        edit_menu = self.menuBar().addMenu(tr("menu.edit"))
         edit_menu.addAction(self.action_undo)
         edit_menu.addAction(self.action_redo)
 
-        track_menu = self.menuBar().addMenu(tr("&Track"))
+        track_menu = self.menuBar().addMenu(tr("menu.track"))
         track_menu.addAction(self.action_open_reference)
         track_menu.addSeparator()
         track_menu.addAction(self.action_add_lyric_track)
@@ -322,7 +330,7 @@ class MainWindow(QMainWindow):
         track_menu.addSeparator()
         track_menu.addAction(self.action_track_properties)
 
-        timing_menu = self.menuBar().addMenu(tr("&Timing"))
+        timing_menu = self.menuBar().addMenu(tr("menu.timing"))
         timing_menu.addAction(self.action_align)
         timing_menu.addAction(self.action_align_selected)
         timing_menu.addAction(self.action_report)
@@ -330,14 +338,14 @@ class MainWindow(QMainWindow):
         timing_menu.addAction(self.action_set_start)
         timing_menu.addAction(self.action_set_end)
         timing_menu.addAction(self.action_lock)
-        word_menu = timing_menu.addMenu(tr("Word"))
+        word_menu = timing_menu.addMenu(tr("menu.word"))
         word_menu.addAction(self.action_split_line_words)
         word_menu.addAction(self.action_split_word)
         word_menu.addAction(self.action_merge_word)
         word_menu.addAction(self.action_delete_word)
         word_menu.addAction(self.action_edit_word)
 
-        view_menu = self.menuBar().addMenu(tr("&View"))
+        view_menu = self.menuBar().addMenu(tr("menu.view"))
         view_menu.addAction(self.action_fit)
 
     def _set_start(self) -> None:
@@ -347,7 +355,7 @@ class MainWindow(QMainWindow):
         self.set_boundary("end_ms")
 
     def _build_ui(self) -> None:
-        toolbar = QToolBar(tr("Transport"), self)
+        toolbar = QToolBar(tr("ui.transport"), self)
         toolbar.setMovable(False)
         toolbar.addAction(self.action_play)
         toolbar.addAction(self.action_stop)
@@ -356,7 +364,7 @@ class MainWindow(QMainWindow):
         self.time_label.setMinimumWidth(190)
         toolbar.addWidget(self.time_label)
         toolbar.addSeparator()
-        toolbar.addWidget(QLabel(tr("Output")))
+        toolbar.addWidget(QLabel(tr("ui.output")))
         self.output_combo = QComboBox()
         self.output_combo.setMinimumWidth(220)
         self.output_combo.setToolTip("Audio output device")
@@ -388,7 +396,7 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.splitter)
         self.resize(1_500, 900)
 
-        self.statusBar().showMessage("Open an audio file and an LRC to start.")
+        self.statusBar().showMessage(tr("ui.hint_start"))
 
     def _populate_output_devices(self) -> None:
         try:
@@ -448,10 +456,10 @@ class MainWindow(QMainWindow):
         panel.setMinimumWidth(280)
         panel.setMaximumWidth(360)
         layout = QVBoxLayout(panel)
-        title = QLabel(tr("Inspector"))
+        title = QLabel(tr("ui.inspector"))
         title.setStyleSheet("font-weight: 600; font-size: 14px;")
         layout.addWidget(title)
-        self.inspector_line = QLabel(tr("No line selected"))
+        self.inspector_line = QLabel(tr("ui.no_line_selected"))
         self.inspector_line.setWordWrap(True)
         layout.addWidget(self.inspector_line)
         self.inspector_time = QLabel("")
@@ -459,8 +467,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.inspector_time)
 
         row = QHBoxLayout()
-        self.btn_start = QPushButton(tr("Set Start"))
-        self.btn_end = QPushButton(tr("Set End"))
+        self.btn_start = QPushButton(tr("action.set_start"))
+        self.btn_end = QPushButton(tr("action.set_end"))
         row.addWidget(self.btn_start)
         row.addWidget(self.btn_end)
         layout.addLayout(row)
@@ -468,24 +476,24 @@ class MainWindow(QMainWindow):
         row2 = QHBoxLayout()
         self.btn_minus = QPushButton("-10ms")
         self.btn_plus = QPushButton("+10ms")
-        self.btn_lock = QPushButton(tr("Lock"))
+        self.btn_lock = QPushButton(tr("action.lock"))
         row2.addWidget(self.btn_minus)
         row2.addWidget(self.btn_plus)
         row2.addWidget(self.btn_lock)
         layout.addLayout(row2)
 
         word_row = QHBoxLayout()
-        self.btn_split = QPushButton(tr("Split"))
-        self.btn_merge = QPushButton(tr("Merge"))
-        self.btn_delete = QPushButton(tr("Delete"))
+        self.btn_split = QPushButton(tr("action.split"))
+        self.btn_merge = QPushButton(tr("action.merge"))
+        self.btn_delete = QPushButton(tr("action.delete"))
         word_row.addWidget(self.btn_split)
         word_row.addWidget(self.btn_merge)
         word_row.addWidget(self.btn_delete)
         layout.addLayout(word_row)
-        self.btn_edit = QPushButton(tr("Edit Text..."))
+        self.btn_edit = QPushButton(tr("action.edit_text"))
         layout.addWidget(self.btn_edit)
 
-        words_title = QLabel(tr("Words"))
+        words_title = QLabel(tr("ui.words"))
         words_title.setStyleSheet(f"color: {MUTED}; margin-top: 8px;")
         layout.addWidget(words_title)
         self.word_list = QListWidget()
@@ -538,9 +546,9 @@ class MainWindow(QMainWindow):
         if self.player.is_playing:
             self.timeline.set_playhead(self.player.position_ms(), ensure_visible=True)
             self._update_time()
-            self.action_play.setText(tr("Pause"))
+            self.action_play.setText(tr("action.pause"))
         else:
-            self.action_play.setText(tr("Play"))
+            self.action_play.setText(tr("action.play"))
         self.preview.set_position(self.timeline.playhead_ms)
 
     def _selection_changed(self, selection: Selection | None) -> None:
@@ -559,7 +567,7 @@ class MainWindow(QMainWindow):
         word = self.timeline.selected_word()
         target: LyricLine | Word | None = word if word is not None else line
         if target is None:
-            self.inspector_line.setText(tr("No line selected"))
+            self.inspector_line.setText(tr("ui.no_line_selected"))
             self.inspector_time.setText("")
             self.word_list.clear()
             for button in (
@@ -696,7 +704,10 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard():
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open Project", str(Path.cwd()), "karakara project (*.json)"
+            self,
+            tr("dialog.open_project"),
+            str(Path.cwd()),
+            "karakara project (*.json)",
         )
         if not path:
             return
@@ -706,7 +717,7 @@ class MainWindow(QMainWindow):
         try:
             project = Project.load(path)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Open Project", str(exc))
+            QMessageBox.critical(self, tr("dialog.open_project"), str(exc))
             return
         self.project = project
         self.project_path = project.path
@@ -743,7 +754,7 @@ class MainWindow(QMainWindow):
         # 打开音频不会清掉歌词；即使歌词有未保存修改，也不该在这里打断。
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Open Audio",
+            tr("dialog.import_audio"),
             str(Path.cwd()),
             "Audio (*.wav *.flac *.mp3 *.ogg);;All files (*)",
         )
@@ -752,12 +763,12 @@ class MainWindow(QMainWindow):
         try:
             self._load_audio_path(Path(path))
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Open Audio", str(exc))
+            QMessageBox.critical(self, tr("dialog.import_audio"), str(exc))
 
     def open_reference_audio(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Add Reference Audio",
+            tr("dialog.import_reference_audio"),
             str(Path.cwd()),
             "Audio (*.wav *.flac *.mp3 *.ogg);;All files (*)",
         )
@@ -766,7 +777,7 @@ class MainWindow(QMainWindow):
         try:
             audio = load_audio(path)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Add Reference Audio", str(exc))
+            QMessageBox.critical(self, tr("dialog.import_reference_audio"), str(exc))
             return
         track = AudioTrack(
             id=new_id("audio"),
@@ -840,14 +851,17 @@ class MainWindow(QMainWindow):
         if not self._confirm_lyrics_discard():
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, "Open LRC", str(Path.cwd()), "LRC (*.lrc);;All files (*)"
+            self,
+            tr("dialog.import_lyrics"),
+            str(Path.cwd()),
+            "Lyrics (*.lrc *.srt *.vtt);;All files (*)",
         )
         if not path:
             return
         try:
             self.load_lyrics_path(path)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Open LRC", str(exc))
+            QMessageBox.critical(self, tr("dialog.import_lyrics"), str(exc))
 
     def _active_lyric_track(self) -> tuple[int, LyricTrack]:
         active_id = self.timeline.active_track_id
@@ -869,7 +883,7 @@ class MainWindow(QMainWindow):
         if target is None:
             target = self.timeline.active_track
         if target is None:
-            self.statusBar().showMessage("Select a track first.")
+            self.statusBar().showMessage(tr("status.select_track"))
             return
         kind, index = target
         tracks = (
@@ -884,7 +898,7 @@ class MainWindow(QMainWindow):
                     break
         if track is None:
             if not 0 <= index < len(tracks):
-                self.statusBar().showMessage("Track is no longer present.")
+                self.statusBar().showMessage(tr("status.track_missing"))
                 return
             track = tracks[index]
         dialog = TrackPropertiesDialog(kind, track, index, self)
@@ -934,7 +948,7 @@ class MainWindow(QMainWindow):
 
     def remove_active_lyric_track(self) -> None:
         if len(self.project.lyric_tracks) <= 1:
-            self.statusBar().showMessage("Keep at least one lyric track.")
+            self.statusBar().showMessage(tr("status.keep_one_lyric_track"))
             return
         index, track = self._active_lyric_track()
         command = RemoveLyricTrackCommand(track, index)
@@ -963,7 +977,7 @@ class MainWindow(QMainWindow):
             self.timeline.refresh()
             self.timeline.select_track(kind, new_index)
             self._project_edited()
-            self.statusBar().showMessage("Moved track")
+            self.statusBar().showMessage(tr("status.moved_track"))
 
     def load_lyrics_path(self, path: str | Path) -> None:
         target = Path(path)
@@ -995,7 +1009,7 @@ class MainWindow(QMainWindow):
         try:
             self.project.save(self.project_path)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Save Project", str(exc))
+            QMessageBox.critical(self, "action.save_project", str(exc))
             return False
         self.history.mark_saved()
         self._lyrics_dirty = False
@@ -1006,7 +1020,7 @@ class MainWindow(QMainWindow):
     def save_project_as(self) -> bool:
         path, _ = QFileDialog.getSaveFileName(
             self,
-            "Save Project As",
+            tr("dialog.save_project_as"),
             str(self.project_path or Path.cwd() / "project.json"),
             "karakara project (*.json)",
         )
@@ -1016,7 +1030,7 @@ class MainWindow(QMainWindow):
         try:
             self.project.save(target)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Save Project", str(exc))
+            QMessageBox.critical(self, "action.save_project", str(exc))
             return False
         self.project_path = target
         self.history.mark_saved()
@@ -1027,7 +1041,10 @@ class MainWindow(QMainWindow):
 
     def export_lrc(self) -> None:
         path, _ = QFileDialog.getSaveFileName(
-            self, "Export LRC", str(Path.cwd() / "lyrics.kara.lrc"), "LRC (*.lrc)"
+            self,
+            tr("dialog.export_lrc"),
+            str(Path.cwd() / "lyrics.kara.lrc"),
+            "LRC (*.lrc)",
         )
         if not path:
             return
@@ -1035,33 +1052,33 @@ class MainWindow(QMainWindow):
         try:
             write_lrc(self.project, path, track_id=track.id)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Export LRC", str(exc))
+            QMessageBox.critical(self, tr("dialog.export_lrc"), str(exc))
             return
         self.statusBar().showMessage(f"Exported {Path(path).name}")
 
     def export_all_lrc(self) -> None:
         directory = QFileDialog.getExistingDirectory(
-            self, "Export All Lyric Tracks", str(Path.cwd())
+            self, tr("dialog.export_all"), str(Path.cwd())
         )
         if not directory:
             return
         try:
             written = export_lyric_tracks(self.project, directory)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Export All Lyric Tracks", str(exc))
+            QMessageBox.critical(self, tr("dialog.export_all"), str(exc))
             return
         self.statusBar().showMessage(f"Exported {len(written)} lyric track files")
 
     # ---------------------------------------------------------------- transport
     def toggle_play(self) -> None:
         if self.audio is None:
-            self.statusBar().showMessage("Open audio first.")
+            self.statusBar().showMessage(tr("ui.import_audio_first"))
             return
         if not self.player.available:
             self.statusBar().showMessage(f"Playback unavailable: {self.player.error}")
             return
         playing = self.player.toggle()
-        self.action_play.setText(tr("Pause") if playing else tr("Play"))
+        self.action_play.setText(tr("action.pause") if playing else tr("action.play"))
 
     def stop(self) -> None:
         self.player.pause()
@@ -1093,14 +1110,14 @@ class MainWindow(QMainWindow):
     def align_selected(self) -> None:
         line = self.timeline.selected_line()
         if line is None:
-            self.statusBar().showMessage("Select a line first.")
+            self.statusBar().showMessage(tr("ui.select_line_first"))
             return
         if self._line_is_locked(line):
-            self.statusBar().showMessage("The selected line is locked.")
+            self.statusBar().showMessage(tr("status.line_locked"))
             return
         found = self.project.find_line(line.id)
         if found is None:
-            self.statusBar().showMessage("The selected line is no longer present.")
+            self.statusBar().showMessage(tr("status.line_missing"))
             return
         track, _line = found
         self.timeline.select_track("lyric", self.project.lyric_tracks.index(track))
@@ -1109,19 +1126,19 @@ class MainWindow(QMainWindow):
 
     def open_align_dialog(self, only_lines: tuple[int, ...] | None = None) -> None:
         if self._align_thread is not None:
-            self.statusBar().showMessage("Alignment is already running.")
+            self.statusBar().showMessage(tr("status.alignment_running"))
             return
         if self.audio is None or not self.project.audio_tracks:
-            self.statusBar().showMessage("Open audio first.")
+            self.statusBar().showMessage(tr("ui.import_audio_first"))
             return
         if not self.project.iter_lines():
-            self.statusBar().showMessage("Import lyrics first.")
+            self.statusBar().showMessage(tr("status.import_lyrics_first"))
             return
         _index, track = self._active_lyric_track()
         if only_lines is None:
             only_lines = self._alignable_line_indices(track)
             if not only_lines:
-                self.statusBar().showMessage("All lines are locked.")
+                self.statusBar().showMessage(tr("status.all_lines_locked"))
                 return
         dialog = AlignDialog(self, self._last_align_settings)
         if not dialog.exec():
@@ -1134,7 +1151,7 @@ class MainWindow(QMainWindow):
         try:
             lyrics = project_to_lyrics(self.project, track_id=track.id)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "Align", str(exc))
+            QMessageBox.critical(self, tr("dialog.align"), str(exc))
             return
         self._start_align(self.audio.path, lyrics, settings)
 
@@ -1220,7 +1237,7 @@ class MainWindow(QMainWindow):
 
     def show_last_report(self) -> None:
         if self.last_report is None:
-            self.statusBar().showMessage("No alignment report yet.")
+            self.statusBar().showMessage(tr("status.no_report"))
             return
         dialog = ReportDialog(self.last_report, self)
         dialog.line_selected.connect(
@@ -1243,10 +1260,10 @@ class MainWindow(QMainWindow):
 
     def _on_align_failed(self, failure: object) -> None:
         self._close_align_progress()
-        self.statusBar().showMessage("Alignment failed")
+        self.statusBar().showMessage(tr("status.alignment_failed"))
         message = failure.message if isinstance(failure, AlignFailure) else str(failure)
         report = failure.report if isinstance(failure, AlignFailure) else None
-        QMessageBox.critical(self, "Alignment failed", message)
+        QMessageBox.critical(self, tr("dialog.alignment_failed"), message)
         if report is not None:
             ReportDialog(report, self).exec()
 
@@ -1281,12 +1298,12 @@ class MainWindow(QMainWindow):
     def set_boundary(self, field: Literal["start_ms", "end_ms"]) -> None:
         target = self._selected_target()
         if target is None:
-            self.statusBar().showMessage("Select a line or word first.")
+            self.statusBar().showMessage(tr("status.select_line_or_word"))
             return
         line, word = target
         item: LyricLine | Word = word if word is not None else line
         if item.locked:
-            self.statusBar().showMessage("Target is locked.")
+            self.statusBar().showMessage(tr("ui.target_locked"))
             return
         old_ms = item.start_ms if field == "start_ms" else item.end_ms
         new_ms = self.timeline.playhead_ms
@@ -1299,7 +1316,7 @@ class MainWindow(QMainWindow):
             and field == "start_ms"
             and self._line_start_taken(line, new_ms)
         ):
-            self.statusBar().showMessage("Another line already starts here.")
+            self.statusBar().showMessage(tr("status.duplicate_line_start"))
             return
         if word is None:
             command = SetLineBoundaryCommand(
@@ -1324,7 +1341,7 @@ class MainWindow(QMainWindow):
         applied_delta = new_start - old_start
         new_end = max(new_start + 1.0, old_end + applied_delta)
         if word is None and self._line_start_taken(line, new_start):
-            self.statusBar().showMessage("Another line already starts here.")
+            self.statusBar().showMessage(tr("status.duplicate_line_start"))
             return
         if word is None:
             command = ShiftLineCommand(line.id, old_start, old_end, new_start, new_end)
@@ -1360,17 +1377,17 @@ class MainWindow(QMainWindow):
     def split_selected_line_into_words(self) -> None:
         line = self.timeline.selected_line()
         if line is None:
-            self.statusBar().showMessage("Select a line first.")
+            self.statusBar().showMessage(tr("ui.select_line_first"))
             return
         if line.locked:
-            self.statusBar().showMessage("Target is locked.")
+            self.statusBar().showMessage(tr("ui.target_locked"))
             return
         if line.words:
-            self.statusBar().showMessage("Line already has word timings.")
+            self.statusBar().showMessage(tr("status.line_has_words"))
             return
         words = split_line_into_words(line)
         if not words:
-            self.statusBar().showMessage("Line has no text to split.")
+            self.statusBar().showMessage(tr("status.line_no_text"))
             return
         command = ReplaceWordsCommand(
             line.id, copy.deepcopy(line.words), words, "按文本拆行"
@@ -1383,15 +1400,15 @@ class MainWindow(QMainWindow):
     def split_selected_word(self) -> None:
         context = self._selected_word_context()
         if context is None:
-            self.statusBar().showMessage("Select a word first.")
+            self.statusBar().showMessage(tr("status.select_word"))
             return
         line, word, index = context
         if line.locked or word.locked:
-            self.statusBar().showMessage("Target is locked.")
+            self.statusBar().showMessage(tr("ui.target_locked"))
             return
         parts = split_word(word, self.timeline.playhead_ms)
         if parts is None:
-            self.statusBar().showMessage("Place the playhead inside a non-empty word.")
+            self.statusBar().showMessage(tr("status.playhead_in_word"))
             return
         old_words = copy.deepcopy(line.words)
         new_words = list(line.words)
@@ -1400,25 +1417,25 @@ class MainWindow(QMainWindow):
         if self.history.execute(command, self.project):
             self._project_edited()
             self.timeline.select_word(line.id, parts[1].id)
-            self.statusBar().showMessage("Split word")
+            self.statusBar().showMessage(tr("status.split_word"))
 
     def merge_selected_word(self) -> None:
         context = self._selected_word_context()
         if context is None:
-            self.statusBar().showMessage("Select a word first.")
+            self.statusBar().showMessage(tr("status.select_word"))
             return
         line, word, index = context
         if line.locked or word.locked:
-            self.statusBar().showMessage("Target is locked.")
+            self.statusBar().showMessage(tr("ui.target_locked"))
             return
         if len(line.words) < 2:
-            self.statusBar().showMessage("The line has only one word.")
+            self.statusBar().showMessage(tr("status.line_one_word"))
             return
         left_index = index if index + 1 < len(line.words) else index - 1
         right_index = left_index + 1
         left, right = line.words[left_index], line.words[right_index]
         if left.locked or right.locked:
-            self.statusBar().showMessage("Target is locked.")
+            self.statusBar().showMessage(tr("ui.target_locked"))
             return
         merged = merge_words(left, right)
         old_words = copy.deepcopy(line.words)
@@ -1428,16 +1445,16 @@ class MainWindow(QMainWindow):
         if self.history.execute(command, self.project):
             self._project_edited()
             self.timeline.select_word(line.id, merged.id)
-            self.statusBar().showMessage("Merged word")
+            self.statusBar().showMessage(tr("status.merged_word"))
 
     def delete_selected_word(self) -> None:
         context = self._selected_word_context()
         if context is None:
-            self.statusBar().showMessage("Select a word first.")
+            self.statusBar().showMessage(tr("status.select_word"))
             return
         line, word, index = context
         if line.locked or word.locked:
-            self.statusBar().showMessage("Target is locked.")
+            self.statusBar().showMessage(tr("ui.target_locked"))
             return
         old_words = copy.deepcopy(line.words)
         new_words = list(line.words)
@@ -1455,16 +1472,16 @@ class MainWindow(QMainWindow):
                 "Deleted the last word; line is now line-level."
             )
             return
-        self.statusBar().showMessage("Deleted word")
+        self.statusBar().showMessage(tr("status.deleted_word"))
 
     def edit_selected_word_text(self) -> None:
         context = self._selected_word_context()
         if context is None:
-            self.statusBar().showMessage("Select a word first.")
+            self.statusBar().showMessage(tr("status.select_word"))
             return
         line, word, _index = context
         if line.locked or word.locked:
-            self.statusBar().showMessage("Target is locked.")
+            self.statusBar().showMessage(tr("ui.target_locked"))
             return
         text, accepted = QInputDialog.getText(
             self, "Edit Word Text", "Word text:", text=word.text
@@ -1480,7 +1497,7 @@ class MainWindow(QMainWindow):
         if self.history.execute(command, self.project):
             self._project_edited()
             self.timeline.select_word(line.id, word.id)
-            self.statusBar().showMessage("Edited word text")
+            self.statusBar().showMessage(tr("status.edited_word"))
 
     def undo(self) -> None:
         command = self.history.next_undo()

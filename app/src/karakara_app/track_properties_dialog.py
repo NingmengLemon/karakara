@@ -35,20 +35,20 @@ class TrackPropertiesDialog(QDialog):
         self.track = track
         self._picked_color = False
         self._default_color = track.color or default_track_color(kind, index)
-        self.setWindowTitle(tr("Track Properties"))
+        self.setWindowTitle(tr("track.title"))
         self.setMinimumWidth(360)
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
         self.name_edit = QLineEdit(track.name)
-        form.addRow(tr("Name"), self.name_edit)
+        form.addRow(tr("track.name"), self.name_edit)
 
         self.color = self._default_color
 
-        self.color_button = QPushButton(tr("Color"))
+        self.color_button = QPushButton(tr("track.color"))
         self._update_color_button()
         self.color_button.clicked.connect(self._pick_color)
-        form.addRow(tr("Color"), self.color_button)
+        form.addRow(tr("track.color"), self.color_button)
 
         self.gain_spin: QDoubleSpinBox | None = None
         self.offset_spin: QDoubleSpinBox | None = None
@@ -59,22 +59,22 @@ class TrackPropertiesDialog(QDialog):
             self.gain_spin.setRange(0.0, 2.0)
             self.gain_spin.setSingleStep(0.1)
             self.gain_spin.setValue(track.gain)
-            form.addRow(tr("Gain"), self.gain_spin)
+            form.addRow(tr("track.gain"), self.gain_spin)
             self.offset_spin = QDoubleSpinBox()
             self.offset_spin.setRange(-60_000, 60_000)
             self.offset_spin.setSingleStep(10.0)
             self.offset_spin.setSuffix(" ms")
             self.offset_spin.setValue(track.offset_ms)
-            form.addRow(tr("Offset"), self.offset_spin)
+            form.addRow(tr("track.offset"), self.offset_spin)
         if kind == "lyric" and isinstance(track, LyricTrack):
             self.singer_edit = QLineEdit(track.singer)
-            form.addRow(tr("Singer"), self.singer_edit)
+            form.addRow(tr("track.singer"), self.singer_edit)
             self.language_combo = QComboBox()
             self.language_combo.addItems(LANGUAGES)
             if track.language not in LANGUAGES:
                 self.language_combo.addItem(track.language)
             self.language_combo.setCurrentText(track.language)
-            form.addRow(tr("Language"), self.language_combo)
+            form.addRow(tr("track.language"), self.language_combo)
 
         layout.addLayout(form)
         buttons = QDialogButtonBox(
@@ -91,7 +91,7 @@ class TrackPropertiesDialog(QDialog):
         self.color_button.setText(self.color)
 
     def _pick_color(self) -> None:
-        color = QColorDialog.getColor(QColor(self.color), self, tr("Color"))
+        color = QColorDialog.getColor(QColor(self.color), self, tr("track.color"))
         if color.isValid():
             self.color = color.name()
             self._picked_color = True
