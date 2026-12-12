@@ -618,6 +618,22 @@ def test_all_empty_alignments_raise_no_word_timing_with_report() -> None:
     assert not report.succeeded
 
 
+def test_last_line_ending_at_audio_end_is_still_aligned() -> None:
+    """下一行起点正好等于音频末尾时，上一行仍是合法区间，不能整行跳过。"""
+    audio = np.ones((2, 10), dtype=np.float32)
+    service, aligner, _separator = _service(audio, lambda text: _words((text, 0, 100)))
+
+    result = service.align(
+        "ignored.wav",
+        Lyrics.loads("[00:00.000]first\n[00:01.000]second"),
+        options=_options(),
+    )
+
+    assert [item.status for item in result.report.lines] == ["aligned", "skipped"]
+    assert result.report.lines[1].reason == "out-of-bounds"
+    assert aligner.received_texts == ["first"]
+
+
 def test_all_lines_out_of_bounds_raise_no_word_timing_with_report() -> None:
     audio = np.ones((2, 10), dtype=np.float32)
     service, aligner, _separator = _service(audio, lambda text: _words((text, 0, 100)))

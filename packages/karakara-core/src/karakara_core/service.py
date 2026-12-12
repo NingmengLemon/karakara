@@ -509,16 +509,7 @@ class KaraokeService:
             alignable += 1
             start, end = _line_sample_range(working_lyrics, index, sample_rate)
             logger.info(f"aligning line {index}: sample_point[{start}, {end}] {text!r}")
-            if end is not None and start > end:
-                logger.warning(
-                    f"Line {index}: invalid audio segment: "
-                    f"[{start}, {end}], preserving original"
-                )
-                output = _preserved_line(line)
-                result.append(output)
-                finish_line(index, text, output, "skipped", "invalid-segment")
-                continue
-            if (end is not None and end >= total_samples) or start >= total_samples:
+            if start >= total_samples:
                 logger.warning(
                     f"Line {index}: audio segment out of bounds: [{start}, {end}] "
                     f"(total samples: {total_samples}), preserving original"
@@ -527,6 +518,18 @@ class KaraokeService:
                 result.append(output)
                 finish_line(index, text, output, "skipped", "out-of-bounds")
                 continue
+            if end is not None:
+                if end <= start:
+                    logger.warning(
+                        f"Line {index}: invalid audio segment: "
+                        f"[{start}, {end}], preserving original"
+                    )
+                    output = _preserved_line(line)
+                    result.append(output)
+                    finish_line(index, text, output, "skipped", "invalid-segment")
+                    continue
+                # 行尾正好等于音频末尾是合法区间；超过时夹到最后采样，不能整行跳过。
+                end = min(end, total_samples)
 
             segment_end = end if end is not None else total_samples
             trimmed = False
