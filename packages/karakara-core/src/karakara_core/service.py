@@ -645,7 +645,7 @@ class KaraokeService:
                 alignable=alignable,
                 word_timed=word_timed,
             )
-        except RuntimeError as exc:
+        except NoWordTimingError as exc:
             message = str(exc)
             raise NoWordTimingError(message, report=snapshot(message)) from exc
 

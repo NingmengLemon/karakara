@@ -19,7 +19,7 @@ from karakara_core.aligner.postprocess import (
 )
 from karakara_core.cancel import CancelToken
 from karakara_core.debug import AudioDumper
-from karakara_core.errors import Cancelled
+from karakara_core.errors import Cancelled, NoWordTimingError
 from karakara_core.offset import (
     DEFAULT_ANCHOR_TOLERANCE_MS,
     estimate_offset,
@@ -860,7 +860,7 @@ def _check_alignment_health(
         return
     if attempted == 0:
         if not word_timed:
-            raise RuntimeError(
+            raise NoWordTimingError(
                 f"有 {alignable} 行需要对齐，但没有任何一行真正送进对齐器，"
                 f"产物里也没有任何词级时间标签。请检查 --min-vocal-activity、"
                 f"行时间戳/--offset 或音频长度（例如整首歌被低活动度跳过）。"
@@ -873,7 +873,7 @@ def _check_alignment_health(
         )
         return
     if failed == attempted:
-        raise RuntimeError(
+        raise NoWordTimingError(
             f"全部 {attempted} 行的对齐都失败了（异常、空词表或无 position 都算失败），"
             f"没有任何一行拿到词级时间戳。这通常不是歌词问题，而是对齐环境问题："
             f"请检查对齐服务是否在 --aligner-url 上运行、服务端版本是否与客户端契约"
@@ -881,7 +881,7 @@ def _check_alignment_health(
             f"的假成功文件。"
         )
     if not word_timed:
-        raise RuntimeError(
+        raise NoWordTimingError(
             f"尝试对齐 {attempted} 行，没有任何一行产出带 start 的词级时间；"
             f"已放弃写盘，避免产出一个「没有词级时间」的假成功文件。"
         )
