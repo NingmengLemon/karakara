@@ -58,12 +58,24 @@ def test_load_project_keeps_track_name(qapp: QApplication, tmp_path: Path) -> No
         duration_ms=207_000,
         sample_rate=44_100,
     )
-    project.audio_tracks = [track]
+    reference = AudioTrack(
+        id=new_id("audio"),
+        name="Reference",
+        path=str(sample_audio),
+        duration_ms=207_000,
+        sample_rate=44_100,
+        role="reference",
+    )
+    project.audio_tracks = [track, reference]
     target = project.save(tmp_path / "project.json")
 
     window = MainWindow(Project.empty())
     window.load_project_path(target)
-    assert window.project.audio_tracks[0].name == "Custom One"
+    assert [item.name for item in window.project.audio_tracks] == [
+        "Custom One",
+        "Reference",
+    ]
+    assert len(window.player.tracks) == 2
     window.history.mark_saved()
     window.close()
 
