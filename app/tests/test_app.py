@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, cast
 
+import pytest
 from karakara_app.main_window import MainWindow, apply_dark_theme
 from karakara_app.model import LyricLine, Project, Word, new_id
 from PySide6.QtWidgets import QApplication, QMessageBox
@@ -34,6 +35,31 @@ def test_main_window_smoke_and_edit(qapp: QApplication) -> None:
     assert line.start_ms == 2_000
     image = window.grab()
     assert image.width() == 1_200
+    window.history.mark_saved()
+    window.close()
+
+
+def test_lyrics_load_does_not_prompt_for_audio_only_changes(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _line = _project()
+    window = MainWindow(project)
+    window.history.dirty = True
+    window._lyrics_dirty = False
+    called = False
+
+    def fail_question(*_args: Any, **_kwargs: Any) -> QMessageBox.StandardButton:
+        nonlocal called
+        called = True
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", fail_question)
+    assert window._confirm_lyrics_discard()
+    assert not called
+
+    window._lyrics_dirty = True
+    assert not window._confirm_lyrics_discard()
+    assert called
     window.history.mark_saved()
     window.close()
 

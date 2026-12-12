@@ -11,10 +11,11 @@ from typing import Literal
 from karakara_core.reports import ProgressEvent, RunReport
 from karakara_core.service import AlignResult
 from lemony_lrc_parser import Lyrics
-from PySide6.QtCore import QSignalBlocker, Qt, QThread, QTimer
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QThread, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QFileDialog,
     QHBoxLayout,
     QInputDialog,
@@ -33,7 +34,14 @@ from PySide6.QtWidgets import (
 
 from karakara_app.align_dialog import AlignDialog, AlignSettings
 from karakara_app.align_worker import AlignWorker
-from karakara_app.audio import AudioData, AudioPlayer, load_audio
+from karakara_app.audio import (
+    AudioData,
+    AudioPlayer,
+    default_output_device,
+    load_audio,
+    output_devices,
+)
+from karakara_app.i18n import tr
 from karakara_app.lrc import (
     import_into_project,
     lines_from_lyrics,
@@ -115,6 +123,8 @@ class MainWindow(QMainWindow):
         self._align_progress: QProgressDialog | None = None
         self._last_align_settings = AlignSettings()
         self.last_report: RunReport | None = None
+        self._lyrics_dirty = False
+        self._settings = QSettings("karakara", "karakara")
         self._build_actions()
         self._build_ui()
         self._connect()
@@ -135,7 +145,7 @@ class MainWindow(QMainWindow):
         slot: Callable[[], object] | None = None,
         checkable: bool = False,
     ) -> QAction:
-        action = QAction(text, self)
+        action = QAction(tr(text), self)
         if shortcut:
             action.setShortcut(QKeySequence(shortcut))
         if checkable:
@@ -211,7 +221,7 @@ class MainWindow(QMainWindow):
         )
         self.action_report.setEnabled(False)
 
-        file_menu = self.menuBar().addMenu("&File")
+        file_menu = self.menuBar().addMenu(tr("&File"))
         file_menu.addAction(self.action_open_project)
         file_menu.addAction(self.action_open_audio)
         file_menu.addAction(self.action_open_lyrics)
@@ -222,11 +232,11 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.action_quit)
 
-        edit_menu = self.menuBar().addMenu("&Edit")
+        edit_menu = self.menuBar().addMenu(tr("&Edit"))
         edit_menu.addAction(self.action_undo)
         edit_menu.addAction(self.action_redo)
 
-        timing_menu = self.menuBar().addMenu("&Timing")
+        timing_menu = self.menuBar().addMenu(tr("&Timing"))
         timing_menu.addAction(self.action_align)
         timing_menu.addAction(self.action_align_selected)
         timing_menu.addAction(self.action_report)
@@ -234,13 +244,13 @@ class MainWindow(QMainWindow):
         timing_menu.addAction(self.action_set_start)
         timing_menu.addAction(self.action_set_end)
         timing_menu.addAction(self.action_lock)
-        word_menu = timing_menu.addMenu("Word")
+        word_menu = timing_menu.addMenu(tr("Word"))
         word_menu.addAction(self.action_split_word)
         word_menu.addAction(self.action_merge_word)
         word_menu.addAction(self.action_delete_word)
         word_menu.addAction(self.action_edit_word)
 
-        view_menu = self.menuBar().addMenu("&View")
+        view_menu = self.menuBar().addMenu(tr("&View"))
         view_menu.addAction(self.action_fit)
 
     def _set_start(self) -> None:
@@ -250,7 +260,7 @@ class MainWindow(QMainWindow):
         self.set_boundary("end_ms")
 
     def _build_ui(self) -> None:
-        toolbar = QToolBar("Transport", self)
+        toolbar = QToolBar(tr("Transport"), self)
         toolbar.setMovable(False)
         toolbar.addAction(self.action_play)
         toolbar.addAction(self.action_stop)
@@ -258,6 +268,14 @@ class MainWindow(QMainWindow):
         self.time_label = QLabel("00:00.000 / 00:00.000")
         self.time_label.setMinimumWidth(190)
         toolbar.addWidget(self.time_label)
+        toolbar.addSeparator()
+        toolbar.addWidget(QLabel(tr("Output")))
+        self.output_combo = QComboBox()
+        self.output_combo.setMinimumWidth(220)
+        self.output_combo.setToolTip("Audio output device")
+        self._populate_output_devices()
+        self.output_combo.currentIndexChanged.connect(self._output_changed)
+        toolbar.addWidget(self.output_combo)
         toolbar.addSeparator()
         toolbar.addAction(self.action_fit)
         toolbar.addSeparator()
@@ -276,15 +294,55 @@ class MainWindow(QMainWindow):
 
         self.statusBar().showMessage("Open an audio file and an LRC to start.")
 
+    def _populate_output_devices(self) -> None:
+        try:
+            devices = output_devices()
+        except Exception as exc:  # noqa: BLE001
+            devices = []
+            self.statusBar().showMessage(f"Audio devices unavailable: {exc}")
+        saved = self._settings.value("audio/output_device", None)
+        saved_index = int(saved) if isinstance(saved, (int, str)) else None
+        default_index = default_output_device()
+        self.output_combo.blockSignals(True)
+        for device in devices:
+            self.output_combo.addItem(
+                f"{device.name}  [{device.hostapi}]", device.index
+            )
+        if devices:
+            indexes = {device.index for device in devices}
+            target = saved_index if saved_index in indexes else default_index
+            position = self.output_combo.findData(target)
+            if position < 0:
+                position = 0
+            self.output_combo.setCurrentIndex(position)
+            self.player.set_device(int(self.output_combo.currentData()))
+        else:
+            self.output_combo.addItem("No output device", None)
+            self.output_combo.setEnabled(False)
+            self.player.set_device(None)
+        self.output_combo.blockSignals(False)
+
+    def _output_changed(self, _index: int) -> None:
+        data = self.output_combo.currentData()
+        device = int(data) if data is not None else None
+        self._settings.setValue("audio/output_device", device)
+        self.player.set_device(device)
+        if self.player.error:
+            self.statusBar().showMessage(
+                f"Output device unavailable: {self.player.error}"
+            )
+        elif self.audio is not None:
+            self.statusBar().showMessage(f"Output: {self.output_combo.currentText()}")
+
     def _build_inspector(self) -> QWidget:
         panel = QWidget(self)
         panel.setMinimumWidth(280)
         panel.setMaximumWidth(360)
         layout = QVBoxLayout(panel)
-        title = QLabel("Inspector")
+        title = QLabel(tr("Inspector"))
         title.setStyleSheet("font-weight: 600; font-size: 14px;")
         layout.addWidget(title)
-        self.inspector_line = QLabel("No line selected")
+        self.inspector_line = QLabel(tr("No line selected"))
         self.inspector_line.setWordWrap(True)
         layout.addWidget(self.inspector_line)
         self.inspector_time = QLabel("")
@@ -292,8 +350,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(self.inspector_time)
 
         row = QHBoxLayout()
-        self.btn_start = QPushButton("Set Start")
-        self.btn_end = QPushButton("Set End")
+        self.btn_start = QPushButton(tr("Set Start"))
+        self.btn_end = QPushButton(tr("Set End"))
         row.addWidget(self.btn_start)
         row.addWidget(self.btn_end)
         layout.addLayout(row)
@@ -301,24 +359,24 @@ class MainWindow(QMainWindow):
         row2 = QHBoxLayout()
         self.btn_minus = QPushButton("-10ms")
         self.btn_plus = QPushButton("+10ms")
-        self.btn_lock = QPushButton("Lock")
+        self.btn_lock = QPushButton(tr("Lock"))
         row2.addWidget(self.btn_minus)
         row2.addWidget(self.btn_plus)
         row2.addWidget(self.btn_lock)
         layout.addLayout(row2)
 
         word_row = QHBoxLayout()
-        self.btn_split = QPushButton("Split")
-        self.btn_merge = QPushButton("Merge")
-        self.btn_delete = QPushButton("Delete")
+        self.btn_split = QPushButton(tr("Split"))
+        self.btn_merge = QPushButton(tr("Merge"))
+        self.btn_delete = QPushButton(tr("Delete"))
         word_row.addWidget(self.btn_split)
         word_row.addWidget(self.btn_merge)
         word_row.addWidget(self.btn_delete)
         layout.addLayout(word_row)
-        self.btn_edit = QPushButton("Edit Text...")
+        self.btn_edit = QPushButton(tr("Edit Text..."))
         layout.addWidget(self.btn_edit)
 
-        words_title = QLabel("Words")
+        words_title = QLabel(tr("Words"))
         words_title.setStyleSheet("color: #8b93a1; margin-top: 8px;")
         layout.addWidget(words_title)
         self.word_list = QListWidget()
@@ -363,9 +421,9 @@ class MainWindow(QMainWindow):
         if self.player.is_playing:
             self.timeline.set_playhead(self.player.position_ms(), ensure_visible=True)
             self._update_time()
-            self.action_play.setText("Pause")
+            self.action_play.setText(tr("Pause"))
         else:
-            self.action_play.setText("Play")
+            self.action_play.setText(tr("Play"))
 
     def _selection_changed(self, selection: Selection | None) -> None:
         self._current_line_id = selection.line_id if selection is not None else None
@@ -377,7 +435,7 @@ class MainWindow(QMainWindow):
         word = self.timeline.selected_word()
         target: LyricLine | Word | None = word if word is not None else line
         if target is None:
-            self.inspector_line.setText("No line selected")
+            self.inspector_line.setText(tr("No line selected"))
             self.inspector_time.setText("")
             self.word_list.clear()
             for button in (
@@ -437,14 +495,13 @@ class MainWindow(QMainWindow):
         self.timeline.select_word(self._current_line_id, str(word_id))
 
     def _project_edited(self) -> None:
+        self._lyrics_dirty = True
         self._update_title()
         self._update_inspector()
         self.timeline.update()
 
     # -------------------------------------------------------------------- file
-    def _confirm_discard(self) -> bool:
-        if not self.history.dirty:
-            return True
+    def _ask_discard(self) -> bool:
         answer = QMessageBox.question(
             self,
             "Unsaved changes",
@@ -456,6 +513,13 @@ class MainWindow(QMainWindow):
         if answer == QMessageBox.StandardButton.Save:
             return self.save_project()
         return answer == QMessageBox.StandardButton.Discard
+
+    def _confirm_discard(self) -> bool:
+        return True if not self.history.dirty else self._ask_discard()
+
+    def _confirm_lyrics_discard(self) -> bool:
+        # 加载 LRC 只替换歌词，不丢 audio；只有歌词本身有未保存修改时才值得打断。
+        return True if not self._lyrics_dirty else self._ask_discard()
 
     def open_project(self) -> None:
         if not self._confirm_discard():
@@ -476,6 +540,7 @@ class MainWindow(QMainWindow):
         self.project = project
         self.project_path = path
         self.history = History()
+        self._lyrics_dirty = False
         self.timeline.history = self.history
         self.timeline.set_project(project)
         self.audio = None
@@ -553,7 +618,7 @@ class MainWindow(QMainWindow):
         self._update_time()
 
     def open_lyrics(self) -> None:
-        if not self._confirm_discard():
+        if not self._confirm_lyrics_discard():
             return
         path, _ = QFileDialog.getOpenFileName(
             self, "Open LRC", str(Path.cwd()), "LRC (*.lrc);;All files (*)"
@@ -570,6 +635,7 @@ class MainWindow(QMainWindow):
         track, imported = import_into_project(self.project, target)
         self.project.title = target.stem
         self.history = History()
+        self._lyrics_dirty = True
         self.timeline.history = self.history
         self.timeline.set_project(self.project)
         self.history.dirty = True
@@ -588,6 +654,7 @@ class MainWindow(QMainWindow):
             QMessageBox.critical(self, "Save Project", str(exc))
             return False
         self.history.mark_saved()
+        self._lyrics_dirty = False
         self._update_title()
         self.statusBar().showMessage(f"Saved {self.project_path.name}")
         return True
@@ -609,6 +676,7 @@ class MainWindow(QMainWindow):
             return False
         self.project_path = target
         self.history.mark_saved()
+        self._lyrics_dirty = False
         self._update_title()
         self.statusBar().showMessage(f"Saved {target.name}")
         return True
@@ -635,7 +703,7 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(f"Playback unavailable: {self.player.error}")
             return
         playing = self.player.toggle()
-        self.action_play.setText("Pause" if playing else "Play")
+        self.action_play.setText(tr("Pause") if playing else tr("Play"))
 
     def stop(self) -> None:
         self.player.pause()

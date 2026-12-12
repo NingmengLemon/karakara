@@ -185,6 +185,15 @@ class TimelineWidget(QWidget):
         self.view_end_ms = max(self.project.duration_ms(), MIN_SPAN_MS)
         self.update()
 
+    def pan_by(self, delta_ms: float) -> None:
+        """把视窗整体向时间轴右侧平移 ``delta_ms``（负值向左）。"""
+        duration = max(self.project.duration_ms(), MIN_SPAN_MS)
+        span = min(self._span(), duration)
+        start = max(0.0, min(self.view_start_ms + delta_ms, duration - span))
+        self.view_start_ms = start
+        self.view_end_ms = start + span
+        self.update()
+
     def zoom_at(self, x: float, factor: float) -> None:
         span = self._span()
         duration = max(self.project.duration_ms(), MIN_SPAN_MS)
@@ -391,8 +400,16 @@ class TimelineWidget(QWidget):
         delta = event.angleDelta().y()
         if delta == 0:
             return
-        factor = 0.8 if delta > 0 else 1.25
-        self.zoom_at(event.position().x(), factor)
+        modifiers = event.modifiers()
+        if modifiers & (
+            Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.ControlModifier
+        ):
+            factor = 0.8 if delta > 0 else 1.25
+            self.zoom_at(event.position().x(), factor)
+            return
+        # 无修饰键默认平移：滚轮向上看更早，向下看更晚。
+        self.pan_by(-delta / 120.0 * self._span() * 0.12)
+        event.accept()
 
     def keyPressEvent(self, event: QKeyEvent) -> None:
         key = event.key()
@@ -646,11 +663,12 @@ class TimelineWidget(QWidget):
             if x2 - x1 > 50:
                 painter.setPen(QPen(QColor(TEXT), 1))
                 painter.setFont(QFont("Segoe UI", 9))
-                painter.drawText(
-                    block.adjusted(5, 0, -5, 0),
-                    Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
-                    line.text,
-                )
+                flags = int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
+                # 词块隐藏的行级 LOD 才允许换行；放大到能看见词块后保持单行，
+                # 避免文字压到词的时间条上。
+                if ms_per_px > 40:
+                    flags |= int(Qt.TextFlag.TextWordWrap)
+                painter.drawText(block.adjusted(5, 0, -5, 0), flags, line.text)
             if ms_per_px <= 40:
                 for word in line.words:
                     wx1 = self.ms_to_x(word.start_ms)

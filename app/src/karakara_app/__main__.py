@@ -8,6 +8,7 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication
 
+from karakara_app.i18n import LANGUAGES, language_from_environment, set_language
 from karakara_app.main_window import MainWindow, apply_dark_theme
 from karakara_app.model import Project
 
@@ -17,7 +18,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--project", type=Path, help="打开 karakara 工程 JSON")
     parser.add_argument("--audio", type=Path, help="打开音频文件")
     parser.add_argument("--lyrics", type=Path, help="导入 LRC")
+    parser.add_argument(
+        "--lang",
+        choices=LANGUAGES,
+        default=language_from_environment(),
+        help="界面语言（默认读 KARAKARA_APP_LANG，否则 en）",
+    )
     args = parser.parse_args(argv)
+    set_language(args.lang)
 
     app = QApplication(sys.argv if argv is None else [sys.argv[0], *argv])
     apply_dark_theme(app)

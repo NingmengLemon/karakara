@@ -14,9 +14,12 @@ uv run karakara-app --audio song.flac --lyrics song.lrc
 
 ## 现在能做什么
 
-- 打开 wav/flac/mp3，画波形，WASAPI 播放、暂停、定位。
+- 打开 wav/flac/mp3，画波形，sounddevice 播放、暂停、定位；工具栏可选输出设备，默认跟随系统。
 - 导入行级或逐字 LRC；没有词级时间的行保持行级。
-- 时间轴缩放/平移，选中行或词。
+- 时间轴：无修饰键滚轮平移，`Alt`/`Ctrl` + 滚轮缩放；选中行或词。行级 LOD 下长行会自动
+  换行，放大到词块出现后保持单行，避免压住词的时间条。
+- `--lang en|zh` 或 `KARAKARA_APP_LANG` 选择界面语言；当前只迁移了主窗口/菜单/检查器的
+  一部分文案，缺翻译时回退英文。
 - 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调。
 - 逐词编辑：选词后 `Split Word`、`Merge Word`、`Delete Word`、`F2` 改词文本；词边界可拖，
   `T`/`Shift+T` 把词起点/终点设到播放头，`±10ms` 平移。
@@ -43,8 +46,7 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
   还没做，app 用 job 轮询而不是 SSE；取消会停掉分离 worker，但已发出的对齐 HTTP 请求仍
   只能等它返回或超时。
 - 对齐报告有逐行表格，双击可定位到时间轴；失败时只有错误弹窗，没有把失败报告保存下来。
-- 不能新建行或粘贴文本，空工程必须先导入 LRC；不能新建词。
-- 逐词切分/合并、逐词手动打轴；导入的逐字 LRC 可以显示和微调。
+- 不能新建行或粘贴文本，空工程必须先导入 LRC；不能从空行直接生成第一批词。
 - 多歌手/多参考音轨的实际 UI；模型里已经留了轨道列表。
 - 打包、安装器、IME/DPI 回归、崩溃恢复。
 
@@ -54,8 +56,9 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 |---|---|
 | `karakara_app/model.py` | 工程/轨道/行/词、原子保存、撤销栈 |
 | `karakara_app/lrc.py` | LRC 导入导出 |
-| `karakara_app/audio.py` | 音频解码、峰值、sounddevice 播放 |
-| `karakara_app/timeline.py` | 自绘时间轴、命中、缩放/拖拽、手动打轴 |
+| `karakara_app/audio.py` | 音频解码、峰值、sounddevice 播放与输出设备 |
+| `karakara_app/timeline.py` | 自绘时间轴、命中、滚轮平移/缩放、拖拽、手动打轴 |
+| `karakara_app/i18n.py` | 英文源串到界面文案的轻量翻译骨架 |
 | `karakara_app/main_window.py` | 主窗口、检查器、菜单/工具栏、文件操作 |
 
 测试：

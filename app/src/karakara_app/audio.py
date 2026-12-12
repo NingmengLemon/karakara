@@ -47,42 +47,97 @@ def load_audio(path: str | Path, *, bucket_ms: float = DEFAULT_BUCKET_MS) -> Aud
     )
 
 
-def _select_output() -> tuple[int | None, bool]:
-    """优先 WASAPI 输出；返回 (device_index, is_wasapi)。"""
+@dataclass(frozen=True)
+class OutputDevice:
+    index: int
+    name: str
+    hostapi: str
+    channels: int
+
+
+def output_devices() -> list[OutputDevice]:
+    """列出可播放的输出设备；同名设备的不同 host API 会各出现一次。"""
+    devices = sd.query_devices()
+    hostapis = sd.query_hostapis()
+    result: list[OutputDevice] = []
+    for index, device in enumerate(devices):
+        channels = int(device["max_output_channels"])
+        if channels < 1:
+            continue
+        hostapi = str(hostapis[device["hostapi"]]["name"])
+        result.append(
+            OutputDevice(
+                index=index,
+                name=str(device["name"]),
+                hostapi=hostapi,
+                channels=channels,
+            )
+        )
+    return result
+
+
+def default_output_device() -> int | None:
+    """Windows 默认输出设备；优先尊重系统默认，而不是第一个 WASAPI 设备。"""
     devices = sd.query_devices()
     hostapis = sd.query_hostapis()
     default_output = sd.default.device[1]
-    fallback: int | None = None
-    for index, device in enumerate(devices):
-        if device["max_output_channels"] < 2:
-            continue
-        hostapi_name = hostapis[device["hostapi"]]["name"]
-        if "WASAPI" not in hostapi_name:
-            continue
-        if index == default_output:
-            return index, True
-        if fallback is None:
-            fallback = index
-    if fallback is not None:
-        return fallback, True
     if default_output is not None and default_output >= 0:
-        return int(default_output), False
-    return None, False
+        device = devices[default_output]
+        if int(device["max_output_channels"]) >= 2:
+            return int(default_output)
+    for hostapi in hostapis:
+        if "WASAPI" not in str(hostapi["name"]):
+            continue
+        index = hostapi.get("default_output_device")
+        if index is not None and index >= 0:
+            device = devices[index]
+            if int(device["max_output_channels"]) >= 2:
+                return int(index)
+    for index, device in enumerate(devices):
+        if int(device["max_output_channels"]) >= 2:
+            return index
+    return None
+
+
+def _select_output() -> tuple[int | None, bool]:
+    """返回默认输出设备及是否 WASAPI。"""
+    device = default_output_device()
+    if device is None:
+        return None, False
+    hostapi_index = int(sd.query_devices(device)["hostapi"])
+    name = str(sd.query_hostapis(hostapi_index)["name"])
+    return device, "WASAPI" in name
 
 
 class AudioPlayer:
-    def __init__(self) -> None:
+    def __init__(self, device: int | None = None) -> None:
         self._audio: AudioData | None = None
         self._stream: sd.OutputStream | None = None
         self._lock = threading.Lock()
         self._frame = 0
         self._playing = False
+        self._device = device
         self.available = False
         self.error = ""
 
     @property
     def audio(self) -> AudioData | None:
         return self._audio
+
+    @property
+    def device(self) -> int | None:
+        return self._device
+
+    def set_device(self, device: int | None) -> None:
+        """切换输出设备；已载入音频时立即重开 stream。"""
+        self._device = device
+        if self._audio is None:
+            return
+        position = self.position_ms()
+        self.close()
+        self._frame = 0
+        self._open()
+        self.seek(position)
 
     def set_audio(self, audio: AudioData) -> None:
         self.close()
@@ -95,7 +150,13 @@ class AudioPlayer:
         if audio is None:
             return
         try:
-            device, wasapi = _select_output()
+            if self._device is None:
+                device, wasapi = _select_output()
+            else:
+                device = self._device
+                hostapi_index = int(sd.query_devices(device)["hostapi"])
+                name = str(sd.query_hostapis(hostapi_index)["name"])
+                wasapi = "WASAPI" in name
             extra = sd.WasapiSettings(exclusive=False) if wasapi else None
             stream = sd.OutputStream(
                 device=device,

@@ -2,7 +2,7 @@
 
 - 状态：设计稿；阶段 1（core 服务化）、阶段 2（core/cli 包拆分）与 app 骨架、engine align 骨架已落地；CLI 命令集收缩与删除 `interactive.py` 尚未做
 - 日期：2026-12-08
-- 决策：`core + engine + cli + app` 四块；engine 无状态；工程由 app 持有；app 技术栈待定（PySide6 / 纯 WebUI / Tauri）；CLI 只保留行级歌词逐字化
+- 决策：`core + engine + cli + app` 四块；engine 无状态；工程由 app 持有；app 技术栈已选 PySide6；CLI 只保留行级歌词逐字化
 - 产品目标：[2026-12-12-product-goal.md](2026-12-12-product-goal.md)
 - 关联：当前行为见 [../current/pipeline.md](../current/pipeline.md)、[../current/aligner.md](../current/aligner.md)、[../current/logging.md](../current/logging.md)、[../current/offset.md](../current/offset.md)；本文只描述准备怎么改
 - 前情：全库审查在 2026-12-07 做了一轮，P0「没有词级时间仍算成功」已在 2026-12-08 修复；本文不重复审查结论
@@ -33,7 +33,7 @@ workers 保持独立 uv project；runtime 保持共用底座。
 ## 3. 目标结构
 
 ```text
-app（主产品；技术栈待定，独立进程）
+app（主产品；PySide6，独立进程）
   ├─ 本地：音频播放、波形、工程、撤销、LRC 序列化
   ├─ 非 Python 栈 ──> OpenAPI ──> karakara-engine ──> karakara-core
   └─ Python 栈 ──> karakara-core（engine 可选）
@@ -53,7 +53,7 @@ packages/
   karakara-engine/     # FastAPI 后端：app/、jobs/、schemas/、manifest
   karakara-cli/        # CLI：align / batch / doctor / version
   karakara-runtime/    # 共用底座：路径、日志、worker 协议
-app/                   # 新 GUI；技术栈待定，独立构建
+app/                   # PySide6 GUI；workspace 成员，桌面产物独立打包
 workers/               # 四个独立 worker uv project，不变
 docs/
   current/             # 现状
@@ -320,7 +320,7 @@ karakara version
 
 ## 8. app：主产品与工程持有者
 
-app 的技术栈待定，契约先定。产品与交互见[产品目标](2026-12-12-product-goal.md)。
+app 的技术栈已选 PySide6，契约仍先定。产品与交互见[产品目标](2026-12-12-product-goal.md)。
 
 - app 本地持有工程：音频、多轨时间轴、LRC、vocals 缓存、峰值、分析结果、逐行报告、用户编辑与撤销。
 - 非 Python 栈的 app 通过 OpenAPI 生成客户端调用 engine；若选 PySide6，可直接调用 core 公开 API，engine 仍可选。app 不 import engine/cli。

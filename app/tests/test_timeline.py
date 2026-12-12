@@ -4,7 +4,8 @@ from pathlib import Path
 
 from karakara_app.model import AudioTrack, History, LyricLine, Project, Word, new_id
 from karakara_app.timeline import HEADER_W, TimelineWidget
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QPoint, QPointF, Qt
+from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -96,3 +97,33 @@ def test_zoom_bounds(qapp: QApplication) -> None:
     for _ in range(20):
         timeline.zoom_at(500, 1.5)
     assert timeline.view_end_ms - timeline.view_start_ms >= 1_000.0
+
+
+def _wheel_event(modifiers: Qt.KeyboardModifier) -> QWheelEvent:
+    position = QPointF(500, 300)
+    return QWheelEvent(
+        position,
+        position,
+        QPoint(0, 0),
+        QPoint(0, 120),
+        Qt.MouseButton.NoButton,
+        modifiers,
+        Qt.ScrollPhase.NoScrollPhase,
+        False,
+    )
+
+
+def test_wheel_pans_and_ctrl_wheel_zooms(qapp: QApplication) -> None:
+    project, _ = _project()
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    timeline.view_start_ms = 10_000
+    timeline.view_end_ms = 30_000
+    timeline.wheelEvent(_wheel_event(Qt.KeyboardModifier.NoModifier))
+    assert timeline.view_start_ms < 10_000
+    assert timeline.view_end_ms - timeline.view_start_ms == 20_000
+
+    timeline.view_start_ms = 10_000
+    timeline.view_end_ms = 30_000
+    timeline.wheelEvent(_wheel_event(Qt.KeyboardModifier.ControlModifier))
+    assert timeline.view_end_ms - timeline.view_start_ms < 20_000
