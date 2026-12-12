@@ -194,6 +194,11 @@ def test_all_lines_failing_alignment_is_a_hard_error() -> None:
         _check_alignment_health(attempted=3, failed=3, alignable=3, word_timed=False)
 
 
+def test_all_attempted_failures_are_ok_when_preserved_lines_have_words() -> None:
+    """未选中行已有词级时间时，选中的行全失败也不该判整首失败。"""
+    _check_alignment_health(attempted=1, failed=1, alignable=2, word_timed=True)
+
+
 def test_partial_failure_is_still_a_soft_degradation() -> None:
     _check_alignment_health(attempted=10, failed=1, alignable=10, word_timed=True)
     _check_alignment_health(attempted=1, failed=0, alignable=1, word_timed=True)

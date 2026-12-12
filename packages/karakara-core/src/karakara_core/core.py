@@ -888,7 +888,7 @@ def _check_alignment_health(
             f"行时间戳/--offset 或音频长度。"
         )
         return
-    if failed == attempted:
+    if failed == attempted and not word_timed:
         raise NoWordTimingError(
             f"全部 {attempted} 行的对齐都失败了（异常、空词表或无 position 都算失败），"
             f"没有任何一行拿到词级时间戳。这通常不是歌词问题，而是对齐环境问题："
