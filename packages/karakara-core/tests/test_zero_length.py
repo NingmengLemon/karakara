@@ -189,6 +189,15 @@ def test_refine_keeps_non_zero_length_units_untouched() -> None:
     assert refined == original
 
 
+def test_refine_keeps_all_collapsed_lines_unchanged_without_a_cap() -> None:
+    original = words(("a", 0, 0), ("b", 0, 0))
+
+    refined, count = refine_collapsed_words(original, total_ms=20_000)
+
+    assert count == 0
+    assert refined == original
+
+
 # --------------------------------------------------------------------------
 # 合并：文本一个字符都不能丢
 # --------------------------------------------------------------------------

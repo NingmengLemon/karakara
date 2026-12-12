@@ -105,6 +105,9 @@ def refine_collapsed_words(
         if max_duration_ms is not None
         else _median_positive_duration(words)
     )
+    if cap is None:
+        # 整行没有任何正常单元可作参照，不能拿整段窗口当预算。
+        return words, 0
     index = 0
     total = len(words)
 
