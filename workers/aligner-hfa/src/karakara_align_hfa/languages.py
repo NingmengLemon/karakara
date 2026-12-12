@@ -35,6 +35,11 @@ class DictionaryMissingError(LanguageError):
     status_code = 503
 
 
+#: 片假名 Unicode 区间（ァ 到 ヶ）与到平假名的码位偏移。
+KATAKANA_START = 0x30A1
+KATAKANA_END = 0x30F6
+HIRAGANA_OFFSET = 0x60
+
 #: 语言名到 HubertFA 词典 key（短代码）的别名。
 LANGUAGE_ALIASES = {
     "chinese": "zh",
@@ -174,8 +179,8 @@ def _to_hiragana(text: str) -> str:
     out: list[str] = []
     for ch in text:
         code = ord(ch)
-        if 0x30A1 <= code <= 0x30F6:
-            out.append(chr(code - 0x60))
+        if KATAKANA_START <= code <= KATAKANA_END:
+            out.append(chr(code - HIRAGANA_OFFSET))
         else:
             out.append(ch)
     return "".join(out)

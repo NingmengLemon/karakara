@@ -21,6 +21,8 @@ from typing import Any
 from karakara_runtime.paths import repo_root
 
 LOGGER = logging.getLogger("karakara.sep_demucs")
+AUDIO_NDIM = 2
+BATCHED_AUDIO_NDIM = 3
 
 #: 与主程序一致的默认值。
 #:
@@ -92,7 +94,7 @@ def write_float_wav(path: Path, audio: Any, sample_rate: int) -> None:
     """把 (channels, samples) 的浮点音频写成 32 位浮点 WAV。"""
     import soundfile as sf
 
-    if audio.ndim != 2:
+    if audio.ndim != AUDIO_NDIM:
         raise ValueError(f"音轨维度应为 (channels, samples)，实际 {audio.shape}")
     # soundfile 期望 (samples, channels)
     sf.write(str(path), audio.T, sample_rate, format="WAV", subtype=DEFAULT_SUBTYPE)
@@ -225,7 +227,7 @@ class DemucsBackend:
             if wanted and name not in wanted:
                 continue
             data = tensor.detach().cpu().contiguous().numpy()
-            if data.ndim == 3:
+            if data.ndim == BATCHED_AUDIO_NDIM:
                 if data.shape[0] != 1:
                     raise ValueError(f"音轨 {name!r} 返回了意外的批次形状 {data.shape}")
                 data = data[0]
