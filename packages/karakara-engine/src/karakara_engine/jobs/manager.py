@@ -8,6 +8,7 @@ engine 是无状态的：job 表只是短生命周期的执行状态，进程重
 from __future__ import annotations
 
 import logging
+import re
 import shutil
 import tempfile
 import threading
@@ -35,6 +36,9 @@ from karakara_engine.jobs.models import (
 from karakara_engine.schemas import JobErrorState, JobProgress, JobState
 
 logger = logging.getLogger(__name__)
+
+#: ``uuid.uuid4().hex`` 生成的 job 目录名；只清这种名字，避免误删共享临时根目录。
+_JOB_DIR_RE = re.compile(r"[0-9a-f]{32}")
 
 
 class JobQueueFull(RuntimeError):
@@ -236,7 +240,10 @@ class JobManager:
             active = {job.work_dir.resolve() for job in self._jobs.values()}
         removed: list[Path] = []
         for path in self._temp_dir.iterdir():
-            if not path.is_dir():
+            if not path.is_dir() or path.is_symlink():
+                continue
+            if _JOB_DIR_RE.fullmatch(path.name) is None:
+                # 只删本 engine 的 job 目录；临时根目录可能被用户配置成别的共享目录。
                 continue
             try:
                 resolved = path.resolve()
