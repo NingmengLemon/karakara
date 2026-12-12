@@ -54,8 +54,9 @@
   做分离/对齐并查看逐行报告表格；engine 模式目前用 job 轮询而不是 SSE。失败报告不会
   保存，逐词生成仍受 core 的“没有词级时间就报错”约束。见
   [app/README.md](../../app/README.md)。
-- **engine 只有 align 相关 job API。** `separate` / `analyze` / `only_lines`、工程持久化
-  与数据库都还没有实现；取消是协作式的，分离 worker 或对齐服务卡在模型推理里时不做强杀。
+- **engine 只有 align 相关 job API。** `separate` / `analyze`、工程持久化与数据库都还
+  没有实现；`only_lines` 已支持。取消会关闭正在分离的 worker，但单次对齐 HTTP 请求仍只能
+  等返回或超时，不能中断远端推理。
   job 表在内存里，重启或 TTL 过期后旧 job 会丢。见
   [engine README](../../packages/karakara-engine/README.md)。
 - **没有 CI。** `ruff` / `ty` / `pytest` 都配好了，一次跑完用 `just check`（它调
