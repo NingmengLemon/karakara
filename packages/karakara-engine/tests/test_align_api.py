@@ -243,13 +243,13 @@ def test_service_invalid_options_maps_to_failed_job(api: ApiHelper) -> None:
     assert "bad threshold" in state["error"]["message"]
 
 
-def test_internal_error_keeps_the_message(api: ApiHelper) -> None:
+def test_internal_error_hides_the_message(api: ApiHelper) -> None:
     job = api.submit(behavior=FakeBehavior(error=RuntimeError("boom")))
 
     state = api.wait(job["job_id"])
     assert state["status"] == "failed"
     assert state["error"]["code"] == "internal_error"
-    assert state["error"]["message"] == "boom"
+    assert state["error"]["message"] == "engine job failed due to an internal error"
     assert state["error"]["detail"] == "RuntimeError"
 
 

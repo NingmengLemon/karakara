@@ -156,7 +156,7 @@ def failure_from_exception(exc: BaseException) -> JobFailure:
 
     return JobFailure(
         code="internal_error",
-        message=str(exc) or name,
+        message="engine job failed due to an internal error",
         detail=name,
         remediation="查看 engine 的日志；这是未预期的内部错误。",
     )
