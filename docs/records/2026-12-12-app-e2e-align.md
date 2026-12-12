@@ -18,16 +18,19 @@
 - 08:51:38 HFA 服务启动；08:51:50 模型加载完成，开始监听。
 - 08:52:00 app 脚本开始，阶段依次为 `separating`、`preprocessing`、`offset`、`aligning`、`done`。
 - 08:52:24 demucs worker 收到 shutdown；08:52:25 导出 LRC 落盘。
+- 08:55:53 到 08:56:14 又跑了一次真实 `MainWindow._start_align`，走 QThread 和
+  QProgressDialog，21.5 秒完成；截图在 `tmp/e2e_ui.png`。
 - HFA 的 onnxruntime 日志显示 CUDA/DML provider 不可用，实际走 `CPUExecutionProvider`；
   demucs 使用 `cuda:0`。
-- 本次没有通过 QThread/QProgressDialog 的窗口路径，而是在 headless 脚本里直接调用
-  `AlignWorker.run()`；worker、`KaraokeService`、结果映射和导出都是 app 的真实代码。
+- 第一次是 headless 脚本直接调用 `AlignWorker.run()`；第二次走真实窗口的 QThread
+  路径。worker、`KaraokeService`、结果映射和导出都是 app 的真实代码。
 
 ## 结果
 
 - `RunCounts(total_lines=28, alignable=28, attempted=28, aligned=28, preserved=0,
   skipped=0, failed=0, trimmed_lines=0, units=143, zero_length=0)`。
-- 映射回 app 工程：28 行、181 个词。
+- 映射回 app 工程：headless 那次 28 行、181 个词；QThread 那次 183 个词。两次
+  `units` 都是 143，词数差异来自分离的 run-to-run 非确定性，不是映射丢词。
 - 导出 `tmp/e2e_app.kara.lrc`，3201 字节；llp 重新读入仍是 28 行，首行 7 个 token。
 - 产物首行：
 
@@ -45,8 +48,10 @@
 
 ## 限制
 
-- 没有走真实窗口的 `Timing -> Align All...` 按钮和 `QProgressDialog`；QThread 的 UI 路径
-  只有 fake service 单测。
+- QThread/QProgressDialog 路径跑通了，但没有通过真实鼠标点击 `Timing -> Align All...`
+  弹出对话框；脚本直接调了 `_start_align`。
+- 全对齐时没有自动打开报告弹窗；`Show Last Report` 只验证了按钮启用和报告数据，
+  没有在真实窗口里操作表格。
 - 没有测取消、失败恢复、第二次对齐、锁定行保留的真实服务行为。
 - 没有测 qwen3 后端、audio-separator 后端、GPU 版 HFA。
 - 样本是 207 秒、28 行；长歌、多轨、逐词编辑都没有覆盖。
