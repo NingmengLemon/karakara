@@ -37,18 +37,16 @@ _MOVED_ENTRIES = {
 
 #: 「点名的文件必须存在」查哪些前缀。只收**在 git 里**的顶层目录：`models/` 与
 #: `third_party/` 不进仓库（前者是下载物、后者是 submodule），在干净检出上本来就不存在。
-_TRACKED_PREFIXES = ("scripts", "packages", "workers", "tests", "docs")
+_TRACKED_PREFIXES = ("app", "scripts", "packages", "workers", "tests", "docs")
 
 
 def _package_roots() -> dict[str, Path]:
-    """``导入名 -> 包目录`` 的映射（``packages/*/src/<导入名>``）。
-
-    文档里提到包内模块时写的是导入名（``karakara_cli/cli.py``），相对仓库根并不存在，所以
-    不能只用顶层前缀去查。这里把它解析到真正的包目录上，于是「模块搬去别的发行版之后
-    文档没跟着改」这类腐烂也能被抓住。
-    """
+    """``导入名 -> 包目录`` 的映射（``packages/*/src/<导入名>`` 与 ``app/src``）。"""
     roots: dict[str, Path] = {}
-    for source in sorted(ROOT.glob("packages/*/src")):
+    sources = [ROOT / "app" / "src", *sorted(ROOT.glob("packages/*/src"))]
+    for source in sources:
+        if not source.is_dir():
+            continue
         for package in sorted(source.iterdir()):
             if package.is_dir():
                 roots[package.name] = package
@@ -65,7 +63,11 @@ _PATH_REFERENCE = re.compile(
 #: 需要引用**当年**那个已经不存在的路径来描述现象。
 _REFERENCING_GLOBS = (
     "README.md",
+    "app/README.md",
+    "packages/*/README.md",
+    "workers/*/README.md",
     "docs/current/**/*.md",
+    "app/src/**/*.py",
     "packages/*/src/**/*.py",
     "workers/*/src/**/*.py",
     "scripts/*.py",
@@ -73,14 +75,24 @@ _REFERENCING_GLOBS = (
 
 
 def _markdown_files() -> list[Path]:
-    files = [ROOT / "README.md"]
+    files = [
+        ROOT / "README.md",
+        *sorted(ROOT.glob("app/README.md")),
+        *sorted(ROOT.glob("packages/*/README.md")),
+        *sorted(ROOT.glob("workers/*/README.md")),
+    ]
     files.extend(sorted((ROOT / "docs").rglob("*.md")))
     return [path for path in files if path.is_file()]
 
 
 def _current_reader_facing_files() -> list[Path]:
     """README 与现状文档：这些是「照着做就能跑」的那一层。"""
-    return [ROOT / "README.md", *sorted((ROOT / "docs" / "current").rglob("*.md"))]
+    return [
+        ROOT / "README.md",
+        *sorted(ROOT.glob("app/README.md")),
+        *sorted(ROOT.glob("packages/*/README.md")),
+        *sorted((ROOT / "docs" / "current").rglob("*.md")),
+    ]
 
 
 def _relative_links(path: Path) -> list[tuple[int, str]]:
