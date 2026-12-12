@@ -66,6 +66,8 @@ TRACK_BUTTON_W = 22.0
 TRACK_BUTTON_H = 18.0
 EDGE_PX = 6.0
 MIN_SPAN_MS = 1_000.0
+#: 时间轴右侧留出的编辑余量，让最后一行/最后一段音频的尾部还能继续拖长。
+VIEW_TAIL_MS = 5_000.0
 
 SelectionKind = Literal["line", "word"]
 Edge = Literal["start", "end", "body"]
@@ -139,7 +141,7 @@ class TimelineWidget(QWidget):
         self.audio = audio
         self.audios: dict[str, AudioData] = {}
         self.view_start_ms = 0.0
-        self.view_end_ms = max(project.duration_ms(), MIN_SPAN_MS)
+        self.view_end_ms = max(project.duration_ms() + VIEW_TAIL_MS, MIN_SPAN_MS)
         self.playhead_ms = 0.0
         self.selected_line_id: str | None = None
         self.selected_word_id: str | None = None
@@ -194,8 +196,19 @@ class TimelineWidget(QWidget):
     def refresh(self) -> None:
         self._rebuild_tracks()
         self._clamp_active_track()
-        self.view_end_ms = max(self.view_end_ms, self.project.duration_ms())
+        self.ensure_tail()
         self.update()
+
+    def ensure_tail(self) -> None:
+        """保证视窗右侧始终有编辑余量，但不把用户缩小后的视窗撑大。"""
+        self.view_end_ms = max(
+            self.view_end_ms,
+            self.project.duration_ms() + VIEW_TAIL_MS,
+            MIN_SPAN_MS,
+        )
+
+    def _view_duration(self) -> float:
+        return max(self.project.duration_ms() + VIEW_TAIL_MS, MIN_SPAN_MS)
 
     def _clamp_active_track(self) -> None:
         """轨道增删/撤销后，把活动轨道索引收回到当前工程范围内。"""
@@ -228,12 +241,12 @@ class TimelineWidget(QWidget):
 
     def fit_to_project(self) -> None:
         self.view_start_ms = 0.0
-        self.view_end_ms = max(self.project.duration_ms(), MIN_SPAN_MS)
+        self.view_end_ms = self._view_duration()
         self.update()
 
     def pan_by(self, delta_ms: float) -> None:
         """把视窗整体向时间轴右侧平移 ``delta_ms``（负值向左）。"""
-        duration = max(self.project.duration_ms(), MIN_SPAN_MS)
+        duration = self._view_duration()
         span = min(self._span(), duration)
         start = max(0.0, min(self.view_start_ms + delta_ms, duration - span))
         self.view_start_ms = start
@@ -242,7 +255,7 @@ class TimelineWidget(QWidget):
 
     def zoom_at(self, x: float, factor: float) -> None:
         span = self._span()
-        duration = max(self.project.duration_ms(), MIN_SPAN_MS)
+        duration = self._view_duration()
         new_span = max(MIN_SPAN_MS, min(duration, span * factor))
         anchor = self.x_to_ms(x)
         ratio = (anchor - self.view_start_ms) / span
@@ -253,7 +266,7 @@ class TimelineWidget(QWidget):
         self.update()
 
     def set_playhead(self, position_ms: float, *, ensure_visible: bool = False) -> None:
-        position = max(0.0, min(position_ms, self.project.duration_ms()))
+        position = max(0.0, min(position_ms, self._view_duration()))
         if ensure_visible and self.view_end_ms > self.view_start_ms:
             if position < self.view_start_ms or position > self.view_end_ms:
                 span = self.view_end_ms - self.view_start_ms
@@ -417,9 +430,12 @@ class TimelineWidget(QWidget):
                 / max(self.width() - HEADER_W, 1.0)
                 * self._span()
             )
-            new_ms = max(
-                0.0, min(self._drag.old_ms + delta_ms, self.project.duration_ms())
+            upper = (
+                self._view_duration()
+                if self._drag.edge == "end"
+                else self.project.duration_ms()
             )
+            new_ms = max(0.0, min(self._drag.old_ms + delta_ms, upper))
             line = self.project.find_line(self._drag.line_id)
             if line is not None:
                 if self._drag.word_id is not None:

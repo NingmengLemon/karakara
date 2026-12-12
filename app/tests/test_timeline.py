@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from karakara_app.model import AudioTrack, History, LyricLine, Project, Word, new_id
-from karakara_app.timeline import HEADER_W, TimelineWidget
+from karakara_app.timeline import HEADER_W, VIEW_TAIL_MS, TimelineWidget
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest
@@ -97,6 +97,40 @@ def test_zoom_bounds(qapp: QApplication) -> None:
     for _ in range(20):
         timeline.zoom_at(500, 1.5)
     assert timeline.view_end_ms - timeline.view_start_ms >= 1_000.0
+
+
+def test_last_line_end_can_be_extended(qapp: QApplication) -> None:
+    project = Project.empty("tail")
+    line = LyricLine(id=new_id("line"), text="last", start_ms=1_000, end_ms=2_000)
+    project.ensure_lyric_track().lines.append(line)
+    history = History()
+    timeline = TimelineWidget(project, history)
+    timeline.resize(1_000, 600)
+    timeline.show()
+    timeline.fit_to_project()
+    qapp.processEvents()
+    assert timeline.view_end_ms == 2_000 + VIEW_TAIL_MS
+    track = next(track for track in timeline.tracks if track.kind == "lyric")
+    x = int(timeline.ms_to_x(line.end_ms))
+    y = int(track.y + track.height / 2)
+
+    QTest.mousePress(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(x, y),
+    )
+    QTest.mouseMove(timeline, QPoint(x + 100, y))
+    QTest.mouseRelease(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(x + 100, y),
+    )
+    qapp.processEvents()
+
+    assert line.end_ms > 2_000
+    assert history.can_undo
 
 
 def test_track_height_and_mute_controls(qapp: QApplication) -> None:

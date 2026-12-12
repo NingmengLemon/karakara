@@ -659,6 +659,7 @@ class MainWindow(QMainWindow):
     def _project_edited(self) -> None:
         if touches_lyrics(self.history.last_command):
             self._lyrics_dirty = True
+        self.timeline.ensure_tail()
         self._sync_audio_mix()
         self._update_title()
         self._update_inspector()
