@@ -1,7 +1,7 @@
 """CLI 入口的装配与编排。
 
 逻辑本身住在包里（见 ``test_batch.py`` / ``test_aligner_backends.py``），这里只测
-``karakara.cli`` 自己的职责：把参数解成包的入参、复用 worker、逐项回收资源。
+``karakara_cli.cli`` 自己的职责：把参数解成包的入参、复用 worker、逐项回收资源。
 """
 
 from __future__ import annotations
@@ -10,9 +10,9 @@ import argparse
 from pathlib import Path
 
 import pytest
-from karakara import backends
-from karakara import cli as main_module
-from karakara.backends import ALIGNER_BACKENDS, SEPARATOR_BACKENDS
+from karakara_cli import cli as main_module
+from karakara_core import backends
+from karakara_core.backends import ALIGNER_BACKENDS, SEPARATOR_BACKENDS
 from karakara_runtime.paths import REPO_ROOT as _ROOT
 
 
@@ -115,7 +115,7 @@ def test_run_batch_reuses_workers_and_releases_after_each_job(
         return separator
 
     monkeypatch.setattr(main_module, "HttpAligner", FakeAligner)
-    # 分离器的构造在包里（`karakara.backends.build_separator`），所以要打在它身上。
+    # 分离器的构造在 core 里（`karakara_core.backends.build_separator`），所以要打在它身上。
     monkeypatch.setattr(backends, "SubprocessStemSeparator", create_separator)
     monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
     monkeypatch.setattr(

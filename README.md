@@ -31,8 +31,8 @@ CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
 下面是 CLI 与临时偏移 GUI 的用法；app 骨架的用法见上文。
 
 需要 `uv`、一块能跑 Demucs 的机器（CPU 也行，慢），以及对齐服务要用的模型。
-仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好三个包
-（四个 worker 各有自己的环境，由 uv 按需准备）。
+仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好五个包
+（core / cli / shim / gui / runtime；四个 worker 各有自己的环境，由 uv 按需准备）。
 
 ```bash
 # ① 起对齐服务（默认后端 hfa → 127.0.0.1:8788）
@@ -132,7 +132,7 @@ core/engine 自动拉起。
 常用命令记在仓库根的 [justfile](justfile) 里（`just` 列出全部）：
 
 ```bash
-just sync                      # 把三个工作区成员装进根 .venv（editable）
+just sync                      # 把五个工作区成员装进根 .venv（editable）
 just check                     # 全部环境：ruff 全仓库 + 每个环境各自的 ty 与 pytest
 just lint                      # 或者分开跑
 just typecheck
@@ -141,20 +141,26 @@ just test -q tests/test_docs.py
 
 不想装 `just` 就直接照抄它里面的命令，两边是一回事。
 
-仓库没有 CI，这几件事都是手动跑。代码分三个包，另有独立的 app 与 engine 工程；测试跟着包/工程走：
+仓库没有 CI，这几件事都是手动跑。workspace 有五个包：core、cli、shim、gui、runtime，
+另有独立的 app 与 engine 工程；测试跟着包/工程走：
 
 | 位置 | 内容 |
 |---|---|
-| `packages/karakara/` | 核心：流水线、后端客户端、CLI（`uv run karakara`） |
+| `packages/karakara-core/` | 纯后端（导入名 `karakara_core`）：流水线、服务、报告、后端客户端 |
+| `packages/karakara-cli/` | CLI（导入名 `karakara_cli`，命令名 `karakara`）：参数、批处理、交互模式 |
+| `packages/karakara/` | 兼容 shim：只转发 `karakara.batch` / `karakara.utils.io`，无 console script |
 | `packages/karakara-gui/` | 临时图形工具：只调全局偏移（`uv run --group gui karakara-gui`） |
 | `packages/karakara-runtime/` | 核心与 worker 共用的底座：仓库定位、日志配置、行协议 |
 | `app/` | PySide6 打轴 app 骨架（`uv run --project app karakara-app`） |
 | `packages/karakara-engine/` | 无状态 align job HTTP 后端（`uv --project packages/karakara-engine run karakara-engine`） |
 | `workers/*/` | 四个重依赖的 worker / 服务，**各自一个 uv project**（自己的 lock 与 `.venv`） |
 | `tests/` | 仓库级检查：文档链接、入口一致性、worker project 的结构闸门 |
+| `packages/karakara/tests/` | 过渡：测试暂时留在这里，import 已指向 `karakara_core` / `karakara_cli` |
 | `scripts/`、`third_party/`、`models/`、`samples/`、`docs/` | 开发脚本、上游代码、模型、样本、文档 |
 
-上表是现状。目标结构（core / engine / cli）还在迁移中，设计稿见
+上表是现状。阶段 2 的包拆分已经落地：core 与 cli 是独立发行版，`karakara` 只剩兼容
+shim（仓库内已没有消费者，保留两条旧 import 路径给外部脚本）。测试还没有全部搬到
+core/cli 的 `tests/`，等 shim 退役时一起处理。目标结构与剩余阶段见
 [docs/design/2026-12-08-engine-app-refactor.md](docs/design/2026-12-08-engine-app-refactor.md)。
 
 为什么这么分、每个环境从哪来，见 [docs/current/environments.md](docs/current/environments.md)。

@@ -7,7 +7,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
-from karakara.utils.metadata import MetadataFilter
+from karakara_core.utils.metadata import MetadataFilter
 from karakara_runtime.paths import repo_file
 
 # ===========================================================================

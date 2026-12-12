@@ -4,8 +4,6 @@ from collections.abc import Callable
 from pathlib import Path
 
 import karakara_app.align_worker as align_worker
-from karakara.reports import LineReport, ProgressEvent, RunCounts, RunReport
-from karakara.service import AlignResult
 from karakara_app.align_dialog import AlignSettings
 from karakara_app.engine_client import align_result_from_payload
 from karakara_app.lrc import lines_from_lyrics
@@ -17,6 +15,8 @@ from karakara_app.model import (
     new_id,
 )
 from karakara_app.report_dialog import ReportDialog
+from karakara_core.reports import LineReport, ProgressEvent, RunCounts, RunReport
+from karakara_core.service import AlignResult
 from lemony_lrc_parser import BasicLyricLine, Lyrics, LyricToken
 from lemony_lrc_parser import LyricLine as LrcLine
 

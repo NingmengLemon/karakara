@@ -4,7 +4,9 @@
 
 | 谁 | 环境从哪来 | 需要 torch 吗 |
 |---|---|---|
-| 核心 `karakara` | 根 `.venv`（`uv sync`，editable） | **不需要** |
+| 纯后端 `karakara-core` | 根 `.venv`（`uv sync`，editable） | **不需要** |
+| CLI `karakara-cli` | 同上 | **不需要** |
+| 兼容 shim `karakara` | 同上（只有 `karakara.batch` / `karakara.utils.io` 两个转发模块） | **不需要** |
 | 图形工具 `karakara-gui` | 同上 | **不需要** |
 | 共用底座 `karakara-runtime` | 同上（只有标准库） | **不需要** |
 | 引擎 `karakara-engine` | `packages/karakara-engine` 自己的 `.venv`（`uv sync --project packages/karakara-engine`） | **不需要** |
@@ -14,8 +16,9 @@
 | 对齐服务（`hfa`） | `workers/aligner-hfa` 自己的 `.venv` | **不需要**：走 onnxruntime，且是 **CPU** 版 |
 | 对齐服务（`qwen3`） | `workers/aligner-qwen3` 自己的 `.venv` | 需要（CUDA 版） |
 
-- **workspace 的成员在根 `pyproject.toml` 里明确列成三个**：`packages/karakara`、
-  `packages/karakara-gui`、`packages/karakara-runtime`，共享一个 lockfile 与一个根 `.venv`。
+- **workspace 的成员在根 `pyproject.toml` 里明确列成五个**：`packages/karakara-core`、
+  `packages/karakara-cli`、`packages/karakara`（shim）、`packages/karakara-gui`、
+  `packages/karakara-runtime`，共享一个 lockfile 与一个根 `.venv`。
 - **`packages/karakara-engine` 不是成员**，是独立的 FastAPI project：自己的
   `pyproject.toml`、`uv.lock`、`.venv`。它只依赖 core/runtime 与 FastAPI，测试要启动
   TestClient，不应该把 FastAPI/uvicorn 塞进根环境。
@@ -28,9 +31,10 @@
   就是「用带路径依赖的独立 project」。
 
 根 `pyproject.toml` 是**虚拟根**（`[tool.uv] package = false`）：它靠
-`dependencies = ["karakara", "karakara-gui", "karakara-runtime"]` 把三个成员拉进根 `.venv`，
-自己不产出分发包。工作区根上的 `[tool.uv.sources]` 与 `[[tool.uv.index]]` 对成员生效，所以
-成员里不用各写一份（`lemony_lrc_parser` 只发在 PyPI 这件事只声明了一次）。
+`dependencies = ["karakara", "karakara-cli", "karakara-core", "karakara-gui", "karakara-runtime"]`
+把五个成员拉进根 `.venv`，自己不产出分发包。工作区根上的 `[tool.uv.sources]` 与
+`[[tool.uv.index]]` 对成员生效，所以成员里不用各写一份（`lemony_lrc_parser` 只发在 PyPI
+这件事只声明了一次）。
 
 ## 怎么跑起来
 
@@ -40,7 +44,7 @@
 主程序、图形工具与引擎：
 
 ```bash
-uv sync                          # 装三个成员
+uv sync                          # 装五个成员
 uv run karakara -l song.lrc -a song.flac -o song.kara.lrc
 
 # app 骨架：独立 project，第一次要 sync
@@ -63,7 +67,7 @@ uv --project workers/separator-demucs run python -m karakara_sep_demucs --info
 uv --project workers/separator-audio-separator run python -m karakara_sep_audio_separator --list-models
 ```
 
-主程序自己拉起分离 worker 时用的也是这条命令（登记表在 `karakara/backends.py`，实现是
+主程序自己拉起分离 worker 时用的也是这条命令（登记表在 `karakara_core/backends.py`，实现是
 `karakara_runtime.paths.uv_project_command`），所以手动与自动两条路径的行为一致。用
 `--project` 而不是 `--directory`：后者会**改掉子进程的工作目录**，日志与相对路径的解析
 跟着变，与手动运行不一致。
@@ -153,10 +157,10 @@ KARAKARA_SEPARATOR_CMD='"C:\sep-env\Scripts\python.exe" "-m" "karakara_sep_demuc
 
 ## 每个环境里有什么
 
-核心的运行时依赖闭包 11 个包 + 本地包 `karakara-runtime`，不含 torch：
+核心的运行时依赖闭包 11 个包（含本地包 `karakara-runtime`），不含 torch：
 
 ```
-av / eval-type-backport / karakara-runtime / lemony-lrc-parser / numpy / pydantic /
+av / karakara-runtime / lemony-lrc-parser / numpy / pydantic /
 pypinyin / regex / requests / soundfile / typing-extensions / zhconv
 ```
 

@@ -6,8 +6,8 @@ from typing import Any, override
 import numpy as np
 import requests
 
-from karakara.typ import NpAudioData, NpAudioSamples
-from karakara.utils.io import DEFAULT_SAMPLE_RATE, save_audio
+from karakara_core.typ import NpAudioData, NpAudioSamples
+from karakara_core.utils.io import DEFAULT_SAMPLE_RATE, save_audio
 
 from ..abc import AbstractAligner, AlignedWord, LangCode
 from .client import Q3FAAlignedWord, Q3FAClient

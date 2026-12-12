@@ -15,7 +15,7 @@ from typing import Any
 from karakara_runtime.logging import worker_env
 from karakara_runtime.paths import uv_project_command
 
-from karakara.separator.abc import AbstractStemSeparator, StemSeparationError
+from karakara_core.separator.abc import AbstractStemSeparator, StemSeparationError
 
 logger = getLogger(__name__)
 
@@ -35,7 +35,7 @@ _STARTUP_GRACE_S = 0.5
 DEFAULT_REQUEST_TIMEOUT_S = 900.0
 
 #: 没给命令、也没设 ``KARAKARA_SEPARATOR_CMD`` 时用的默认 worker（与登记表的默认后端一致）。
-#: 正常路径是 `karakara.backends.build_separator` 显式给出命令；这里只是兜底，
+#: 正常路径是 `karakara_core.backends.build_separator` 显式给出命令；这里只是兜底，
 #: 免得直接 `SubprocessStemSeparator()` 的调用方（测试、脚本）拿到一个空命令。
 DEFAULT_WORKER_PROJECT = "workers/separator-demucs"
 DEFAULT_WORKER_MODULE = "karakara_sep_demucs"

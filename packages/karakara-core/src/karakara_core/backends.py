@@ -128,7 +128,7 @@ def ensure_aligner_language(backend: str, language: str | None) -> None:
     """语言不受支持时**在开跑之前**报错。
 
     ``language`` 为 ``None`` 时不做检查，调用方用 ``None`` 表示 ``--aligner-language auto``：
-    ``auto`` 由 :func:`karakara.utils.lang.detect_dominant_lang` 判定，值域只有
+    ``auto`` 由 :func:`karakara_core.utils.lang.detect_dominant_lang` 判定，值域只有
     ja/zh/en，是所有登记后端都支持的。这里刻意不去"猜"它会判成什么——猜错会把本来
     能跑的歌拦下来。
 

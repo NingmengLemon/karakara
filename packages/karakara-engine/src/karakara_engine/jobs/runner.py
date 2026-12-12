@@ -11,16 +11,16 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from karakara.aligner import HttpAligner
-from karakara.backends import (
+from karakara_core.aligner import HttpAligner
+from karakara_core.backends import (
     build_separator,
     resolve_aligner_url,
     resolve_timeout,
 )
-from karakara.cancel import CancelToken
-from karakara.reports import ProgressCallback
-from karakara.service import AlignOptions, AlignResult, KaraokeService
-from karakara.utils.lrc import Lyrics
+from karakara_core.cancel import CancelToken
+from karakara_core.reports import ProgressCallback
+from karakara_core.service import AlignOptions, AlignResult, KaraokeService
+from karakara_core.utils.lrc import Lyrics
 
 from karakara_engine.config import Settings
 from karakara_engine.jobs.artifacts import write_align_artifacts

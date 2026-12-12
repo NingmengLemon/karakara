@@ -5,14 +5,14 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from karakara.aligner import HttpAligner
-from karakara.backends import build_separator
-from karakara.cancel import Cancellation
-from karakara.errors import Cancelled, NoWordTimingError
-from karakara.reports import ProgressEvent
-from karakara.separator import SubprocessStemSeparator
-from karakara.service import KaraokeService
-from karakara.utils.lrc import SERIALIZE
+from karakara_core.aligner import HttpAligner
+from karakara_core.backends import build_separator
+from karakara_core.cancel import Cancellation
+from karakara_core.errors import Cancelled, NoWordTimingError
+from karakara_core.reports import ProgressEvent
+from karakara_core.separator import SubprocessStemSeparator
+from karakara_core.service import KaraokeService
+from karakara_core.utils.lrc import SERIALIZE
 from lemony_lrc_parser import Lyrics
 from PySide6.QtCore import QObject, Signal, Slot
 

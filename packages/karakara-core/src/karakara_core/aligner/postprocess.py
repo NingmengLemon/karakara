@@ -37,7 +37,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from karakara.aligner.abc import AlignedWord
+from karakara_core.aligner.abc import AlignedWord
 
 #: 零长度占比超过这个值就告警。下面这组刻度来自 **qwen3** 后端：Saya 10.7% /
 #: SACRA 15.3% / samples 24.6% 属"正常"范围，蒲公英 41.8% 则明显是模型在这首歌上

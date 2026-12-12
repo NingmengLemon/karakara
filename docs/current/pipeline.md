@@ -29,7 +29,7 @@
 拆开之后：
 
 - **主环境极小**：运行时依赖闭包只有 11 个包
-  （`av / eval-type-backport / lemony-lrc-parser / numpy / pydantic / pypinyin / regex / requests / soundfile / typing-extensions / zhconv`）。
+  （`av / lemony-lrc-parser / karakara-runtime / numpy / pydantic / pypinyin / regex / requests / soundfile / typing-extensions / zhconv`）。
   CUDA 版 PyTorch 单独就占约 2.7GB，装上它主环境会大一个数量级。
 - **版本诉求不再打架**：分离侧要 `numpy>=2`、主程序锁 `numpy<2`，进程隔离后各用各的。
 - **不强制 GPU**：主进程不初始化 CUDA 上下文；两个 worker 都可以指向另一台机器或另一个环境。
@@ -45,7 +45,7 @@
 
 协议本身只有一份实现（`karakara_runtime.protocol`）：服务端循环、请求校验、计时、错误兜底
 都在那里，两个分离后端只实现 ``separate`` 与 ``info``。客户端那半边在
-`karakara/separator/subprocess.py`。
+`karakara_core/separator/subprocess.py`。
 
 ```jsonc
 // 请求
@@ -95,7 +95,9 @@
 PySide6 app 与 FastAPI engine；它们的环境怎么来见 [environments.md](environments.md)。
 
 ```
-packages/karakara/          核心（发行版 karakara）：CLI + 流水线 + 两个后端客户端
+packages/karakara-core/     纯后端（发行版 karakara-core，导入名 karakara_core）：流水线、服务、报告
+packages/karakara-cli/      CLI（发行版 karakara-cli，导入名 karakara_cli）：参数、批处理、交互模式
+packages/karakara/          兼容 shim（发行版 karakara）：只转发 karakara.batch 与 karakara.utils.io
 packages/karakara-gui/      图形工具（发行版 karakara-gui，导入名 karakara_gui）
 packages/karakara-runtime/  共用底座（只有标准库）：仓库定位、日志配置、行协议
 packages/karakara-engine/   HTTP 引擎（独立 uv project，自己的 lock 与 .venv）：align job API
@@ -109,29 +111,36 @@ justfile                    常用命令（`just` 列出全部）
 tests/                      仓库级检查：文档链接、入口一致性、worker project 的结构闸门
 ```
 
-CLI 只做参数解析与装配，逻辑都在包里，因此都能被直接测试。命令名 `karakara`
-（`uv run karakara`，等价于 `python -m karakara`）。
+CLI 只做参数解析与装配，流水线逻辑在 core，批处理发现与逐项编排在 CLI，因此都能被直接测试。
+命令名 `karakara` 由 `karakara-cli` 提供（`uv run karakara`，等价于 `python -m karakara_cli`）。
+
+`packages/karakara` 是过渡 shim：只保留 `karakara.batch` 与 `karakara.utils.io` 两条 import
+路径，分别转发到 `karakara_cli` / `karakara_core`；它**没有 console script**，避免抢
+`karakara` 命令。测试暂时仍集中在 `packages/karakara/tests`，import 已指向新包，见
+[limits.md](limits.md)。
 
 | 位置 | 职责 |
 |---|---|
-| `karakara/cli.py` | 参数表 + 单文件/批处理两种模式的编排 |
-| `karakara/core.py` | 流水线主体：预处理 → 偏移 → 逐行切段 → 对齐 → 产物 |
-| `karakara/service.py` | 服务层：`KaraokeService.align`、`AlignOptions`、`AlignResult` |
-| `karakara/reports.py` | 进度事件与逐行/整次运行报告 |
-| `karakara/errors.py`、`karakara/cancel.py` | 服务错误类型与取消协议 |
-| `karakara/backends.py` | 后端登记表（分离/对齐）、默认地址、对齐后端的语言能力 |
-| `karakara/batch.py` | 批处理：配对发现、跑一组输入、逐项回收 |
-| `karakara/loss_report.py` | 把 llp 的读写报告汇总成「这次读/写丢了什么」的日志（见 [logging.md](logging.md)） |
-| `karakara/offset.py` | 全局偏移估计与两道校验 |
-| `karakara/preprocess.py` | 归一化 / 颤音抑制 / 可选压缩 |
-| `karakara/aligner/` | 对齐器契约与 HTTP `/align` 客户端（两个后端共用） |
-| `karakara/separator/` | 分离器契约与子进程 worker 适配 |
-| `karakara/utils/` | 音频 IO、LRC 读写、语言判定、元数据过滤 |
+| `karakara_cli/cli.py` | 参数表 + 单文件/批处理两种模式的编排 |
+| `karakara_cli/__main__.py` | `python -m karakara_cli` 入口 |
+| `karakara_core/core.py` | 流水线主体：预处理 → 偏移 → 逐行切段 → 对齐 → 产物 |
+| `karakara_core/service.py` | 服务层：`KaraokeService.align`、`AlignOptions`、`AlignResult` |
+| `karakara_core/reports.py` | 进度事件与逐行/整次运行报告 |
+| `karakara_core/errors.py`、`karakara_core/cancel.py` | 服务错误类型与取消协议 |
+| `karakara_core/backends.py` | 后端登记表（分离/对齐）、默认地址、对齐后端的语言能力 |
+| `karakara_cli/batch.py` | 批处理：配对发现、跑一组输入、逐项回收 |
+| `karakara_core/loss_report.py` | 把 llp 的读写报告汇总成「这次读/写丢了什么」的日志（见 [logging.md](logging.md)） |
+| `karakara_core/offset.py` | 全局偏移估计与两道校验 |
+| `karakara_core/preprocess.py` | 归一化 / 颤音抑制 / 可选压缩 |
+| `karakara_core/aligner/` | 对齐器契约与 HTTP `/align` 客户端（两个后端共用） |
+| `karakara_core/separator/` | 分离器契约与子进程 worker 适配 |
+| `karakara_core/utils/` | 音频 IO、LRC 读写、语言判定、元数据过滤 |
+| `karakara/` | 兼容 shim：`karakara.batch` / `karakara.utils.io` 的转发层，无 console script |
 | `karakara_runtime/` | 核心与 worker 共用的底座（独立发行版，只有标准库）：仓库定位、日志配置、worker 行协议，见 [logging.md](logging.md) 与 [environments.md](environments.md) |
 | `karakara_engine/` | 无状态 HTTP 后端（独立 uv project，`packages/karakara-engine`，默认 `127.0.0.1:8790`）：`/v1/align` job、状态/SSE、取消、`lyrics.lrc` 与 `report.json` artifact；不持有工程，见 [engine README](../../packages/karakara-engine/README.md) |
-| `karakara/interactive.py` | 交互模式的文件对话框（tkinter，只在交互模式 import） |
+| `karakara_cli/interactive.py` | 交互模式的文件对话框（tkinter，只在交互模式 import） |
 | `karakara_gui/cli.py` | 图形工具的入口（命令名 `karakara-gui`，见 [offset-gui.md](offset-gui.md)） |
 | `karakara_app/` | app 骨架：工程/撤销、LRC、音频、时间轴、主窗口、进程内 `KaraokeService` 对齐；入口 `uv run --project app karakara-app`，见 [app/README.md](../../app/README.md) |
-| `workers/*/` | 重依赖的 worker 与服务：**独立 uv project**（各自 lock 与 `.venv`），通过路径依赖共用 `karakara-runtime`；启动命令由 `karakara/backends.py` 的登记表给出 |
+| `workers/*/` | 重依赖的 worker 与服务：**独立 uv project**（各自 lock 与 `.venv`），通过路径依赖共用 `karakara-runtime`；启动命令由 `karakara_core/backends.py` 的登记表给出 |
 | `scripts/check_all.py` | 一次跑完所有环境的闸门（ruff + 每个环境各自的 ty 与 pytest）；project 清单按目录扫描 |
 | `third_party/` | 上游代码的 git submodule（HubertFA；权重在 gitignored 的 `models/`） |

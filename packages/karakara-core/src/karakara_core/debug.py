@@ -9,8 +9,8 @@ from __future__ import annotations
 from logging import getLogger
 from pathlib import Path
 
-from karakara.typ import NpAudioData, NpAudioSamples
-from karakara.utils.io import save_audio
+from karakara_core.typ import NpAudioData, NpAudioSamples
+from karakara_core.utils.io import save_audio
 
 logger = getLogger(__name__)
 

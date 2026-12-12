@@ -9,16 +9,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
-from karakara.aligner.abc import AbstractAligner, AlignedWord, LangCode
-from karakara.cancel import Cancellation
-from karakara.core import ExistingBywordPolicy
-from karakara.errors import Cancelled, InvalidOptions, NoWordTimingError
-from karakara.preprocess import AudioPreprocessConfig
-from karakara.reports import ProgressEvent, RunCounts
-from karakara.separator.abc import AbstractStemSeparator
-from karakara.service import AlignOptions, KaraokeService
-from karakara.trim import TailTrimConfig
-from karakara.utils.metadata import MetadataFilter
+from karakara_core.aligner.abc import AbstractAligner, AlignedWord, LangCode
+from karakara_core.cancel import Cancellation
+from karakara_core.core import ExistingBywordPolicy
+from karakara_core.errors import Cancelled, InvalidOptions, NoWordTimingError
+from karakara_core.preprocess import AudioPreprocessConfig
+from karakara_core.reports import ProgressEvent, RunCounts
+from karakara_core.separator.abc import AbstractStemSeparator
+from karakara_core.service import AlignOptions, KaraokeService
+from karakara_core.trim import TailTrimConfig
+from karakara_core.utils.metadata import MetadataFilter
 from lemony_lrc_parser import BasicLyricLine, LyricLine, Lyrics, LyricToken
 
 #: 与 test_core 一样取一个非 44100 的采样率：能证明主进程用的是人声轨的原生采样率。

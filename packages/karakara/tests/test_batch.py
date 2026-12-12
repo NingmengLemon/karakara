@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from karakara.batch import BatchJob, discover_batch_jobs
+from karakara_cli.batch import BatchJob, discover_batch_jobs
 
 
 def _write_pair(directory: Path, stem: str, suffix: str = ".flac") -> None:

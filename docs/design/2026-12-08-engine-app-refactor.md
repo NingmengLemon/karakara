@@ -1,6 +1,6 @@
 # Engine / App 拆分设计
 
-- 状态：设计稿；阶段 1（core 服务化）、app 骨架与 engine align 骨架已落地，包拆分未做
+- 状态：设计稿；阶段 1（core 服务化）、阶段 2（core/cli 包拆分）与 app 骨架、engine align 骨架已落地；CLI 命令集收缩与删除 `interactive.py` 尚未做，`packages/karakara` 暂为兼容 shim
 - 日期：2026-12-08
 - 决策：`core + engine + cli + app` 四块；engine 无状态；工程由 app 持有；app 技术栈待定（PySide6 / 纯 WebUI / Tauri）；CLI 只保留行级歌词逐字化
 - 产品目标：[2026-12-12-product-goal.md](2026-12-12-product-goal.md)
@@ -440,12 +440,19 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - 把 `interactive` 从 core 调用链移出；core 不再 `input`/`print`/`sys.exit`。
 - 测试：报告/进度/取消/失败路径；现有测试全绿。
 
-### 阶段 2：拆 `karakara-core` 与 `karakara-cli`
+### 阶段 2：拆 `karakara-core` 与 `karakara-cli`（包拆分已完成）
 
-- 新建 `packages/karakara-core` 与 `packages/karakara-cli`，移动代码；更新 workspace/依赖。
-- CLI 收缩为 `align`/`batch`/`doctor`/`version`，保留 `karakara` 命令与旧参数别名；删除 `interactive.py`。
-- 架构闸门：core 无 CLI/HTTP/UI import；CLI 只 import core 公开服务。
-- `packages/karakara` 缩成旧 GUI 的兼容 shim：保留 `karakara.batch` / `karakara.utils.io` 的 import 路径，内部转发到 `karakara_core`（必要时 `karakara_cli`）的公开 API；移除 console script，避免和新 CLI 抢 `karakara` 命令。阶段 5 再和旧 GUI 一起删。
+- 新建 `packages/karakara-core` 与 `packages/karakara-cli`，移动代码；workspace 从三个成员
+  扩到五个（core、cli、shim、gui、runtime），console script 由 `karakara-cli` 提供。
+- CLI 收缩为 `align`/`batch`/`doctor`/`version`、删除 `interactive.py` **尚未做**：这一步只
+  移动代码，命令集、参数与交互模式原样保留，留到后续阶段再收缩。
+- 架构闸门：`packages/karakara/tests/test_architecture.py` 检查 core 不 import CLI/HTTP/UI，
+  也不 import `karakara_cli` / `karakara_engine` / app。
+- `packages/karakara` 缩成旧 import 路径的兼容 shim：保留 `karakara.batch` /
+  `karakara.utils.io` 的 import 路径，内部转发到 `karakara_core` / `karakara_cli`；移除
+  console script，避免和新 CLI 抢 `karakara` 命令。旧 GUI 与仓库内其他代码已全部改 import
+  新包，shim 只给仓库外的调用方过渡用。测试暂时仍集中在 `packages/karakara/tests`，import
+  已指向新包，等兼容期结束、shim 删除时再搬。阶段 5 再删除 shim。
 
 ### 阶段 3：app 骨架与手动路径（骨架已完成，可与阶段 4 并行）
 

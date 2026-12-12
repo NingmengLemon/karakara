@@ -1,4 +1,4 @@
-"""`karakara.trim` 与 `karakara.offset.detect_last_vocal_activity` 的已知答案测试。
+"""`karakara_core.trim` 与 `karakara_core.offset.detect_last_vocal_activity` 的已知答案测试。
 
 裁剪会**动到送给对齐器的音频**，所以每条守卫都要用手算得出的合成曲线钉住：
 该裁的裁、不该裁的一条都不许裁。
@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from karakara.offset import detect_last_vocal_activity
-from karakara.trim import TailTrimConfig, trim_window_end
+from karakara_core.offset import detect_last_vocal_activity
+from karakara_core.trim import TailTrimConfig, trim_window_end
 
 WINDOW_MS = 20.0
 CONFIG = TailTrimConfig()

@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from karakara import cli as cli_module
+from karakara_cli import cli as cli_module
 from karakara_gui import cli as gui_module
 
 

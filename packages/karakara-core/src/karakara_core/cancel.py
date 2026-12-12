@@ -1,7 +1,7 @@
 """协作式取消。
 
 core 只做**查询**：调用方（CLI、engine 的 job runner、app）持有 token，core 在阶段
-边界与逐行循环里问一次 ``is_cancelled()``，命中就抛 :class:`karakara.errors.Cancelled`。
+边界与逐行循环里问一次 ``is_cancelled()``，命中就抛 :class:`karakara_core.errors.Cancelled`。
 core 不负责杀线程/进程，那是适配器的职责（尤其是卡在模型推理里的分离 worker）。
 
 ``CancelToken`` 是协议而不是具体类：engine 可以用自己的 job 状态、asyncio Event 或

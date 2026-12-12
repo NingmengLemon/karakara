@@ -12,8 +12,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
-from karakara.service import AlignResult
-from karakara.utils.lrc import save_lyrics
+from karakara_core.service import AlignResult
+from karakara_core.utils.lrc import save_lyrics
 
 LRC_ARTIFACT = "lyrics.lrc"
 REPORT_ARTIFACT = "report.json"

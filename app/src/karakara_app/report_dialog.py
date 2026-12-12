@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from karakara.reports import RunReport
+from karakara_core.reports import RunReport
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
     QDialog,

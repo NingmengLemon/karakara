@@ -1,0 +1,21 @@
+[project]
+name = "karakara-core"
+version = "0.1.0"
+description = "karakara 的纯后端：领域模型、流水线、服务层、报告与 LRC 序列化"
+requires-python = "==3.12.*"
+dependencies = [
+    "av>=15.1.0",
+    "karakara-runtime",
+    "lemony-lrc-parser>=0.6.0,<0.7.0",
+    "numpy<2",
+    "pydantic>=2.12.4",
+    "pypinyin>=0.55.0",
+    "regex>=2025.11.3",
+    "requests>=2.32.5",
+    "soundfile>=0.13.1",
+    "typing-extensions>=4.15.0",
+    "zhconv>=1.4.3",
+]
+
+[tool.uv]
+package = true

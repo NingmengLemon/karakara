@@ -4,7 +4,7 @@
 出品这类制作人员与鸣谢信息，以及段落标记（`(间奏)`、`【サビ】`、`---`、`Music:`、`End`、
 `終わり`）。它们不该被送去对齐。
 
-配置在 `metadata_filter.toml`，实现是 `karakara/utils/metadata.py`，用 `--metadata-filter`
+配置在 `metadata_filter.toml`，实现是 `karakara_core/utils/metadata.py`，用 `--metadata-filter`
 可以换成别的文件（默认按项目根目录定位，不依赖 CWD）。
 
 ## 五种检测策略（逻辑或）

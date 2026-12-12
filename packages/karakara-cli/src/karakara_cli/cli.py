@@ -1,10 +1,10 @@
-"""CLI 入口：只做参数解析与装配，逻辑在 :mod:`karakara` 包里。
+"""CLI 入口：只做参数解析与装配，逻辑在 :mod:`karakara_core` 包里。
 
 这里刻意保留三样东西：参数解析器、两个运行模式（单文件/批处理）的**编排**、
 以及仓库自带配置文件的定位。真正的逻辑（发现配对、跑一组输入、后端登记表、
-文件对话框）都在包本体里，可以被直接测试。
+文件对话框）都在 ``karakara_core`` / ``karakara_cli`` 里，可以被直接测试。
 
-命令名 ``karakara``（``[project.scripts]``），也可以用 ``python -m karakara``。
+命令名 ``karakara``（``[project.scripts]``），也可以用 ``python -m karakara_cli``。
 """
 
 from __future__ import annotations
@@ -15,12 +15,9 @@ from dataclasses import replace
 from logging import DEBUG, getLogger
 from pathlib import Path
 
-from karakara_runtime.logging import add_logging_arguments, setup_logging
-from karakara_runtime.paths import repo_file
-
-from karakara import backends
-from karakara.aligner import HttpAligner
-from karakara.backends import (
+from karakara_core import backends
+from karakara_core.aligner import HttpAligner
+from karakara_core.backends import (
     ALIGNER_BACKENDS,
     DEFAULT_ALIGNER_BACKEND,
     DEFAULT_SEPARATOR_BACKEND,
@@ -28,18 +25,21 @@ from karakara.backends import (
     UnsupportedAlignerGranularity,
     UnsupportedAlignerLanguage,
 )
-from karakara.batch import (
+from karakara_core.preprocess import AudioPreprocessConfig
+from karakara_core.separator import SubprocessStemSeparator
+from karakara_core.service import AlignOptions, KaraokeService
+from karakara_core.trim import TailTrimConfig
+from karakara_core.utils.metadata import MetadataFilter
+from karakara_runtime.logging import add_logging_arguments, setup_logging
+from karakara_runtime.paths import repo_file
+
+from karakara_cli.batch import (
     BatchJob,
     discover_batch_jobs,
     process_job,
     release_item_resources,
 )
-from karakara.interactive import ask_for_input_file, ask_for_output_path
-from karakara.preprocess import AudioPreprocessConfig
-from karakara.separator import SubprocessStemSeparator
-from karakara.service import AlignOptions, KaraokeService
-from karakara.trim import TailTrimConfig
-from karakara.utils.metadata import MetadataFilter
+from karakara_cli.interactive import ask_for_input_file, ask_for_output_path
 
 logger = getLogger(__name__)
 
@@ -56,7 +56,7 @@ def _describe(descriptions: Iterable[str]) -> str:
 def build_parser() -> argparse.ArgumentParser:
     """构建命令行参数解析器。"""
     parser = argparse.ArgumentParser(
-        # prog 写死：argparse 缺省取 sys.argv[0]，`python -m karakara` 时会渲染成
+        # prog 写死：argparse 缺省取 sys.argv[0]，`python -m karakara_cli` 时会渲染成
         # "__main__.py"，与命令行上的 `karakara` 看起来像两个程序。
         prog="karakara",
         description="Karaoke lyrics alignment tool — 根据音频和行级 LRC 歌词生成词级逐字歌词",

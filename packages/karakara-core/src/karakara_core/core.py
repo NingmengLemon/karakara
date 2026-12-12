@@ -10,33 +10,33 @@ from lemony_lrc_parser import BasicLyricLine, LyricLine, Lyrics, LyricToken
 from lemony_lrc_parser.offset import apply_delta
 from numpy.typing import NDArray
 
-from karakara.aligner.abc import AbstractAligner, AlignedWord, LangCode
-from karakara.aligner.postprocess import (
+from karakara_core.aligner.abc import AbstractAligner, AlignedWord, LangCode
+from karakara_core.aligner.postprocess import (
     DEGENERATE_RATIO_WARN,
     ZeroLengthStats,
     count_zero_length,
     refine_collapsed_words,
 )
-from karakara.cancel import CancelToken
-from karakara.debug import AudioDumper
-from karakara.errors import Cancelled
-from karakara.offset import (
+from karakara_core.cancel import CancelToken
+from karakara_core.debug import AudioDumper
+from karakara_core.errors import Cancelled
+from karakara_core.offset import (
     DEFAULT_ANCHOR_TOLERANCE_MS,
     estimate_offset,
     suggest_offset_from_onset,
     validate_estimated_offset,
 )
-from karakara.preprocess import (
+from karakara_core.preprocess import (
     AudioPreprocessConfig,
     compress_dynamic_range,
     normalize_loudness,
     suppress_vibrato,
 )
-from karakara.separator.abc import AbstractStemSeparator
-from karakara.trim import TailTrimConfig
-from karakara.utils.io import load_audio_native, ms2sample
-from karakara.utils.lang import detect_lang
-from karakara.utils.metadata import MetadataFilter
+from karakara_core.separator.abc import AbstractStemSeparator
+from karakara_core.trim import TailTrimConfig
+from karakara_core.utils.io import load_audio_native, ms2sample
+from karakara_core.utils.lang import detect_lang
+from karakara_core.utils.metadata import MetadataFilter
 
 logger = getLogger(__name__)
 
@@ -290,7 +290,7 @@ def _apply_offset(
     3. **什么都不做**（默认）：按不偏移处理。
 
     自动估计**默认关闭**是刻意的：实测它误判偏多（两条能量判据各自都会错、且错在不同的
-    歌上，见 :func:`~karakara.offset.validate_estimated_offset` 的表格），而错一次的代价
+    歌上，见 :func:`~karakara_core.offset.validate_estimated_offset` 的表格），而错一次的代价
     是把整首歌的切段推离人声。要偏移请用 ``--offset`` 手动指定，或者用图形工具
     （``karakara-gui``）对着波形调。
 
@@ -300,8 +300,8 @@ def _apply_offset(
       总有一条 ``[00:00.000]`` 的元数据行（如「作词 : xxx」），它不参与对齐，却会把任何
       负偏移完整抵消掉，连手动指定的负值也会被静默丢弃（实测：含 0ms 行的文件上
       ``--offset -200`` 的净偏移为 0）。
-    * 自动估计的两道校验是：行区间对比度（:func:`~karakara.offset.validate_estimated_offset`）
-      与「第一次持续人声」锚点（:func:`~karakara.offset.suggest_offset_from_onset`）。
+    * 自动估计的两道校验是：行区间对比度（:func:`~karakara_core.offset.validate_estimated_offset`）
+      与「第一次持续人声」锚点（:func:`~karakara_core.offset.suggest_offset_from_onset`）。
     """
     if offset_ms is not None and estimate:
         raise ValueError(
@@ -628,7 +628,7 @@ def _align_line(
     ``None``，同样按单行失败计。
 
     ``refine_collapsed`` 打开时，对齐器返回的零长度单元会被摊进其后的空隙
-    （见 :func:`karakara.aligner.postprocess.refine_collapsed_words`）；无论开关与否，
+    （见 :func:`karakara_core.aligner.postprocess.refine_collapsed_words`）；无论开关与否，
     零长度单元的文本都会在 ``_build_aligned_content`` 里被并进相邻 token。
 
     ``ja_granularity`` 原样转给对齐器：它只改变后端**把モーラ归回哪一段**，不改变
@@ -729,16 +729,16 @@ def gen_kara(
     ``separate_work_dir`` 是分离中间产物的落盘位置；``None`` 用系统临时目录。
 
     ``refine_collapsed_words`` 对应 ``--refine-collapsed-words``：把对齐器返回的
-    零长度单元摊进其后的空隙（详见 :mod:`karakara.aligner.postprocess`）。默认关闭是
+    零长度单元摊进其后的空隙（详见 :mod:`karakara_core.aligner.postprocess`）。默认关闭是
     因为那是**推断值**——模型只说了"这两个边界落在同一帧里"（qwen3 后端是 80ms 的
     离散槽位，HubertFA 是 10ms 帧）。无论开关与否，零长度单元的**文本**都不会丢，
     只会并进相邻 token。
 
     ``trim_line_tail`` 对应 ``--trim-line-tail``：把窗口右端（下一行起点，或显式行尾）
     提前到「人声结束 + 余量」，免得尾部间奏被对齐器摊给最后一个单元、把行尾拖到间奏里
-    （参数、守卫与实测依据见 :mod:`karakara.trim`）。``None`` 表示关闭。
+    （参数、守卫与实测依据见 :mod:`karakara_core.trim`）。``None`` 表示关闭。
     """
-    from karakara.service import AlignOptions, KaraokeService
+    from karakara_core.service import AlignOptions, KaraokeService
 
     options = AlignOptions(
         aligner_language=aligner_language,
@@ -770,7 +770,7 @@ def _report_zero_length(stats: ZeroLengthStats) -> None:
     HubertFA 是 10ms，实测日文只有 1.9%；可选的 qwen3 量化在 80ms，实测逐首
     10.7% / 15.3% / 24.6% 属正常范围，41.8% 那首则明显是模型吃力。所以这是一个
     「这首歌有没有顶到当前后端的能力边界」的信号，而不是跨后端可比的绝对刻度。
-    根因与实测数据见 :mod:`karakara.aligner.postprocess`。
+    根因与实测数据见 :mod:`karakara_core.aligner.postprocess`。
     """
     if not stats.units:
         return

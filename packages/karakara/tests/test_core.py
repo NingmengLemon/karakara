@@ -9,12 +9,12 @@ from typing import Literal
 import numpy as np
 import pytest
 import soundfile as sf
-from karakara.aligner.abc import AbstractAligner, AlignedWord, LangCode
-from karakara.core import gen_kara
-from karakara.preprocess import AudioPreprocessConfig
-from karakara.separator.abc import AbstractStemSeparator
-from karakara.trim import TailTrimConfig
-from karakara.utils.metadata import MetadataFilter
+from karakara_core.aligner.abc import AbstractAligner, AlignedWord, LangCode
+from karakara_core.core import gen_kara
+from karakara_core.preprocess import AudioPreprocessConfig
+from karakara_core.separator.abc import AbstractStemSeparator
+from karakara_core.trim import TailTrimConfig
+from karakara_core.utils.metadata import MetadataFilter
 from lemony_lrc_parser import Lyrics
 
 #: 测试用的分离采样率。刻意取一个非默认值（不是 44100），这样"主进程到底有

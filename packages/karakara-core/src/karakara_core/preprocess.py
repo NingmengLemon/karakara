@@ -11,7 +11,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from karakara.typ import NpAudioData, NpAudioSamples
+from karakara_core.typ import NpAudioData, NpAudioSamples
 
 # --------------------------------------------------------------------------
 # 预处理配置

@@ -1,4 +1,4 @@
-"""`karakara.utils.io` 的读写往返测试。"""
+"""`karakara_core.utils.io` 的读写往返测试。"""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from karakara.utils.io import load_audio_native, save_audio
+from karakara_core.utils.io import load_audio_native, save_audio
 from numpy.typing import NDArray
 
 

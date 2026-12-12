@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile, status
-from karakara.utils.lrc import Lyrics, load_lyrics
+from karakara_core.utils.lrc import Lyrics, load_lyrics
 
 from karakara_engine.app.dependencies import get_job_manager
 from karakara_engine.errors import ApiError

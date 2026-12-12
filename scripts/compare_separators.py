@@ -44,11 +44,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
-from karakara.backends import SEPARATOR_BACKENDS
-from karakara.offset import build_energy_curve, estimate_offset
-from karakara.separator import SubprocessStemSeparator
-from karakara.utils.io import load_audio_native
-from karakara.utils.metadata import MetadataFilter
+from karakara_core.backends import SEPARATOR_BACKENDS
+from karakara_core.offset import build_energy_curve, estimate_offset
+from karakara_core.separator import SubprocessStemSeparator
+from karakara_core.utils.io import load_audio_native
+from karakara_core.utils.metadata import MetadataFilter
 from karakara_runtime.paths import repo_file, uv_project_command
 from lemony_lrc_parser import Lyrics
 from lemony_lrc_parser.offset import apply_delta

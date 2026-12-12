@@ -37,7 +37,7 @@
 ## 一行日志长什么样
 
 ```
-10:46:03 INFO    [main] karakara.core: aligning line 12: sample_point[1234567, 2345678] '……'
+10:46:03 INFO    [main] karakara_core.core: aligning line 12: sample_point[1234567, 2345678] '……'
 ```
 
 格式是 `时间 级别 [进程标签] logger 名: 消息`，定义在
@@ -48,14 +48,14 @@
 
 | 标签 | 谁 |
 |---|---|
-| `main` | `karakara`（`karakara.cli`） |
+| `main` | `karakara-cli`（`karakara_cli.cli`） |
 | `gui` | `karakara-gui`（`karakara_gui.cli`） |
 | `demucs` / `audio-sep` | 两个分离 worker |
 | `hfa` / `qwen3` | 两个对齐服务 |
 
 ## 读写丢了什么
 
-`karakara.loss_report` 每个文件报两行：读入一行、写出一行。来源是 `lemony_lrc_parser`
+`karakara_core.loss_report` 每个文件报两行：读入一行、写出一行。来源是 `lemony_lrc_parser`
 从 0.5.0 起给出的结构化报告（读入侧 `ParseReport`、写出侧 `DumpReport`），它把「哪些行被
 丢弃 / 哪些逐字标记被忽略 / 哪条行尾推断被丢弃 / 哪些东西写不出来」变成了数据。这件事有
 必要自己报，因为 llp 的日志被压到了 `INFO`（见下面「代码在哪」最后一节），它 DEBUG 级别的
@@ -73,7 +73,7 @@
 级别由**有没有真的丢信息**决定，不照抄 llp 的 `STRICT_ERROR_CODES`。`end-marker-ignored`
 （只有时间戳的行补不上行尾）丢的是一个时间点，不丢正文也不丢逐字时间，所以降到 `debug`。
 两种实际形态都不带信息：文件开头那种没有正文的占位时间戳行（`[00:00.00]` 后面直接跟第一句
-歌词），以及文件结尾重复的结束标记。豁免清单是 `karakara/loss_report.py` 的
+歌词），以及文件结尾重复的结束标记。豁免清单是 `karakara_core/loss_report.py` 的
 `BENIGN_PARSE_CODES`，只有两个代码，改它要带实测依据。
 
 实测 6659 个真实 LRC，`end-marker-ignored` 命中 547 个文件（8.2%）、共 1334 条；而重复
@@ -89,8 +89,8 @@
 上面说的「重复」），写出侧的 37 条属于不算损失的那一类：
 
 ```
-DEBUG [main] karakara.loss_report: read samples\spark_for_dream.lrc: nothing to report
-DEBUG [main] karakara.loss_report: wrote tmp\e2e_rc1.lrc: 37 structural note(s), nothing lost (bracket-first-tag-adds-token 37)
+DEBUG [main] karakara_core.loss_report: read samples\spark_for_dream.lrc: nothing to report
+DEBUG [main] karakara_core.loss_report: wrote tmp\e2e_rc1.lrc: 37 structural note(s), nothing lost (bracket-first-tag-adds-token 37)
 ```
 
 ## 跨进程怎么传
@@ -125,9 +125,9 @@ DEBUG [main] karakara.loss_report: wrote tmp\e2e_rc1.lrc: 37 structural note(s),
 | `worker_env` | 父进程算给子进程的环境变量 |
 | `add_logging_arguments` / `add_log_file_argument` | 两边的 argparse 开关 |
 
-放在 `karakara-runtime` 而不是核心包里的原因：worker 装不下整个 `karakara`（numpy 的版本
-诉求与分离侧相反），但这个格式必须与主进程一致，否则同一个终端里两边的行没法一起读。
-这个包只有标准库，塞进任何一个重环境都几乎免费。
+放在 `karakara-runtime` 而不是核心包里的原因：worker 装不下整个核心栈（`karakara-core` +
+`karakara-cli`；numpy 的版本诉求与分离侧相反），但这个格式必须与主进程一致，否则同一个
+终端里两边的行没法一起读。这个包只有标准库，塞进任何一个重环境都几乎免费。
 
 `setup_*` 都是**幂等**的：重复调用会先摘掉上一次装的 handler。不这么做，每调一次就多打
 一行，而症状（输出翻倍）离原因很远。
