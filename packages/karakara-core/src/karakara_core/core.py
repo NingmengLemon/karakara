@@ -721,7 +721,7 @@ def gen_kara(
 
     ``ja_granularity`` 对应 ``--aligner-ja-granularity``：日文片段按 pykakasi 的词
     聚合（``"word"``）还是按字符聚合（``"char"``）。默认 ``None`` 表示不指定、由服务端
-    取自己的默认值（``hfa`` 是 ``char``，``qwen3`` 是 ``word``）。它只改变**把モーラ
+    取自己的默认值（``hfa`` 是 ``char``）。它只改变**把モーラ
     归回哪一段**，送进模型的 ``.lab`` 完全相同，因此对齐质量与耗时都不受影响
     （见 :mod:`karakara_align_hfa.languages`）。
 
@@ -729,8 +729,8 @@ def gen_kara(
 
     ``refine_collapsed_words`` 对应 ``--refine-collapsed-words``：把对齐器返回的
     零长度单元摊进其后的空隙（详见 :mod:`karakara_core.aligner.postprocess`）。默认关闭是
-    因为那是**推断值**——模型只说了"这两个边界落在同一帧里"（qwen3 后端是 80ms 的
-    离散槽位，HubertFA 是 10ms 帧）。无论开关与否，零长度单元的**文本**都不会丢，
+    因为那是**推断值**——模型只说了"这两个边界落在同一帧里"（HubertFA 是 10ms 帧）。
+    无论开关与否，零长度单元的**文本**都不会丢，
     只会并进相邻 token。
 
     ``trim_line_tail`` 对应 ``--trim-line-tail``：把窗口右端（下一行起点，或显式行尾）
@@ -765,10 +765,9 @@ def gen_kara(
 def _report_zero_length(stats: ZeroLengthStats) -> None:
     """把零长度词占比当质量信号报出来。
 
-    零长度单元在播放器里无法单独高亮，而它有多少取决于**后端的帧移**：默认的
-    HubertFA 是 10ms，实测日文只有 1.9%；可选的 qwen3 量化在 80ms，实测逐首
-    10.7% / 15.3% / 24.6% 属正常范围，41.8% 那首则明显是模型吃力。所以这是一个
-    「这首歌有没有顶到当前后端的能力边界」的信号，而不是跨后端可比的绝对刻度。
+    零长度单元在播放器里无法单独高亮，而它有多少取决于**后端的帧移**：HubertFA
+    是 10ms，实测日文只有 1.9%。这是一个「这首歌有没有顶到当前后端的能力边界」的
+    信号，而不是跨后端可比的绝对刻度。
     根因与实测数据见 :mod:`karakara_core.aligner.postprocess`。
     """
     if not stats.units:

@@ -1,10 +1,8 @@
 """`/align` 的 HTTP 服务：HubertFA 后端。
 
-契约与 qwen3 服务**逐字一致**（单文件返回对象、多文件返回数组、`language` 同时接受
-Qwen 那套名字与短代码）。两边的漂移由
-``packages/karakara-core/tests/test_aligner_backends.py::test_both_servers_declare_the_same_form_fields``
-机械检查，所以这里**刻意**各写一份而不是抽公共骨架：两个后端的依赖与发布节奏不同，
-共同的只有接口形状。
+契约：单文件返回对象、多文件返回数组、`language` 同时接受名字与短代码。客户端与
+服务端的表单字段漂移由
+``packages/karakara-core/tests/test_aligner_backends.py`` 机械检查。
 
 服务不持有模型状态：推理在 :mod:`karakara_align_hfa.inference` 里，模型常驻在那里。
 """
@@ -26,7 +24,7 @@ from karakara_align_hfa.languages import (
 logger = logging.getLogger("karakara.align_hfa.server")
 
 DEFAULT_HOST = "127.0.0.1"
-#: 与 qwen 服务的 8787 区分开，便于同时起两个后端做 A/B。
+#: 固定 8788，避开引擎的 8790 与旧服务端口。
 DEFAULT_PORT = 8788
 
 app = FastAPI(title="HubertFA Aligner Service", version="1.0.0")
@@ -72,8 +70,8 @@ def align(
 ) -> list[AlignResponse] | AlignResponse:
     """对音频和文本做强制对齐，返回逐单元的 `(text, start, end)`。
 
-     契约与 Qwen 服务一致：**单文件返回对象，多文件返回数组**（详见
-     `workers/aligner-qwen3/src/karakara_align_qwen3/server.py` 的说明）。`language` 既接受 Qwen 那套名字也接受短代码。
+     单文件返回对象，多文件返回数组。`language` 既接受 ``Chinese`` 这类名字，
+    也接受 ``zh`` 这类短代码。
 
      `ja_granularity="char"` 把日文片段从 pykakasi 的分词细到**字符**：模型给的是
     モーラ级区间，这里只改「把モーラ归回哪一段」。``.lab`` 不变，所以对齐结果与耗时
@@ -136,7 +134,7 @@ def align(
 
 @app.get("/supported_languages")
 def supported_languages() -> list[str]:
-    """本服务能处理的语言（与 qwen3 服务同名端点，便于统一探测）。
+    """本服务能处理的语言（短代码）。
 
     返回的是**短代码**，即 ``LANGUAGE_ALIASES`` 的值域。主程序侧的语言能力登记表
     与此处的漂移由 ``packages/karakara-core/tests/test_aligner_backends.py`` 机械检查。

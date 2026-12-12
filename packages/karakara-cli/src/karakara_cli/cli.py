@@ -118,7 +118,7 @@ def build_parser() -> argparse.ArgumentParser:
         choices=tuple(ALIGNER_BACKENDS),
         default=DEFAULT_ALIGNER_BACKEND,
         help=(
-            f"对齐后端（默认: {DEFAULT_ALIGNER_BACKEND}）。两者是独立服务、共用同一套 "
+            f"对齐后端（默认: {DEFAULT_ALIGNER_BACKEND}）。各后端是独立服务、共用同一套 "
             f"/align 契约：{_describe(b.description for b in ALIGNER_BACKENDS.values())}"
         ),
     )
@@ -150,9 +150,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--aligner-language",
-        # 选项集合是两个后端语言能力的**并集**（yue/ko 只有 qwen3 支持），
-        # 所以选了 hfa 又给 yue/ko 时由 main() 在开跑前拦下。
-        choices=("auto", "zh", "ja", "en", "yue", "ko"),
+        # 选项集合来自登记表的语言能力；HFA 目前只支持 zh/ja/en。
+        choices=("auto", "zh", "ja", "en"),
         default="auto",
         help=(
             "送给对齐器的语言；auto=按整首歌判定（有假名判日语，否则有汉字判中文，"
@@ -161,14 +160,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--aligner-ja-granularity",
-        # 选项集合同样是两个后端粒度的**并集**（char 只有 hfa 支持），所以选了
-        # qwen3 又给 char 时由 main() 在开跑前拦下。不传表示"用该后端自己的默认值"，
-        # 默认值按后端定（见 backends.AlignerBackend.default_granularity）。
+        # 不传表示"用该后端自己的默认值"，默认值按后端定（见
+        # backends.AlignerBackend.default_granularity）。
         choices=("word", "char"),
         default=None,
         help=(
             "日文片段的粒度：word=按 pykakasi 的分词，char=细到字符。不指定时用后端自己的"
-            "默认值（hfa 是 char，qwen3 只能 word）。对齐器给的是モーラ级区间，char 只是"
+            "默认值（hfa 是 char）。对齐器给的是モーラ级区间，char 只是"
             "把モーラ归回每个字符，送进模型的内容完全相同，所以对齐质量与耗时不变，只是"
             "产物里的单元更多（25 首实测里每首中位 202 -> 423 个）。代价是有短单元：逐字下"
             "每首约 6%% 的单元短于 30ms（按词约 1%%），高亮时会一闪而过；两种粒度都不会"
@@ -207,8 +205,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "把对齐器返回的零长度词摊进其后的空隙（默认关闭）。时长不足一个对齐"
-            "帧的词会拿到 start==end，在播放器里无法单独高亮：qwen3 后端帧移 80ms 时"
-            "实测占 22.5%%，默认的 HubertFA 是 10ms、约 1.9%%。打开后按文本长度加权"
+            "帧的词会拿到 start==end，在播放器里无法单独高亮：HubertFA 的帧移是 10ms，"
+            "实测约 1.9%%。打开后按文本长度加权"
             "把它摊进后面的空隙，且不改动任何被模型报告过的边界。这是**推断值**，"
             "所以默认关闭"
         ),

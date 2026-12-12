@@ -288,9 +288,9 @@ def test_align_settings_limits_lines() -> None:
 def test_align_settings_passes_explicit_engine_values() -> None:
     settings = AlignSettings(
         engine_url="http://127.0.0.1:8790",
-        aligner_backend="qwen3",
-        aligner_url="http://127.0.0.1:8787",
+        aligner_backend="hfa",
+        aligner_url="http://127.0.0.1:8788",
     )
     request = settings.to_request_options()
-    assert request["aligner_url"] == "http://127.0.0.1:8787"
-    assert request["aligner_backend"] == "qwen3"
+    assert request["aligner_url"] == "http://127.0.0.1:8788"
+    assert request["aligner_backend"] == "hfa"

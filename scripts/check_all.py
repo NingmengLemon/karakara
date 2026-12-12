@@ -1,6 +1,6 @@
 """一次跑完所有环境的闸门。
 
-仓库是 uv workspace + 四个 worker、一个 engine **独立 project**，所以「检查」
+仓库是 uv workspace + 三个 worker、一个 engine **独立 project**，所以「检查」
 不再是一条命令能覆盖的：
 
 * ruff 与 import 解析无关，一条命令扫全仓库；
@@ -11,7 +11,7 @@
 
 用法::
 
-    uv run python scripts/check_all.py              # ruff + ty + pytest（14 步）
+    uv run python scripts/check_all.py              # ruff + ty + pytest（12 步）
     uv run python scripts/check_all.py --only packages  # 只看根环境（含 app，快速循环）
     uv run python scripts/check_all.py --only engine    # 只看 engine
 """

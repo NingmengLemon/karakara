@@ -8,12 +8,12 @@
     # 默认后端（hfa）；缺分离人声时加 --separate 跑一次并缓存
     python scripts/check_aligner_stability.py --lrc song.lrc --audio song.flac --separate
 
-    # 与另一个后端对照
+    # 换个地址或后端
     python scripts/check_aligner_stability.py --lrc song.lrc --audio song.flac \
-        --aligner-backend qwen3 --tag _qwen3
+        --url http://other-host:8788
 
     # 阈值可调（判据是「行内边界漂移中位数 < 一个帧移」）
-    python scripts/check_aligner_stability.py --lrc ... --audio ... --frame-ms 80
+    python scripts/check_aligner_stability.py --lrc ... --audio ... --frame-ms 10
 
 为什么这样度量
 --------------
@@ -62,7 +62,7 @@ from karakara_runtime.paths import repo_file
 
 SAMPLE_RATE = 44100
 DEFAULT_PAD_MS = 100
-#: 判据：行内边界漂移的中位数小于一个帧移。HubertFA 是 10ms，Qwen3 是 80ms。
+#: 判据：行内边界漂移的中位数小于一个帧移。HubertFA 是 10ms。
 DEFAULT_FRAME_MS = 10.0
 DEFAULT_MAX_LINES = 20
 DEFAULT_OUT_DIR = Path("tmp/perturbation")
@@ -518,7 +518,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--url", default=None, help="对齐服务地址；缺省按后端取")
     parser.add_argument(
         "--language",
-        choices=("auto", "zh", "ja", "en", "yue", "ko"),
+        choices=("auto", "zh", "ja", "en"),
         default="auto",
         help="送给对齐器的语言（默认: auto=按整首歌判定）",
     )
@@ -529,7 +529,7 @@ def main(argv: list[str] | None = None) -> int:
         "--frame-ms",
         type=float,
         default=DEFAULT_FRAME_MS,
-        help="判据用的帧移（默认: 10=HubertFA；qwen3 是 80）",
+        help="判据用的帧移（默认: 10=HubertFA）",
     )
     parser.add_argument(
         "--max-lines",

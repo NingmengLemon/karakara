@@ -22,7 +22,7 @@ workers 保持独立 uv project；runtime 保持共用底座。
 
 ## 2. 非目标
 
-- 不在本轮重写分离/对齐算法，也不改 HFA、Qwen3、Demucs、audio-separator 的模型选择。
+- 不在本轮重写分离/对齐算法，也不改 HFA、Demucs、audio-separator 的模型选择。
 - 不把 engine 做成多用户服务：默认 localhost，不做鉴权、账号、配额、数据库。
 - 不承诺旧 `karakara` import 路径的兼容；CLI 命令与参数体验另算。
 - 不在本文定 app 的框架（PySide6 / Electron / Tauri / Web / 原生都行），只定它需要的契约。
@@ -116,7 +116,7 @@ karakara_core/
     cancel.py          # CancelToken 协议
   infrastructure/
     backends.py        # 后端登记表
-    aligner_http.py    # HttpAligner / Q3FA 客户端
+    aligner_http.py    # HttpAligner 客户端
     separator_subprocess.py
     debug.py           # AudioDumper
   utils/
@@ -141,7 +141,7 @@ class AlignOptions:
     separator_model: str | None = None
     separator_device: str | None = None
     separator_timeout: float = 900.0
-    language: Literal["auto", "zh", "ja", "en", "yue", "ko"] = "auto"
+    language: Literal["auto", "zh", "ja", "en"] = "auto"
     target_lang: LangCode | None = None
     ja_granularity: str | None = None
     offset_ms: float | None = None

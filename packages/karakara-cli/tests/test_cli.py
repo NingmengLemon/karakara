@@ -358,12 +358,12 @@ def test_build_aligner_uses_the_backend_default_url(
 
     monkeypatch.setattr(main_module, "HttpAligner", FakeAligner)
 
-    main_module.build_aligner(_aligner_args(aligner_backend="qwen3"))
-    assert recorded["base_url"] == ALIGNER_BACKENDS["qwen3"].default_url
+    main_module.build_aligner(_aligner_args(aligner_backend="hfa"))
+    assert recorded["base_url"] == ALIGNER_BACKENDS["hfa"].default_url
     assert recorded["timeout"] == 120.0
 
     main_module.build_aligner(
-        _aligner_args(aligner_backend="qwen3", aligner_url="http://other:9000")
+        _aligner_args(aligner_backend="hfa", aligner_url="http://other:9000")
     )
     assert recorded["base_url"] == "http://other:9000"
 
@@ -384,88 +384,8 @@ def test_build_aligner_turns_non_positive_timeout_into_none(
 
 
 # --------------------------------------------------------------------------
-# main()：语言能力在开跑前拦截
-# --------------------------------------------------------------------------
-
-
-def test_main_rejects_a_language_the_backend_lacks(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """`hfa` 不支持 yue/ko：必须在开跑前以退出码 2 拦下，并指出能用的后端。
-
-    回归：此前这条路径要跑到服务端才拿到 400，而那时人声分离已经白跑完了。
-    """
-    with pytest.raises(SystemExit) as info:
-        main_module.main(
-            ["--lyrics", "a.lrc", "--audio", "a.flac", "--aligner-language", "ko"]
-        )
-
-    assert info.value.code == 2
-    stderr = capsys.readouterr().err
-    assert "不支持语言" in stderr
-    assert "qwen3" in stderr
-
-
-def test_main_accepts_the_same_language_on_qwen3(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """同一个语言在 qwen3 上不该被拦（拦的是能力，不是语言本身）。"""
-    seen: list[argparse.Namespace] = []
-
-    def fake_run_single(args: argparse.Namespace) -> int:
-        seen.append(args)
-        return 0
-
-    monkeypatch.setattr(main_module, "run_single", fake_run_single)
-
-    with pytest.raises(SystemExit):
-        main_module.main(
-            [
-                "--lyrics",
-                "a.lrc",
-                "--audio",
-                "a.flac",
-                "--aligner-backend",
-                "qwen3",
-                "--aligner-language",
-                "ko",
-            ]
-        )
-
-    assert len(seen) == 1
-    assert seen[0].aligner_language == "ko"
-
-
-# --------------------------------------------------------------------------
 # --aligner-ja-granularity：能力同样在开跑前拦
 # --------------------------------------------------------------------------
-
-
-def test_main_rejects_char_granularity_on_qwen3(
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    """`qwen3` 没有 G2P 层，拿不到逐字粒度：开跑前退出码 2，并指出该换哪个后端。
-
-    与语言那条同样的理由：留到服务端才报 400 的话，人声分离已经白跑完了。
-    """
-    with pytest.raises(SystemExit) as info:
-        main_module.main(
-            [
-                "--lyrics",
-                "a.lrc",
-                "--audio",
-                "a.flac",
-                "--aligner-backend",
-                "qwen3",
-                "--aligner-ja-granularity",
-                "char",
-            ]
-        )
-
-    assert info.value.code == 2
-    stderr = capsys.readouterr().err
-    assert "日文粒度" in stderr
-    assert "hfa" in stderr
 
 
 def test_main_accepts_char_granularity_on_hfa(
@@ -495,18 +415,8 @@ def test_main_accepts_char_granularity_on_hfa(
     assert seen[0].aligner_ja_granularity == "char"
 
 
-@pytest.mark.parametrize(
-    ("backend", "expected"),
-    [("hfa", "char"), ("qwen3", "word")],
-)
-def test_default_granularity_is_per_backend(
-    monkeypatch: pytest.MonkeyPatch, backend: str, expected: str
-) -> None:
-    """不传粒度时各用各的默认值，而且都不会被开跑前的预检拦下。
-
-    这正是「默认值不能是全局常量」的原因：``char`` 只有 hfa 给得起，若命令行默认就是
-    ``char``，不带参数的 qwen3 会在 ``parser.error`` 上退出。
-    """
+def test_default_granularity_is_hfa_char(monkeypatch: pytest.MonkeyPatch) -> None:
+    """不传粒度时用 HFA 自己的默认值，而且不会被开跑前的预检拦下。"""
     seen: list[argparse.Namespace] = []
 
     def fake_run_single(args: argparse.Namespace) -> int:
@@ -516,13 +426,11 @@ def test_default_granularity_is_per_backend(
     monkeypatch.setattr(main_module, "run_single", fake_run_single)
 
     with pytest.raises(SystemExit):
-        main_module.main(
-            ["--lyrics", "a.lrc", "--audio", "a.flac", "--aligner-backend", backend]
-        )
+        main_module.main(["--lyrics", "a.lrc", "--audio", "a.flac"])
 
     assert len(seen) == 1
     assert seen[0].aligner_ja_granularity is None, "命令行上应当是「未指定」"
-    assert main_module.resolve_ja_granularity(seen[0]) == expected
+    assert main_module.resolve_ja_granularity(seen[0]) == "char"
 
 
 def test_run_single_forwards_the_granularity_to_the_pipeline(

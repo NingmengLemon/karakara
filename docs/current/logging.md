@@ -20,7 +20,7 @@
 
 ## 开关
 
-CLI（`karakara`）用 `add_logging_arguments` 的公共定义；四个 worker / 服务只加
+CLI（`karakara`）用 `add_logging_arguments` 的公共定义；三个 worker / 服务只加
 `--log-file` 与 `-v`，级别主要由父进程通过环境变量传入。
 
 | 开关 | 作用 |
@@ -50,7 +50,7 @@ CLI（`karakara`）用 `add_logging_arguments` 的公共定义；四个 worker /
 |---|---|
 | `main` | `karakara-cli`（`karakara_cli.cli`） |
 | `demucs` / `audio-sep` | 两个分离 worker |
-| `hfa` / `qwen3` | 两个对齐服务 |
+| `hfa` | 对齐服务 |
 
 ## 读写丢了什么
 

@@ -1,20 +1,20 @@
-"""qwen3 客户端的响应形状归一化。
+"""HTTP 对齐客户端的响应形状归一化。
 
 这里盯的是一个真实发生过的静默失效：服务端用 ``audio: list[UploadFile] | UploadFile``
 这样的联合类型签名时，FastAPI 对**单个**上传也会走 list 分支，于是 ``/align`` 返回**数组**；
 客户端读 ``response["words"]`` 直接 ``TypeError``，而 ``core._align_line`` 会逐行吞掉它，
 最终产出一个「没有任何词级时间戳、退出码却是 0」的文件。
 
-服务端那半边（同一个契约的另一侧）在 `workers/aligner-qwen3/tests/test_server.py`。
+服务端那半边（同一个契约的另一侧）在 `workers/aligner-hfa/tests/test_server.py`。
 """
 
 from __future__ import annotations
 
 import numpy as np
 import pytest
-from karakara_core.aligner.q3fa.impl import (
-    Q3FAProtocolError,
-    Qwen3ForcedAligner,
+from karakara_core.aligner.http.impl import (
+    AlignerProtocolError,
+    HttpAligner,
     extract_words,
 )
 
@@ -32,7 +32,7 @@ def test_extract_words_accepts_the_object_form() -> None:
 
 
 def test_extract_words_accepts_a_single_element_array() -> None:
-    """旧/新版服务端返回数组时也要能用——这正是线上旧的 8787 服务的行为。"""
+    """旧/新版服务端返回数组时也要能用。"""
     words = extract_words(
         [{"words": [{"text": "a", "start_time": 0.0, "end_time": 0.5}]}]
     )
@@ -41,23 +41,23 @@ def test_extract_words_accepts_a_single_element_array() -> None:
 
 
 def test_extract_words_rejects_a_multi_element_array() -> None:
-    with pytest.raises(Q3FAProtocolError, match="只提交了一个音频"):
+    with pytest.raises(AlignerProtocolError, match="只提交了一个音频"):
         extract_words([{"words": []}, {"words": []}])
 
 
 def test_extract_words_rejects_a_missing_words_key() -> None:
-    with pytest.raises(Q3FAProtocolError, match="缺少 words"):
+    with pytest.raises(AlignerProtocolError, match="缺少 words"):
         extract_words({"nope": []})
 
 
 def test_extract_words_rejects_an_unexpected_type() -> None:
-    with pytest.raises(Q3FAProtocolError, match="无法识别"):
+    with pytest.raises(AlignerProtocolError, match="无法识别"):
         extract_words("not json")
 
 
 def test_aligner_handles_an_array_response(monkeypatch: pytest.MonkeyPatch) -> None:
     """端到端形状：客户端收到数组时不应再抛 TypeError。"""
-    aligner = Qwen3ForcedAligner()
+    aligner = HttpAligner()
     monkeypatch.setattr(
         aligner._client,
         "align_bytes",
@@ -74,7 +74,7 @@ def test_aligner_handles_an_array_response(monkeypatch: pytest.MonkeyPatch) -> N
 
 
 def test_aligner_handles_the_object_response(monkeypatch: pytest.MonkeyPatch) -> None:
-    aligner = Qwen3ForcedAligner()
+    aligner = HttpAligner()
     monkeypatch.setattr(
         aligner._client,
         "align_bytes",
@@ -92,7 +92,7 @@ def test_aligner_handles_the_object_response(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_aligner_has_a_finite_default_timeout() -> None:
     """默认必须有限超时：一个卡住的服务不该让批处理永久挂住。"""
-    aligner = Qwen3ForcedAligner()
+    aligner = HttpAligner()
     try:
         assert aligner._client.timeout == 120.0
     finally:
@@ -100,7 +100,7 @@ def test_aligner_has_a_finite_default_timeout() -> None:
 
 
 def test_aligner_timeout_can_be_disabled_explicitly() -> None:
-    aligner = Qwen3ForcedAligner(timeout=None)
+    aligner = HttpAligner(timeout=None)
     try:
         assert aligner._client.timeout is None
     finally:

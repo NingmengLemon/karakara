@@ -155,7 +155,7 @@ def to_core_options(
     ``metadata_filter`` 暂不支持，固定为 ``None``（不过滤）。每个 job 的分离中间
     产物放在自己的临时目录里，避免并发 job 互相覆盖。
     """
-    language: Literal["auto", "zh", "ja", "en", "yue", "ko"] = options.language
+    language: Literal["auto", "zh", "ja", "en"] = options.language
     return AlignOptions(
         aligner_language=language,
         target_lang=options.target_lang,

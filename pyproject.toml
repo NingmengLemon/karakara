@@ -78,7 +78,6 @@ dev = [
     "ty>=0.0.80",
     "types-requests>=2.32.4.20250913",
 ]
-qwenaligner = ["fastapi>=0.135.3", "pydantic>=2.12.4", "qwen-asr>=0.0.6"]
 
 [tool.ty.src]
 # workspace 的四个成员（app / core / cli / runtime）都进根环境，由这份配置统一检查；
@@ -92,7 +91,7 @@ exclude = [
     "tmp",
     "models",
     "third_party",
-    # worker 与对齐服务是**独立 project**，重依赖（torch / onnxruntime / qwen-asr）
+    # worker 与对齐服务是**独立 project**，重依赖（torch / onnxruntime）
     # 不在根环境里。它们的检查在自己的环境里跑：uv --project workers/<名字> run ty check。
     "workers",
     # engine 是独立的 FastAPI uv project，fastapi/uvicorn 不在根环境里；
@@ -135,7 +134,7 @@ ignore = ["RUF001", "RUF002", "RUF003", "ANN401"]
 
 # FastAPI 的依赖注入就是靠「在默认值里调用 File()/Form()/Depends()」，B008 在这类
 # 文件上是误报。列在这里而不是按文件豁免：豁免清单会随着文件改名悄悄失效（曾经挂着
-# 一个早已删掉的 `scripts/qwen3aligner_server.py`），而这里是按调用点判定的。
+# 一个早已删掉的旧脚本），而这里是按调用点判定的。
 [tool.ruff.lint.flake8-bugbear]
 extend-immutable-calls = [
     "fastapi.File",

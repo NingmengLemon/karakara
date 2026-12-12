@@ -20,11 +20,11 @@ default:
 
 # ── 环境 ────────────────────────────────────────────────────────────────────
 
-# 把四个工作区成员装进根 .venv（engine 与四个 worker 的环境由 uv 按需准备，各自一个 .venv）
+# 把四个工作区成员装进根 .venv（engine 与三个 worker 的环境由 uv 按需准备，各自一个 .venv）
 sync:
     uv sync
 
-# 改完某个 worker 的依赖后重新 lock：just lock aligner-qwen3
+# 改完某个 worker 的依赖后重新 lock：just lock separator-demucs
 lock project:
     uv lock --project workers/{{project}}
 
@@ -37,10 +37,6 @@ run *args:
 # 起 hfa 对齐服务（默认后端，127.0.0.1:8788）
 aligner *args:
     uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload "$@"
-
-# 起 qwen3 对齐服务（127.0.0.1:8787）
-aligner-qwen3 *args:
-    uv --project workers/aligner-qwen3 run python -m karakara_align_qwen3 "$@"
 
 # demucs 分离 worker 自检（看 device / torch / 可用模型，不加载模型）
 sep-info:
@@ -57,7 +53,7 @@ worker project module *args:
 
 # ── 闸门 ────────────────────────────────────────────────────────────────────
 
-# 全部环境：ruff 全仓库 + 每个环境各自的 ty 与 pytest（14 步）
+# 全部环境：ruff 全仓库 + 每个环境各自的 ty 与 pytest（12 步）
 check:
     uv run python scripts/check_all.py
 
@@ -69,7 +65,7 @@ check-pkg:
 check-engine:
     uv run python scripts/check_all.py --only engine
 
-# 只跑四个 worker project
+# 只跑三个 worker project
 check-workers:
     uv run python scripts/check_all.py --only workers
 

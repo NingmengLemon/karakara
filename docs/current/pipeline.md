@@ -25,7 +25,7 @@
 
 ## 为什么要拆成两个独立进程
 
-分离（Demucs 系）和对齐（HubertFA / qwen3）各自需要 PyTorch 与模型，而主程序不需要。
+分离（Demucs 系）和对齐（HubertFA）各自需要 PyTorch 与模型，而主程序不需要。
 拆开之后：
 
 - **主环境极小**：直接运行时依赖只有 6 个
@@ -102,8 +102,7 @@ packages/karakara-engine/   HTTP 引擎（独立 uv project，自己的 lock 与
 app/                        PySide6 打轴 app 骨架（workspace 成员，与根共享 .venv）
 workers/separator-demucs/   重依赖的 worker 各自一个 uv project（自己的 lock 与 .venv）
 workers/separator-audio-separator/
-workers/aligner-hfa/        两个对齐服务（同一套 /align 契约，各自一份实现）
-workers/aligner-qwen3/
+workers/aligner-hfa/        对齐服务（/align 契约，HFA 推理）
 scripts/                    开发与评估脚本 + check_all.py（一次跑完所有环境的闸门）
 justfile                    常用命令（`just` 列出全部）
 tests/                      仓库级检查：文档链接、入口一致性、worker project 的结构闸门
@@ -126,7 +125,7 @@ core/cli 的测试分别在 `packages/karakara-core/tests` 与 `packages/karakar
 | `karakara_core/loss_report.py` | 把 llp 的读写报告汇总成「这次读/写丢了什么」的日志（见 [logging.md](logging.md)） |
 | `karakara_core/offset.py` | 全局偏移估计与两道校验 |
 | `karakara_core/preprocess.py` | 归一化 / 颤音抑制 / 可选压缩 |
-| `karakara_core/aligner/` | 对齐器契约与 HTTP `/align` 客户端（两个后端共用） |
+| `karakara_core/aligner/` | 对齐器契约与 HTTP `/align` 客户端（HFA 服务） |
 | `karakara_core/separator/` | 分离器契约与子进程 worker 适配 |
 | `karakara_core/utils/` | 音频 IO、LRC 读写、语言判定、元数据过滤 |
 | `karakara_runtime/` | 核心与 worker 共用的底座（独立发行版，只有标准库）：仓库定位、日志配置、worker 行协议，见 [logging.md](logging.md) 与 [environments.md](environments.md) |

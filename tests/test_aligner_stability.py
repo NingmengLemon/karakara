@@ -213,27 +213,6 @@ def test_help_mentions_the_documented_criteria(
     assert "扰动稳定性" in capsys.readouterr().out
 
 
-def test_cli_rejects_a_language_the_backend_lacks(
-    script: Any, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """与主程序同一道闸门：hfa 不支持 ko，必须在开跑前拦下。"""
-    with pytest.raises(SystemExit) as info:
-        script.main(
-            [
-                "--lrc",
-                "a.lrc",
-                "--audio",
-                "a.flac",
-                "--aligner-backend",
-                "hfa",
-                "--language",
-                "ko",
-            ]
-        )
-    assert info.value.code == 2
-    assert "不支持语言" in capsys.readouterr().err
-
-
 def test_cli_requires_lrc_and_audio(script: Any) -> None:
     with pytest.raises(SystemExit) as info:
         script.main([])

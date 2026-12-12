@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_serializer
 JobStatus = Literal["queued", "running", "succeeded", "failed", "cancelled"]
 
 #: core 支持的对齐语言。
-LanguageCode = Literal["zh", "ja", "en", "yue", "ko"]
+LanguageCode = Literal["zh", "ja", "en"]
 
 #: 已有逐字标签的行的处理策略。
 ExistingBywordPolicy = Literal["realign", "preserve"]
@@ -83,7 +83,7 @@ class AlignOptionsModel(BaseModel):
     separator_backend: str = "demucs"
     separator_model: str | None = None
     separator_device: str | None = None
-    language: Literal["auto", "zh", "ja", "en", "yue", "ko"] = "auto"
+    language: Literal["auto", "zh", "ja", "en"] = "auto"
     target_lang: LanguageCode | None = None
     only_lines: list[int] | None = None
     ja_granularity: str | None = None

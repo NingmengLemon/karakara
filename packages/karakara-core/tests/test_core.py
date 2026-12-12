@@ -499,7 +499,7 @@ def test_detects_japanese_song_and_passes_language_to_aligner(
 ) -> None:
     """日语歌词必须按 ja 送对齐器。
 
-    回归测试：此前 ``Qwen3ForcedAligner`` 的语言在构造时硬编码为 Chinese，
+    回归测试：此前对齐客户端的语言在构造时硬编码为 Chinese，
     且 ``gen_kara`` 的语言判定结果从未被使用，导致日文歌全部按中文对齐。
     """
     aligner = _run_single_line(

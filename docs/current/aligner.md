@@ -1,35 +1,32 @@
 # 对齐
 
-对齐器负责把「一段音频 + 这行的文本」变成「逐单元的时间」。这一页讲现在的契约、两个后端
-的差别、语言怎么定，以及零长度单元怎么处理。**为什么是这两个后端**的来历见
+对齐器负责把「一段音频 + 这行的文本」变成「逐单元的时间」。这一页讲现在的契约、
+语言怎么定、片段粒度，以及零长度单元怎么处理。HubertFA 成为唯一对齐后端的评估过程见
 [records/2026-09-18-aligner-choice-and-stability.md](../records/2026-09-18-aligner-choice-and-stability.md)。
 
-## 两个后端，一套契约
+## 一个后端，一套契约
 
-主程序**只认地址、不认后端**：换后端 = 换端口。两边都实现同一套 `/align` 契约。
+主程序**只认地址、不认后端**：换服务 = 换端口。当前登记的后端只有 HFA，客户端仍然
+只依赖 `/align` 契约，以后新增后端不需要改流水线。
 
 | 后端 | 服务脚本 | 默认地址 | 说明 |
 |---|---|---|---|
-| **`hfa`（默认）** | `workers/aligner-hfa` | `127.0.0.1:8788` | HubertFA，**为歌声训练**，ONNX，帧移 **10ms**；单元有真实时长，并显式标出呼吸音与静音 |
-| `qwen3` | `workers/aligner-qwen3` | `127.0.0.1:8787` | Qwen3-ForcedAligner，多语言通用，边界量化在 **80ms**，零长度单元多 |
+| **`hfa`** | `workers/aligner-hfa` | `127.0.0.1:8788` | HubertFA，**为歌声训练**，ONNX，帧移 **10ms**；单元有真实时长，并显式标出呼吸音与静音 |
 
 ```bash
-# 起服务（默认后端；--preload 会在启动时就把模型加载好）
+# 起服务（--preload 会在启动时就把模型加载好）
 uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
-# 可选后端
-uv --project workers/aligner-qwen3 run python -m karakara_align_qwen3
 
 # 主程序：地址按后端缺省，也可以直接指地址
 uv run karakara -l song.lrc -a song.flac
-uv run karakara -l song.lrc -a song.flac --aligner-backend qwen3
 uv run karakara -l song.lrc -a song.flac --aligner-url http://other-host:9000
 # 日文产物细到逐字（默认是按 pykakasi 分词，见「片段粒度」）
 uv run karakara -l song.lrc -a song.flac --aligner-ja-granularity char
 ```
 
-两个后端的**能力差异会写进登记表**：`--aligner-language` 的选项是两个后端语言集合的并集
-（`yue`/`ko` 只有 qwen3 支持），选了不支持的语言会在**开跑前**报错并给出可用的后端，
-而不是等人声分离跑完才从服务端拿到 400。
+后端的能力写在 `karakara_core/backends.py` 的登记表里：`--aligner-language` 的选项
+来自登记表，选了 HFA 不支持的语言会在**开跑前**报错，而不是等人声分离跑完才从服务端
+拿到 400。
 
 HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不进仓库）与上游代码
 （submodule `third_party/HubertFA`，首次使用需 `git submodule update --init`）。
@@ -47,14 +44,13 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 不是报错，而是**逐行降级把异常吞掉、最后写出一个没有词级时间戳却退出码为 0 的文件**。
 
 现在这几种失败都有防线：`is_batch` 按实际文件数判定；客户端同时容忍「长度为 1 的数组」，
-其他形状抛 `Q3FAProtocolError`；`_check_alignment_health` 在**产物里没有任何一行拿到带
+其他形状抛 `AlignerProtocolError`；`_check_alignment_health` 在**产物里没有任何一行拿到带
 `start` 的词级时间**时直接报错并拒绝写盘。它覆盖逐行异常、对齐器返回空词表/所有词都没有
 `position`、以及所有可对齐行被 `--min-vocal-activity` 或越界条件跳过；只有输入里确实没有
 可对齐行（全是元数据/空行/按策略保留的行）时才降级为 warning，不报错。响应形状两侧
-各有回归测试（服务端在 `workers/aligner-*/tests/test_server.py`，客户端在
-`packages/karakara-core/tests/test_qwen3_client.py`），两个服务**表单字段的一致性**由
-`packages/karakara-core/tests/test_aligner_backends.py` 机械检查：客户端只认地址不认后端，
-所以任何一边少声明一个字段，参数都会在那一侧被静默忽略。
+各有回归测试：服务端在 `workers/aligner-hfa/tests/test_server.py`，客户端在
+`packages/karakara-core/tests/test_http_aligner.py`；客户端与服务端的表单字段一致性由
+`packages/karakara-core/tests/test_aligner_backends.py` 机械检查。
 
 ## 语言怎么定
 
@@ -81,7 +77,7 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 | 值 | 日文片段 | 中文 | 英文 |
 |---|---|---|---|
 | `word` | pykakasi 的分词 | 逐字 | 逐词 |
-| `char`（`hfa` 的默认） | 逐字 | 逐字 | 逐词 |
+| `char`（默认） | 逐字 | 逐字 | 逐词 |
 
 `char` 只对日文有意义：中文本来就是逐字，英文的词典键是单词。而 LRC 的文本流最小单位是
 字符，所以逐字就是这套格式的**上限**（`phones` 层更细，但表达不出来）。
@@ -105,11 +101,8 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 之间（见 [records/2026-10-11-ja-granularity-default.md](../records/2026-10-11-ja-granularity-default.md)，
 那里也记了为什么早先那个 23% 是单首极端值）。
 
-**默认值是按后端定的**：`hfa` 用 `char`，`qwen3` 用 `word`（它拿不到逐字）。命令行上不传
-就是「用该后端自己的默认」，所以两边都不用额外参数。默认值记在 `karakara_core/backends.py` 的
-登记表里，而不是命令行上的一个全局常量：`char` 只有带 G2P 层的后端给得起，全局默认会让
-不传参数的 `qwen3` 用户被开跑前的预检直接拦下。想要更平滑的观感时用
-`--aligner-ja-granularity word` 退回。
+默认值记在 `karakara_core/backends.py` 的登记表里，而不是命令行上的一个全局常量。
+想要更平滑的观感时用 `--aligner-ja-granularity word` 退回。
 
 三条边界：
 
@@ -118,9 +111,8 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
   （`殺す` = `殺`[ko,ro] + `す`[su]、`神様` = `神`[ka,mi] + `様`[sa,ma]）。
 * **促音 `っ` 拿不到自己的单元。** 它不贡献モーラ（上游 `ja/cl` 的 bug，见「精度与代价」），
   只会并进相邻字符：`ってる` 变成 `って` + `る`，词尾的 `笑っ` 则整块保留。
-* **只有 `hfa` 后端支持。** `qwen3` 直接吃文本、自己决定切什么单元，没有 G2P 这一层。
-  对它指定 `char` 会在**开跑前**报错（能力写在登记表里），而不是跑完人声分离才从服务端
-  拿到 400。
+* **粒度只在 HFA 上有定义。** HFA 的 G2P 给出モーラ区间，聚合层才知道怎么归回字符；
+  其它后端如果没有这一层，就不该声称支持 `char`。
 
 实现是 `workers/aligner-hfa/src/karakara_align_hfa/languages.py` 的 `_expand_to_chars`：
 按读音把每个モーラ归到字符，切点只取「有モーラ的字符的开头」，因此不会造出模型没报告过的
@@ -130,19 +122,17 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 ## 零长度单元怎么处理
 
 零长度单元指 `start == end` 的单元：它的真实时长短于后端的一个帧，在播放器里**无法被单独
-高亮**。两个后端的发生率差很多（`hfa` 日文实测 1.9%，`qwen3` 22.5%、最高一首 41.8%），
-处理方式共用同一套三层：
+高亮**。HFA 日文实测 1.9%，处理方式共用同一套三层：
 
 **① 统计并告警（总是生效）。** 每首歌跑完记录一行
 `aligner returned N unit(s), M zero-length (x%)`，超过 **30%** 升级为告警。这个比例应当被
-当作「这首歌是否顶到了当前后端的能力边界」，**不是**跨后端可比的绝对刻度。
+当作「这首歌是否顶到了当前后端的能力边界」，不是质量门槛。
 
 **② 合并（总是生效）。** 序列化按 `[start]文本[end]` 写标签，零长度单元会写出与前一个
 **完全相同**的标签；解析器把这种重复标签当异常丢掉（自带 `Unordered time tag dropped`）。
 `karakara_core.core._merge_zero_length_tokens` 把这件事显式化：文本一个字符不变，产物变规范、
-告警消失。
-合并后的产物里不会有连续重复的时间标签，`packages/karakara-core/tests/test_zero_length.py`
-直接断言这一点。
+告警消失。合并后的产物里不会有连续重复的时间标签，
+`packages/karakara-core/tests/test_zero_length.py` 直接断言这一点。
 
 **③ 细分（`--refine-collapsed-words`，默认关闭）。** 把折叠单元摊进**它后面**的空隙。
 三条不变量：不改动任何被模型报告过的边界；不越过下一个正常单元的起点；单个折叠单元的时长不
@@ -151,7 +141,6 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 
 实现：`karakara_core/aligner/postprocess.py`（统计与细分）+
 `karakara_core.core._merge_zero_length_tokens`（合并）。
-实测数字与根因见 [records/2026-09-12-qwen3-80ms-zero-length.md](../records/2026-09-12-qwen3-80ms-zero-length.md)。
 
 ## 行尾拖进间奏（`--trim-line-tail`）
 
@@ -186,5 +175,4 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
   `pykakasi` 猜（用假名歌词可以完全绕开）；片段边界 ±100ms 对它的结果基本无影响，
   所以生产路径的紧切片段不需要加 padding。
 - 真正影响质量的是**分离质量**，不是切段：换成原始混音后边界漂移远大于一个帧。
-- 还没做人工标注（BER/IOU），所以「它比另一个后端更准」这句话的证据强度只到
-  「结构性冲突的样本上它对、另一个错」。
+- 还没做人工标注（BER/IOU），所以「它比另一个后端更准」这类跨后端结论不在本页维护。

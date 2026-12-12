@@ -32,7 +32,7 @@ CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
 
 需要 `uv`、一块能跑 Demucs 的机器（CPU 也行，慢），以及对齐服务要用的模型。
 仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好四个包
-（app / core / cli / runtime；engine 与四个 worker 各有自己的环境，由 uv 按需准备）。
+（app / core / cli / runtime；engine 与三个 worker 各有自己的环境，由 uv 按需准备）。
 
 ```bash
 # ① 起对齐服务（默认后端 hfa → 127.0.0.1:8788）
@@ -76,9 +76,9 @@ engine HTTP 模式、逐词编辑和多轨控制（多条歌词轨、参考音�
 | `--batch-dir`、`--output-dir` | 批处理的输入目录与输出根目录 |
 | `--separator-backend {demucs,audio-separator}`、`--separator-model` | 用哪个分离 worker、哪个模型（默认 `demucs` + `UVR_Demucs_Model_1`） |
 | `--separator-device`、`--separator-model-dir`、`--separator-timeout` | 分离设备、模型仓库目录、单次请求超时（默认 900s） |
-| `--aligner-backend {hfa,qwen3}`、`--aligner-url`、`--aligner-timeout` | 对齐后端（默认 `hfa`）、地址、超时（默认 120s） |
-| `--aligner-language {auto,zh,ja,en,yue,ko}`、`--target-lang` | 送给对齐器的语言 / 只对齐该语言的行 |
-| `--aligner-ja-granularity {word,char}` | 日文片段粒度：`char`=逐字（`hfa` 的默认）、`word`=按分词；`qwen3` 只能 `word` |
+| `--aligner-backend {hfa}`、`--aligner-url`、`--aligner-timeout` | 对齐后端（默认 `hfa`）、地址、超时（默认 120s） |
+| `--aligner-language {auto,zh,ja,en}`、`--target-lang` | 送给对齐器的语言 / 只对齐该语言的行 |
+| `--aligner-ja-granularity {word,char}` | 日文片段粒度：`char`=逐字（`hfa` 的默认）、`word`=按分词 |
 | `--offset`、`--estimate-offset` | 手动全局偏移（ms）/ 显式要求自动估计；**默认两者都不做**（即不偏移） |
 | `--min-vocal-activity` | 低于该归一化人声活动度的行不对齐（默认 0.01） |
 | `--refine-collapsed-words` | 把零长度的词摊进其后的空隙（**推断值**，默认关闭） |
@@ -92,8 +92,7 @@ engine HTTP 模式、逐词编辑和多轨控制（多条歌词轨、参考音�
 
 - **当前有 CLI 和 PySide6 app 骨架。** app 已能手动打行级轴、逐词编辑、导入导出 LRC、进程内调 core 做分离/对齐，并查看逐行报告；engine HTTP 是可选的。
 - **默认对齐后端是 HubertFA**（为歌声训练，10ms 帧）。日文实测零长度单元 1.9%、行区间覆盖率
-  88.8%；代价是日文路径会丢促音、汉字读音靠猜。可选的 `qwen3` 后端量化在 80ms、零长度单元
-  22.5%（最高一首 41.8%）。
+  88.8%；代价是日文路径会丢促音、汉字读音靠猜。
 - **全局偏移默认不动。** 自动估计实测误判偏多（两条能量判据各自都会错、且错在不同的歌上），
   所以要偏移请用 `--offset` 手动给；`--estimate-offset` 是显式承担误判风险的选择。
 - **歌词错一个字会「从错处往后全毁」**，而且产物上看不出异常。
@@ -112,7 +111,7 @@ engine HTTP 模式、逐词编辑和多轨控制（多条歌词轨、参考音�
 | 准备怎么拆 engine/app、CLI 去哪、API 草案 | [docs/design/2026-12-08-engine-app-refactor.md](docs/design/2026-12-08-engine-app-refactor.md) |
 | 数据怎么流动、worker 协议、代码布局 | [docs/current/pipeline.md](docs/current/pipeline.md) |
 | 输出分成哪几条通道、日志怎么调详略 | [docs/current/logging.md](docs/current/logging.md) |
-| 对齐契约、两个后端、零长度单元怎么处理 | [docs/current/aligner.md](docs/current/aligner.md) |
+| 对齐契约、HFA 后端、零长度单元怎么处理 | [docs/current/aligner.md](docs/current/aligner.md) |
 | 时间轴偏了怎么办 | [docs/current/offset.md](docs/current/offset.md) |
 | 某行字幕被当署名吃掉了 | [docs/current/metadata-filter.md](docs/current/metadata-filter.md) |
 | 环境装不上、GPU 没生效 | [docs/current/environments.md](docs/current/environments.md) |
@@ -144,7 +143,7 @@ engine 是独立工程；测试跟着包/工程走：
 | `packages/karakara-runtime/` | 核心与 worker 共用的底座：仓库定位、日志配置、行协议 |
 | `app/` | PySide6 打轴 app 骨架（`uv run karakara-app`） |
 | `packages/karakara-engine/` | 无状态 align job HTTP 后端（`uv --project packages/karakara-engine run karakara-engine`） |
-| `workers/*/` | 四个重依赖的 worker / 服务，**各自一个 uv project**（自己的 lock 与 `.venv`） |
+| `workers/*/` | 三个重依赖的 worker / 服务，**各自一个 uv project**（自己的 lock 与 `.venv`） |
 | `packages/karakara-core/tests/`、`packages/karakara-cli/tests/` | 各包自己的测试 |
 | `tests/` | 仓库级检查：文档链接、入口一致性、worker project 的结构闸门 |
 | `scripts/`、`third_party/`、`models/`、`samples/`、`docs/` | 开发脚本、上游代码、模型、样本、文档 |
@@ -162,6 +161,5 @@ uv project；CLI 入口是 `karakara` 或 `python -m karakara_cli`。目标结�
 - [Demucs](https://github.com/adefossez/demucs)
 - [python-audio-separator](https://github.com/nomadkaraoke/python-audio-separator)
 - [HubertFA](https://github.com/wolfgitpr/HubertFA)
-- [Qwen3ForcedAligner](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B)
 
 `samples/` 下的样本文件版权归各自的原始创作者所有。

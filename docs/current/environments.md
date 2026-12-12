@@ -12,7 +12,6 @@
 | 分离 worker（`demucs`） | `workers/separator-demucs` 自己的 `.venv` | 需要（CUDA 版） |
 | 分离 worker（`audio-separator`） | `workers/separator-audio-separator` 自己的 `.venv` | 需要（**CPU** 版） |
 | 对齐服务（`hfa`） | `workers/aligner-hfa` 自己的 `.venv` | **不需要**：走 onnxruntime，且是 **CPU** 版 |
-| 对齐服务（`qwen3`） | `workers/aligner-qwen3` 自己的 `.venv` | 需要（CUDA 版） |
 
 - **workspace 的成员在根 `pyproject.toml` 里明确列成四个**：`app`、
   `packages/karakara-core`、`packages/karakara-cli`、`packages/karakara-runtime`，
@@ -21,7 +20,7 @@
   `pyproject.toml`、`uv.lock`、`.venv`。它只依赖 core/runtime 与 FastAPI，测试要启动
   TestClient，不应该把 FastAPI/uvicorn 塞进根环境。
 - **`workers/*` 不是成员**，各自一个独立 project：自己的 `pyproject.toml`、自己的
-  `uv.lock`、自己的 `.venv`。原因很硬：workspace 是单一 lockfile + 一个 `.venv`，而四个
+  `uv.lock`、自己的 `.venv`。原因很硬：workspace 是单一 lockfile + 一个 `.venv`，而三个
   worker 环境的 numpy 就不一样（实测 `separator-demucs` 是 1.26.4、`separator-audio-separator`
   是 2.5.3），再加上根环境刻意不要 torch（CUDA 版单独占约 2.7GB）。uv 官方对这种情况的指引
   就是「用带路径依赖的独立 project」。
@@ -73,13 +72,13 @@ uv --project workers/separator-audio-separator run python -m karakara_sep_audio_
 之后：
 
 ```bash
-uv lock --project workers/aligner-qwen3     # 或该目录下 uv lock
+uv lock --project workers/separator-demucs     # 或该目录下 uv lock
 ```
 
 主程序会在下次 `uv --project … run` 时按 lock 同步环境（几毫秒；wheel 已在缓存里，
 同盘是硬链，不重复占空间）。**没有锁住的部分**只有开发工具那点东西。
 
-**为什么要限定平台**：四个 worker 的 `[tool.uv]` 都写了
+**为什么要限定平台**：三个 worker 的 `[tool.uv]` 都写了
 `environments = ["sys_platform == \"win32\""]`，与仓库根同一个理由，而且这里更硬：
 `uv lock` 默认要**按所有平台**解一遍，而 demucs 的 git 版本在 darwin 上把 torch 钉在
 `<2.3`（本项目要 `>=2.9`），不加这行就 lock 不出来，报错还指向一个根本不会运行的平台。
@@ -105,8 +104,7 @@ DLL 在分离 worker 的 torch 环境里），属于「有收益但要多一层 
 
 ## CUDA 索引
 
-torch 的 CUDA 索引写在需要它的 worker project 里（`workers/separator-demucs` 与
-`workers/aligner-qwen3`），形状是：
+torch 的 CUDA 索引写在需要它的 worker project 里（`workers/separator-demucs`），形状是：
 
 ```toml
 [tool.uv.sources]
@@ -124,7 +122,6 @@ explicit = true
   从 PyPI 解析到 CPU 版，于是在 GPU 机器上也跑在 CPU 上，慢一个数量级，而且**不看日志根本
   发现不了**（实测同一首歌：GPU 4.2s / CPU 22.3s）。
 - **`[tool.uv.sources]` 只对直接依赖生效**，所以 `torch` 必须被显式列进 `dependencies`。
-  qwen3 服务里 torch 只是 `qwen-asr` 的间接依赖，漏了它就索引不到。
 - `separator-audio-separator` 刻意装**CPU 版** torch：它的人声质量优势来自模型本身，
   与设备无关，而再占 2.7GB 不值得。
 - 改了索引之后要 `uv lock --project <目录>` 再让父进程拉起（见上一节）。
@@ -159,7 +156,7 @@ av / karakara-runtime / lemony-lrc-parser / numpy / requests / typing-extensions
 ```
 
 开发工具（`ruff` / `ty` / `pytest`）在虚拟根的 dev 依赖组里；`ruff` 由根环境统一跑全仓库，
-四个 worker project 与 engine 各自带 `ty` 与 `pytest`（这样每个环境能自己跑类型检查与测试）；app 跟随根环境。
+三个 worker project 与 engine 各自带 `ty` 与 `pytest`（这样每个环境能自己跑类型检查与测试）；app 跟随根环境。
 
 一次跑完所有环境的检查：
 

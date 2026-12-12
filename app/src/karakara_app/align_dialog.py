@@ -27,7 +27,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-LANGUAGES = ("auto", "zh", "ja", "en", "yue", "ko")
+LANGUAGES = ("auto", "zh", "ja", "en")
 POLICIES = ("realign", "preserve")
 
 

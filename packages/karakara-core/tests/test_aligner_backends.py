@@ -1,9 +1,9 @@
 """对齐/分离后端登记表、worker 包、CLI 三者之间的一致性。
 
 起因：这个项目踩过一次「客户端默认指向 8787、服务端默认监听 8000」的坑
-（见 docs/archive/changelog.md）。现在后端有多个、各自有默认端口与**语言能力**，
-更需要一道机械检查：登记表里的脚本要真实存在、脚本里的默认端口/地址要与登记表
-一致、两个后端不能撞端口、登记表声称支持的语言要与服务端真正接受的一致。
+（见 docs/archive/changelog.md）。对齐后端现在只有 HFA，但分离后端仍有多个，
+各自有默认端口与**语言能力**，更需要一道机械检查：登记表里的脚本要真实存在、
+脚本里的默认端口/地址要与登记表一致、登记表声称支持的语言要与服务端真正接受的一致。
 
 这些检查都是**离线**的（读源码、不比网络），所以可以在 CI 里跑。
 """
@@ -65,7 +65,7 @@ def _choices(main_module: Any, dest: str) -> tuple[str, ...]:
 def _form_fields(entry: Any) -> set[str]:
     """服务端 ``align`` 签名里被声明成表单字段（``File`` / ``Form``）的参数名。
 
-    两个后端各写一份实现，靠这个集合机械地钉住「契约形状一致」这件事，而不是靠
+    服务端与客户端各写一份实现，靠这个集合机械地钉住「契约形状一致」这件事，而不是靠
     注释里互相指认。不 import 服务端模块：它们要拉起 fastapi / onnxruntime / torch。
     """
     tree = ast.parse(_module_file(entry, "server.py").read_text(encoding="utf-8"))
@@ -112,7 +112,7 @@ def test_every_separator_backend_project_exists(backend: str) -> None:
 def test_aligner_backend_ports_are_unique() -> None:
     urls = [backend.default_url for backend in ALIGNER_BACKENDS.values()]
     ports = [url.rsplit(":", 1)[-1] for url in urls]
-    assert len(ports) == len(set(ports)), f"两个后端撞了同一个端口: {ports}"
+    assert len(ports) == len(set(ports)), f"对齐服务撞了同一个端口: {ports}"
 
 
 @pytest.mark.parametrize("backend", sorted(ALIGNER_BACKENDS))
@@ -158,18 +158,6 @@ def test_hfa_registry_languages_match_the_server() -> None:
     assert ALIGNER_BACKENDS["hfa"].languages == frozenset(aliases.values())
 
 
-def test_qwen3_registry_languages_are_all_mappable_by_the_client() -> None:
-    """Qwen3 登记表里的语言都必须能被客户端映射成服务端语言名。
-
-    客户端 ``_LANGUAGE_NAMES`` 是「ISO 代码 → 服务名」的唯一映射表；登记表声称支持
-    但映射表里没有的代码，会被原样透传给服务端（服务端只认名字）→ 400。
-    """
-    from karakara_core.aligner.q3fa.impl import _LANGUAGE_NAMES
-
-    unmappable = ALIGNER_BACKENDS["qwen3"].languages - set(_LANGUAGE_NAMES)
-    assert not unmappable, f"登记表里有客户端映射不了的语言: {sorted(unmappable)}"
-
-
 def test_registry_languages_are_offered_by_the_cli() -> None:
     """登记表里的语言必须都是 `--aligner-language` 的可选值，否则等于摆设。"""
     offered = set(_language_choices(main_module))
@@ -196,20 +184,18 @@ def test_default_backend_is_registered() -> None:
 
 
 # --------------------------------------------------------------------------
-# 响应契约：两个服务的表单字段必须一致
+# 响应契约：服务端表单字段
 # --------------------------------------------------------------------------
 
 
-def test_both_servers_declare_the_same_form_fields() -> None:
-    """两个后端的 `/align` 必须收同一套表单字段。
+def test_hfa_server_declares_the_expected_form_fields() -> None:
+    """客户端的 `data` 与 HFA 的 `/align` 表单字段必须一一对应。
 
-    客户端**只认地址、不认后端**，所以它对两个服务发的是同一份 `data`。任何一边少
-    声明一个字段，客户端就会在那一侧被静默忽略（FastAPI 丢掉未声明的表单字段），
-    表现为「参数给了但没生效」。断言精确集合而不是包含关系：加字段必须两边一起加。
+    FastAPI 会静默丢掉未声明的表单字段，表现为「参数给了但没生效」。断言精确集合
+    而不是包含关系：加字段时客户端与服务端必须一起改。
     """
     fields = {name: _form_fields(entry) for name, entry in ALIGNER_BACKENDS.items()}
 
-    assert fields["hfa"] == fields["qwen3"], fields
     assert fields["hfa"] == {"audio", "text", "language", "ja_granularity"}
 
 
@@ -224,11 +210,6 @@ def test_hfa_registry_granularities_match_the_server() -> None:
         ALIGNER_BACKENDS["hfa"], "JA_GRANULARITIES", module="languages.py"
     )
     assert ALIGNER_BACKENDS["hfa"].granularities == frozenset(granularities)
-
-
-def test_qwen3_offers_only_the_default_granularity() -> None:
-    """qwen3 没有 G2P 层，粒度由模型决定，所以只该声称支持默认值。"""
-    assert ALIGNER_BACKENDS["qwen3"].granularities == frozenset({"word"})
 
 
 def test_registry_granularities_are_offered_by_the_cli() -> None:
@@ -246,11 +227,7 @@ def test_every_cli_granularity_choice_has_at_least_one_backend() -> None:
 
 
 def test_granularity_default_is_per_backend() -> None:
-    """命令行上「不指定」是 ``None``，实际用哪个由该后端自己的默认值决定。
-
-    不能是一个全局常量：逐字只有带 G2P 层的 hfa 给得起，而 qwen3 拿不到 ``char``，
-    全局默认会让不传参数的 qwen3 用户被开跑前的预检直接拦下。
-    """
+    """命令行上「不指定」是 ``None``，实际用哪个由该后端自己的默认值决定。"""
     assert main_module.build_parser().get_default("aligner_ja_granularity") is None
     for name, backend in ALIGNER_BACKENDS.items():
         assert backend.default_granularity in backend.granularities, name
@@ -275,31 +252,16 @@ def test_resolve_granularity_prefers_the_explicit_value() -> None:
 
 
 def test_resolve_granularity_falls_back_per_backend() -> None:
-    """不指定时两边各自的默认都不会被自己的预检拦下。"""
+    """不指定时用该后端自己的默认值，且不会被自己的预检拦下。"""
     for name in ALIGNER_BACKENDS:
         resolved = backends.resolve_granularity(name, None)
         backends.ensure_aligner_granularity(name, resolved)  # 不抛就是通过
     assert backends.resolve_granularity("hfa", None) == "char"
-    assert backends.resolve_granularity("qwen3", None) == "word"
 
 
 @pytest.mark.parametrize("granularity", ["word", "char"])
 def test_ensure_granularity_accepts_what_hfa_supports(granularity: str) -> None:
     backends.ensure_aligner_granularity("hfa", granularity)  # 不抛就是通过
-
-
-def test_ensure_granularity_rejects_char_on_qwen3() -> None:
-    with pytest.raises(backends.UnsupportedAlignerGranularity) as info:
-        backends.ensure_aligner_granularity("qwen3", "char")
-    message = str(info.value)
-    # 报错必须**可执行**：说清支持什么、以及换哪个后端能拿到。
-    assert "char" in message
-    assert "hfa" in message
-    assert "word" in message
-
-
-def test_ensure_granularity_accepts_the_default_on_qwen3() -> None:
-    backends.ensure_aligner_granularity("qwen3", "word")
 
 
 # --------------------------------------------------------------------------
@@ -313,20 +275,15 @@ def test_ensure_language_accepts_what_hfa_supports(language: str) -> None:
 
 
 @pytest.mark.parametrize("language", ["yue", "ko"])
-def test_ensure_language_rejects_what_hfa_lacks(language: str) -> None:
+def test_ensure_language_rejects_what_no_backend_supports(language: str) -> None:
     with pytest.raises(UnsupportedAlignerLanguage) as info:
         ensure_aligner_language("hfa", language)
     message = str(info.value)
-    # 报错必须**可执行**：说清支持什么、以及换哪个后端能跑。
+    # 报错必须**可执行**：说清支持什么，以及没有后端能处理这个语言。
     assert language in message
-    assert "qwen3" in message
+    assert "没有任何登记后端支持该语言" in message
     for supported in ALIGNER_BACKENDS["hfa"].languages:
         assert supported in message
-
-
-@pytest.mark.parametrize("language", ["zh", "ja", "en", "yue", "ko"])
-def test_ensure_language_accepts_everything_qwen3_supports(language: str) -> None:
-    ensure_aligner_language("qwen3", language)
 
 
 def test_ensure_language_skips_auto() -> None:

@@ -120,7 +120,7 @@ def test_every_worker_project_limits_the_platform() -> None:
 
 
 def test_worker_sources_are_all_standard_library() -> None:
-    """`karakara-runtime` 要装进四个重环境，所以它自己不能有第三方依赖。"""
+    """`karakara-runtime` 要装进三个重环境，所以它自己不能有第三方依赖。"""
     text = (REPO_ROOT / "packages" / "karakara-runtime" / "pyproject.toml").read_text(
         encoding="utf-8"
     )
@@ -150,7 +150,6 @@ def test_no_leftover_pep723_worker_scripts() -> None:
         "scripts/separator_worker.py",
         "scripts/separator_worker_audio_separator.py",
         "scripts/hubertfa_aligner_server.py",
-        "scripts/qwen3aligner_server.py",
         "scripts/worker_logging.py",
     ):
         assert not (REPO_ROOT / stale).exists(), f"{stale} 应该已经搬进 workers/"

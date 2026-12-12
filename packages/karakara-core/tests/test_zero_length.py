@@ -1,8 +1,7 @@
 """零长度词的处理：统计、可选细分、以及产物里不出现重复时间标签。
 
-背景见 :mod:`karakara_core.aligner.postprocess`：对齐器的边界量化到 80ms
-（模型 config 的 ``timestamp_segment_time = 80``），时长不足一帧的单元会拿到
-``start == end``；实测 6 首歌 1497 个单元里 337 个（22.5%）如此，最高一首 41.8%。
+背景见 :mod:`karakara_core.aligner.postprocess`：对齐器的边界量化到 10ms
+（HubertFA 的帧移），时长不足一帧的单元会拿到 ``start == end``；实测日文约 1.9%。
 
 这里盯三件事：
 
