@@ -1,7 +1,7 @@
 [project]
 name = "karakara"
 version = "0.1.0"
-description = "兼容 shim：只保留旧 GUI 用到的 karakara.batch 与 karakara.utils.io"
+description = "兼容 shim：给仓库外调用方保留 karakara.batch 与 karakara.utils.io"
 requires-python = "==3.12.*"
 dependencies = [
     "karakara-cli",

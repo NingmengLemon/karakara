@@ -2,7 +2,7 @@
 
 它们的日志开关共用 `karakara_runtime.logging.add_logging_arguments`，但「有没有调用它」只能
 这样查：漏掉的那个入口在图形界面下根本看不到 stderr，出了问题会毫无线索。放在仓库根的
-`tests/` 里是因为它跨包（`karakara` + `karakara-gui`）。
+`tests/` 里是因为它跨包（`karakara_cli` + `karakara-gui`）。
 """
 
 from __future__ import annotations
