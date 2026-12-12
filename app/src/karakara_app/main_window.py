@@ -167,11 +167,16 @@ class MainWindow(QMainWindow):
         self._timer.timeout.connect(self._tick)
         self._timer.start()
 
+    def _primary_audio_track(self) -> AudioTrack | None:
+        for track in self.project.audio_tracks:
+            if track.role == "mix":
+                return track
+        return self.project.audio_tracks[0] if self.project.audio_tracks else None
+
     @property
     def audio(self) -> AudioData | None:
-        if not self.project.audio_tracks:
-            return None
-        return self.audios.get(self.project.audio_tracks[0].id)
+        track = self._primary_audio_track()
+        return None if track is None else self.audios.get(track.id)
 
     # ----------------------------------------------------------------- actions
     def _action(
@@ -797,8 +802,8 @@ class MainWindow(QMainWindow):
     ) -> None:
         source = audio.path
         track = self.project.find_audio_track(track_id) if track_id else None
-        if track is None and self.project.audio_tracks:
-            track = self.project.audio_tracks[0]
+        if track is None:
+            track = self._primary_audio_track()
         if track is None:
             track = AudioTrack(
                 id=new_id("audio"),

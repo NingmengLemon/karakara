@@ -216,6 +216,21 @@ def test_undo_track_add_refreshes_timeline(qapp: QApplication) -> None:
     window.close()
 
 
+def test_primary_audio_prefers_the_mix_role(qapp: QApplication) -> None:
+    project, _line = _project()
+    reference = AudioTrack(
+        id=new_id("audio"), name="reference", role="reference", duration_ms=30_000
+    )
+    mix = AudioTrack(id=new_id("audio"), name="mix", role="mix", duration_ms=30_000)
+    project.audio_tracks.extend([reference, mix])
+
+    window = MainWindow(project)
+
+    assert window._primary_audio_track() is mix
+    window.history.mark_saved()
+    window.close()
+
+
 def test_active_track_follows_move_and_undo(qapp: QApplication) -> None:
     project, _line = _project()
     window = MainWindow(project)
