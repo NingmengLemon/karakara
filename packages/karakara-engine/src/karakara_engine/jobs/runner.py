@@ -74,23 +74,43 @@ class _DefaultServiceFactory:
         self._lock = threading.Lock()
         self._separators: dict[tuple[str, str, str], SubprocessStemSeparator] = {}
 
-    def _separator(self, options: AlignOptionsModel) -> SubprocessStemSeparator:
+    def _build_separator(self, options: AlignOptionsModel) -> SubprocessStemSeparator:
+        return build_separator(
+            options.separator_backend,
+            model=options.separator_model,
+            device=options.separator_device,
+            request_timeout=resolve_timeout(self._settings.separator_timeout_s),
+        )
+
+    def _separator(
+        self, options: AlignOptionsModel
+    ) -> tuple[SubprocessStemSeparator, bool]:
+        """返回分离 worker 及是否由工厂共享。
+
+        并发 1 时缓存一个实例以便跨 job 复用；取消会关闭它，所以下次发现
+        ``usable=False`` 就重建。并发大于 1 时每个 job 独占一个，避免一个 job 的
+        取消关掉另一个 job 正在使用的 worker。
+        """
         key = (
             options.separator_backend,
             options.separator_model or "",
             options.separator_device or "",
         )
+        if self._settings.concurrency > 1:
+            return self._build_separator(options), False
+        stale: SubprocessStemSeparator | None = None
         with self._lock:
             separator = self._separators.get(key)
-            if separator is None:
-                separator = build_separator(
-                    options.separator_backend,
-                    model=options.separator_model,
-                    device=options.separator_device,
-                    request_timeout=resolve_timeout(self._settings.separator_timeout_s),
-                )
-                self._separators[key] = separator
-            return separator
+            if separator is not None and separator.usable:
+                return separator, True
+            if separator is not None:
+                self._separators.pop(key)
+                stale = separator
+            separator = self._build_separator(options)
+            self._separators[key] = separator
+        if stale is not None:
+            stale.close()
+        return separator, True
 
     def __call__(self, options: AlignOptionsModel) -> ServiceHandle:
         timeout = (
@@ -106,12 +126,23 @@ class _DefaultServiceFactory:
             timeout=resolve_timeout(timeout),
         )
         try:
-            separator = self._separator(options)
+            separator, shared = self._separator(options)
         except Exception:
             aligner.close()
             raise
         service = KaraokeService(aligner=aligner, separator=separator)
-        return ServiceHandle(service=service, close=aligner.close)
+        if shared:
+
+            def close() -> None:
+                aligner.close()
+
+        else:
+
+            def close() -> None:
+                separator.close()
+                aligner.close()
+
+        return ServiceHandle(service=service, close=close)
 
     def close(self) -> None:
         with self._lock:

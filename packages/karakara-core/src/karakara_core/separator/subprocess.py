@@ -220,6 +220,14 @@ class SubprocessStemSeparator(AbstractStemSeparator):
                 f"分离 worker 已退出（returncode={self._process.returncode}）"
             )
 
+    @property
+    def usable(self) -> bool:
+        """当前实例还能接受请求；关闭或 worker 已退出时为 False。"""
+        if self._closed:
+            return False
+        process = self._process
+        return process is None or process.poll() is None
+
     def close(self) -> None:
         """请求 worker 优雅退出；必要时强制终止。可重复调用。"""
         process, self._process = self._process, None
