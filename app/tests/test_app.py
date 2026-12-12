@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, cast
 
 from karakara_app.main_window import MainWindow, apply_dark_theme
 from karakara_app.model import LyricLine, Project, Word, new_id
@@ -75,7 +76,7 @@ class _FakePlayer:
 def test_close_cancel_keeps_player(qapp: QApplication, monkeypatch) -> None:  # noqa: ANN001
     project, line = _project()
     window = MainWindow(project)
-    window.player = _FakePlayer()  # type: ignore[assignment]
+    window.player = cast(Any, _FakePlayer())
     window.timeline.select_line(line.id)
     window.timeline.set_playhead(2_000)
     window.set_boundary("start_ms")

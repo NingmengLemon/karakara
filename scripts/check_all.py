@@ -1,19 +1,19 @@
 """一次跑完所有环境的闸门。
 
-仓库是 uv workspace + 四个 worker、一个 app 与一个 engine **独立 project**，所以「检查」
+仓库是 uv workspace + 四个 worker、一个 engine **独立 project**，所以「检查」
 不再是一条命令能覆盖的：
 
 * ruff 与 import 解析无关，一条命令扫全仓库；
 * ty 与 pytest 都要在**对的环境**里跑（worker 的 torch / onnxruntime 不在根环境里，
-  engine 的 FastAPI 也不在根环境里，而根测试又要核心的依赖）。每个 project 各自跑一遍，
-  跑哪些 project 由**目录扫描**决定，这样新加一个 worker 会被自动带上，不需要谁来记得改这里。
+  engine 的 FastAPI 也不在根环境里，而根测试又要 core 与 app 的依赖）。每个 project
+  各自跑一遍，跑哪些 project 由**目录扫描**决定，这样新加一个 worker 会被自动带上，
+  不需要谁来记得改这里。
 
 用法::
 
-    uv run python scripts/check_all.py              # ruff + ty + pytest（16 步）
-    uv run python scripts/check_all.py --only packages  # 只看根环境（快速循环）
+    uv run python scripts/check_all.py              # ruff + ty + pytest（14 步）
+    uv run python scripts/check_all.py --only packages  # 只看根环境（含 app，快速循环）
     uv run python scripts/check_all.py --only engine    # 只看 engine
-    uv run python scripts/check_all.py --only app       # 只看 app
 """
 
 from __future__ import annotations
@@ -56,12 +56,6 @@ def _worker_projects() -> list[Path]:
     )
 
 
-def _app_project() -> Path | None:
-    """`app/` 是独立的 PySide6 uv project。"""
-    path = ROOT / "app"
-    return path if (path / "pyproject.toml").is_file() else None
-
-
 def _engine_project() -> Path | None:
     """`packages/karakara-engine` 是独立的 FastAPI uv project（不是 workspace 成员）。"""
     path = ROOT / "packages" / "karakara-engine"
@@ -71,8 +65,8 @@ def _engine_project() -> Path | None:
 def build_steps(*, only: str | None) -> list[Step]:
     steps: list[Step] = []
 
-    if only not in ("workers", "app", "engine"):
-        # 根环境：core + cli + runtime 的测试，以及全仓库的 lint/类型检查。
+    if only not in ("workers", "engine"):
+        # 根环境：app + core + cli + runtime 的测试，以及全仓库的 lint/类型检查。
         steps.append(
             Step("ruff check（全仓库）", ["uv", "run", "ruff", "check", "."], ROOT)
         )
@@ -86,42 +80,7 @@ def build_steps(*, only: str | None) -> list[Step]:
         steps.append(Step("ty check（根环境）", ["uv", "run", "ty", "check"], ROOT))
         steps.append(Step("pytest（根环境）", ["uv", "run", "pytest", "-q"], ROOT))
 
-    app_project = _app_project()
-    if app_project is not None and only in (None, "app"):
-        steps.append(
-            Step(
-                "ty check（app）",
-                [
-                    "uv",
-                    "--project",
-                    "app",
-                    "run",
-                    "ty",
-                    "check",
-                    "app/src",
-                ],
-                ROOT,
-            )
-        )
-        steps.append(
-            Step(
-                "pytest（app）",
-                [
-                    "uv",
-                    "--project",
-                    "app",
-                    "run",
-                    "pytest",
-                    "-q",
-                    "-c",
-                    "app/pyproject.toml",
-                    "app/tests",
-                ],
-                ROOT,
-            )
-        )
-
-    if only not in ("packages", "app", "engine"):
+    if only not in ("packages", "engine"):
         for project in _worker_projects():
             relative = project.relative_to(ROOT)
             # `-c <project>/pyproject.toml`：不然 pytest 会按 CWD 往上找到仓库根的
@@ -202,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
         "--only",
-        choices=("packages", "workers", "app", "engine"),
+        choices=("packages", "workers", "engine"),
         default=None,
         help="只跑某一侧（默认全部跑）",
     )

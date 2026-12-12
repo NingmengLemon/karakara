@@ -5,8 +5,8 @@ PySide6 的多轨歌词打轴 app。当前是第一个可跑骨架，不是完�
 ## 跑
 
 ```bash
-uv sync --project app
-uv run --project app karakara-app --audio song.flac --lyrics song.lrc
+uv sync
+uv run karakara-app --audio song.flac --lyrics song.lrc
 ```
 
 也可以不带参数启动，用 File 菜单打开音频/LRC/工程。工程是 JSON；LRC 导入导出走与 CLI
@@ -61,6 +61,6 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 测试：
 
 ```bash
-uv run --project app pytest -q -c app/pyproject.toml app/tests
-uv --project app run ty check app/src
+uv run pytest -q app/tests
+uv run ty check app/src
 ```

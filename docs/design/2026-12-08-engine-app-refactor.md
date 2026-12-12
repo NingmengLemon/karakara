@@ -62,9 +62,9 @@ docs/
   archive/             # 历史
 ```
 
-workspace 现在有三个成员：core、cli、runtime；旧 `karakara-gui` 已删除。`karakara` 命令名保留，Python import 名是 `karakara_cli` / `karakara_core` / `karakara_engine` / `karakara_runtime`。
+workspace 现在有四个成员：app、core、cli、runtime；旧 `karakara-gui` 已删除。`karakara` 命令名保留，Python import 名是 `karakara_cli` / `karakara_core` / `karakara_engine` / `karakara_runtime`。
 
-app 是主产品，但独立构建：是否进 uv workspace、是否分仓，取决于技术栈与发布方式，在阶段 6 再评估。
+app 已进 workspace，和 core/cli/runtime 共享根 `.venv`。桌面打包与签名仍按独立产物处理；是否分仓在阶段 6 再评估。
 
 ## 4. 包与依赖
 
@@ -442,8 +442,8 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 
 ### 阶段 2：拆 `karakara-core` 与 `karakara-cli`（包拆分已完成）
 
-- 新建 `packages/karakara-core` 与 `packages/karakara-cli`，移动代码；workspace 从三个成员
-  扩到三个（core、cli、runtime），console script 由 `karakara-cli` 提供。
+- 新建 `packages/karakara-core` 与 `packages/karakara-cli`，移动代码；workspace 现在有四个
+  成员（app、core、cli、runtime），console script 由 `karakara-cli` 提供。
 - CLI 收缩为 `align`/`batch`/`doctor`/`version`、删除 `interactive.py` **尚未做**：这一步只
   移动代码，命令集、参数与交互模式原样保留，留到后续阶段再收缩。
 - 架构闸门：`packages/karakara-core/tests/test_architecture.py` 检查 core 不 import

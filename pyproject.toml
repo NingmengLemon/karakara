@@ -7,21 +7,24 @@ requires-python = "==3.12.*"
 # 那几个重环境的 worker 不是 workspace 成员（它们各自需要独立的 lock 与 .venv），
 # 见 docs/current/environments.md。
 dependencies = [
+    "karakara-app",
     "karakara-cli",
     "karakara-core",
     "karakara-runtime",
 ]
 
 [tool.uv.workspace]
-# 明确列出**一起开发**的三个成员，不用 `packages/*`：`packages/karakara-engine`
-# 与 `app/` 都是独立 project（各自 lock 与 .venv），不是 workspace 成员。
+# 明确列出**一起开发**的四个成员，不用 `packages/*`：`packages/karakara-engine`
+# 与 `workers/*` 仍是独立 project（各自 lock 与 .venv），不是 workspace 成员。
 members = [
+    "app",
     "packages/karakara-cli",
     "packages/karakara-core",
     "packages/karakara-runtime",
 ]
 
 [tool.uv.sources]
+karakara-app = { workspace = true }
 karakara-cli = { workspace = true }
 karakara-core = { workspace = true }
 karakara-runtime = { workspace = true }
@@ -78,9 +81,9 @@ dev = [
 qwenaligner = ["fastapi>=0.135.3", "pydantic>=2.12.4", "qwen-asr>=0.0.6"]
 
 [tool.ty.src]
-# workspace 的三个成员（core / cli / runtime）都进根环境，由这份配置统一检查；
-# 下面排除的是**独立 project**：`workers/` 各自一个环境，`app/` 是 PySide6 project，
-# `packages/karakara-engine` 是 FastAPI project。它们的类型检查在各自的环境里跑。
+# workspace 的四个成员（app / core / cli / runtime）都进根环境，由这份配置统一检查；
+# 下面排除的是**独立 project**：`workers/` 各自一个环境，`packages/karakara-engine`
+# 是 FastAPI project。它们的类型检查在各自的环境里跑。
 # 排除清单：`workers/` 下的代码**故意**跑在自己的环境里（各自一个 uv project），
 # 它们 import 的 torch / demucs / librosa / fastapi / qwen_asr / audio_separator
 # 本来就不属于根环境。拿根环境的依赖集合去检查它们只会得到一堆
@@ -92,8 +95,6 @@ exclude = [
     # worker 与对齐服务是**独立 project**，重依赖（torch / onnxruntime / qwen-asr）
     # 不在根环境里。它们的检查在自己的环境里跑：uv --project workers/<名字> run ty check。
     "workers",
-    # app 是独立的 PySide6 uv project，PySide6 不在根环境里；类型检查在 app 自己的环境里跑。
-    "app",
     # engine 是独立的 FastAPI uv project，fastapi/uvicorn 不在根环境里；
     # 类型检查在 packages/karakara-engine 自己的环境里跑。
     "packages/karakara-engine",

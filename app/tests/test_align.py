@@ -252,7 +252,9 @@ def test_report_dialog_lists_lines(qapp) -> None:  # noqa: ANN001
     )
     dialog = ReportDialog(report)
     assert dialog.table.rowCount() == 1
-    assert dialog.table.item(0, 1).text() == "aligned"
+    item = dialog.table.item(0, 1)
+    assert item is not None
+    assert item.text() == "aligned"
     dialog.close()
 
 

@@ -20,7 +20,7 @@ default:
 
 # ── 环境 ────────────────────────────────────────────────────────────────────
 
-# 把三个工作区成员装进根 .venv（app、engine 与四个 worker 的环境由 uv 按需准备，各自一个 .venv）
+# 把四个工作区成员装进根 .venv（engine 与四个 worker 的环境由 uv 按需准备，各自一个 .venv）
 sync:
     uv sync
 
@@ -57,11 +57,11 @@ worker project module *args:
 
 # ── 闸门 ────────────────────────────────────────────────────────────────────
 
-# 全部环境：ruff 全仓库 + 每个环境各自的 ty 与 pytest（16 步）
+# 全部环境：ruff 全仓库 + 每个环境各自的 ty 与 pytest（14 步）
 check:
     uv run python scripts/check_all.py
 
-# 只跑包侧（core + cli + runtime）：改文档或核心时的快速循环
+# 只跑包侧（app + core + cli + runtime）：改文档或核心时的快速循环
 check-pkg:
     uv run python scripts/check_all.py --only packages
 
@@ -83,7 +83,7 @@ fmt:
     uv run ruff format .
     uv run ruff check --fix .
 
-# 类型检查（根环境）。worker 的在自己环境里，用 check-workers
+# 类型检查（根环境，含 app）。worker 的在自己环境里，用 check-workers
 typecheck:
     uv run ty check
 

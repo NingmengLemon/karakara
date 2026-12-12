@@ -14,10 +14,6 @@ dependencies = [
     "soundfile>=0.13.1",
 ]
 
-[tool.uv.sources]
-karakara-core = { path = "../packages/karakara-core", editable = true }
-karakara-runtime = { path = "../packages/karakara-runtime", editable = true }
-
 [project.scripts]
 karakara-app = "karakara_app.__main__:main"
 
