@@ -95,6 +95,20 @@ def test_positive_offset_is_applied_as_before() -> None:
     assert line_starts(lyrics) == [500, 14090]
 
 
+def test_negative_offset_does_not_duplicate_line_starts() -> None:
+    lyrics = Lyrics.loads("[00:00.000]a\n[00:00.050]b")
+
+    _apply_offset(
+        lyrics,
+        SILENT,
+        1000,
+        metadata_filter=filter_with_keywords(),
+        offset_ms=-100.0,
+    )
+
+    assert line_starts(lyrics) == [0, 1]
+
+
 def test_clamping_keeps_the_output_serializable() -> None:
     """夹取之后必须还能 dumps：序列化器对负时间戳会直接抛异常。"""
     lyrics = Lyrics.loads("[00:00.000] 作词 : someone\n[00:00.500]short line")
@@ -126,7 +140,7 @@ def test_clamping_alignable_lines_warns_about_an_oversized_offset(
         )
 
     assert any("probably too large" in record.message for record in caplog.records)
-    assert line_starts(lyrics) == [0, 0]
+    assert line_starts(lyrics) == [0, 1]
 
 
 def test_offset_is_applied_to_word_tokens_too() -> None:

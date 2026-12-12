@@ -252,7 +252,9 @@ def _clamp_negative_timestamps(
 
     clamped = 0
     alignable_lines: list[int] = []
+    last_start: int | None = None
     for index, line in enumerate(lyrics):
+        was_negative = line.start < 0
         line_clamped = 0
         if line.start < 0:
             line.start = 0
@@ -260,6 +262,14 @@ def _clamp_negative_timestamps(
         if line.end is not None and line.end < 0:
             line.end = 0
             line_clamped += 1
+        # 两行一起被夹到 0 会产生重复行起点，app 导出时会把它当成翻译行丢掉。
+        # 只在这种「负偏移导致重叠」的情况下把后一行顺延 1ms。
+        if was_negative and last_start is not None and line.start <= last_start:
+            line.start = last_start + 1
+            if line.end is not None and line.end < line.start:
+                line.end = line.start
+            line_clamped += 1
+        last_start = line.start
         line_clamped += clamp_tokens(line.content)
         for reference in line.reference_lines:
             line_clamped += clamp_tokens(reference)
