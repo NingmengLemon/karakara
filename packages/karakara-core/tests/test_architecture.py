@@ -15,6 +15,7 @@ from karakara_runtime.paths import REPO_ROOT
 
 CORE = REPO_ROOT / "packages" / "karakara-core" / "src" / "karakara_core"
 ENGINE = REPO_ROOT / "packages" / "karakara-engine" / "src" / "karakara_engine"
+APP = REPO_ROOT / "app" / "src" / "karakara_app"
 
 #: core 不允许 import 的顶层模块。`requests` 是对齐/分离的 HTTP 客户端，属于允许项；
 #: 这里挡的是 CLI、Web 框架、UI 工具包、校验库与反向依赖。
@@ -34,6 +35,7 @@ FORBIDDEN = {
 
 #: engine 也不该 import CLI 或 app；它可以用 core 与自己的 pydantic/FastAPI。
 ENGINE_FORBIDDEN = {"karakara_cli", "karakara_app", "karakara"}
+APP_FORBIDDEN = {"karakara_cli", "karakara_engine", "karakara"}
 
 
 def _imported_roots(path: Path) -> Iterator[str]:
@@ -103,3 +105,8 @@ def test_core_does_not_print_or_exit() -> None:
 def test_engine_does_not_import_cli_or_app() -> None:
     offenders = _import_offenders(ENGINE, ENGINE_FORBIDDEN)
     assert not offenders, "karakara_engine 越界 import：\n" + "\n".join(offenders)
+
+
+def test_app_does_not_import_engine_or_cli() -> None:
+    offenders = _import_offenders(APP, APP_FORBIDDEN)
+    assert not offenders, "karakara_app 越界 import：\n" + "\n".join(offenders)

@@ -40,6 +40,7 @@ from karakara_app.audio import (
     PlaybackTrack,
     default_output_device,
     load_audio,
+    output_device_key,
     output_devices,
 )
 from karakara_app.i18n import tr
@@ -50,6 +51,7 @@ from karakara_app.lrc import (
     write_lrc,
 )
 from karakara_app.model import (
+    AddAudioTrackCommand,
     AddLyricTrackCommand,
     AudioTrack,
     History,
@@ -73,6 +75,7 @@ from karakara_app.model import (
     new_id,
     split_line_into_words,
     split_word,
+    touches_lyrics,
 )
 from karakara_app.preview import LyricsPreview
 from karakara_app.report_dialog import ReportDialog
@@ -363,8 +366,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             devices = []
             self.statusBar().showMessage(f"Audio devices unavailable: {exc}")
-        saved = self._settings.value("audio/output_device", None)
-        saved_index = int(saved) if isinstance(saved, (int, str)) else None
+        saved_key = self._settings.value("audio/output_device_key", "")
         default_index = default_output_device()
         self.output_combo.blockSignals(True)
         for device in devices:
@@ -372,8 +374,12 @@ class MainWindow(QMainWindow):
                 f"{device.name}  [{device.hostapi}]", device.index
             )
         if devices:
-            indexes = {device.index for device in devices}
-            target = saved_index if saved_index in indexes else default_index
+            target = default_index
+            if isinstance(saved_key, str):
+                for device in devices:
+                    if output_device_key(device) == saved_key:
+                        target = device.index
+                        break
             position = self.output_combo.findData(target)
             if position < 0:
                 position = 0
@@ -385,10 +391,20 @@ class MainWindow(QMainWindow):
             self.player.set_device(None)
         self.output_combo.blockSignals(False)
 
+    def _current_output_key(self) -> str | None:
+        data = self.output_combo.currentData()
+        if data is None:
+            return None
+        for device in output_devices():
+            if device.index == data:
+                return output_device_key(device)
+        return None
+
     def _output_changed(self, _index: int) -> None:
         data = self.output_combo.currentData()
         device = int(data) if data is not None else None
-        self._settings.setValue("audio/output_device", device)
+        key = self._current_output_key()
+        self._settings.setValue("audio/output_device_key", key or "")
         self.player.set_device(device)
         if self.player.error:
             self.statusBar().showMessage(
@@ -591,6 +607,12 @@ class MainWindow(QMainWindow):
         self.player.set_tracks(playback)
 
     def _ensure_audios(self) -> None:
+        valid_ids = {track.id for track in self.project.audio_tracks}
+        self.audios = {
+            track_id: audio
+            for track_id, audio in self.audios.items()
+            if track_id in valid_ids
+        }
         for track in self.project.audio_tracks:
             if track.id in self.audios or not track.path:
                 continue
@@ -607,7 +629,8 @@ class MainWindow(QMainWindow):
         self._sync_audio_mix()
 
     def _project_edited(self) -> None:
-        self._lyrics_dirty = True
+        if touches_lyrics(self.history.last_command):
+            self._lyrics_dirty = True
         self._sync_audio_mix()
         self._update_title()
         self._update_inspector()
@@ -670,7 +693,7 @@ class MainWindow(QMainWindow):
             except Exception as exc:  # noqa: BLE001
                 self.statusBar().showMessage(f"{track.name} not loaded: {exc}")
                 continue
-            self._apply_audio(audio, track_id=track.id, mark_dirty=False)
+            self._apply_audio(audio, track_id=track.id, mark_dirty=False, rename=False)
         self._refresh_all()
 
     def open_audio(self) -> None:
@@ -708,7 +731,9 @@ class MainWindow(QMainWindow):
             role="reference",
             height=110.0,
         )
-        self.project.audio_tracks.append(track)
+        command = AddAudioTrackCommand(track, len(self.project.audio_tracks))
+        if not self.history.execute(command, self.project):
+            return
         self._apply_audio(audio, track_id=track.id, mark_dirty=True)
         self.timeline.refresh()
         self.timeline.fit_to_project()
@@ -729,6 +754,7 @@ class MainWindow(QMainWindow):
         *,
         track_id: str | None = None,
         mark_dirty: bool = True,
+        rename: bool = True,
     ) -> None:
         source = audio.path
         track = self.project.find_audio_track(track_id) if track_id else None
@@ -744,7 +770,8 @@ class MainWindow(QMainWindow):
             )
             self.project.audio_tracks.append(track)
         track.path = str(source)
-        track.name = source.stem
+        if rename:
+            track.name = source.stem
         track.duration_ms = audio.duration_ms
         track.sample_rate = audio.sample_rate
         self.audios[track.id] = audio
@@ -948,8 +975,9 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
+        _index, track = self._active_lyric_track()
         try:
-            write_lrc(self.project, path)
+            write_lrc(self.project, path, track_id=track.id)
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Export LRC", str(exc))
             return
@@ -988,12 +1016,13 @@ class MainWindow(QMainWindow):
         if line.locked:
             self.statusBar().showMessage("The selected line is locked.")
             return
-        track = self.project.ensure_lyric_track()
-        try:
-            index = track.lines.index(line)
-        except ValueError:
+        found = self.project.find_line(line.id)
+        if found is None:
             self.statusBar().showMessage("The selected line is no longer present.")
             return
+        track, _line = found
+        self.timeline.select_track("lyric", self.project.lyric_tracks.index(track))
+        index = track.lines.index(line)
         self.open_align_dialog(only_lines=(index,))
 
     def open_align_dialog(self, only_lines: tuple[int, ...] | None = None) -> None:
@@ -1113,7 +1142,10 @@ class MainWindow(QMainWindow):
         dialog.exec()
 
     def _report_line_selected(self, row: int, dialog: ReportDialog) -> None:
-        lines = self.project.ensure_lyric_track().lines
+        track = self.project.find_track(self._align_track_id or "")
+        if track is None:
+            _index, track = self._active_lyric_track()
+        lines = track.lines
         if 0 <= row < len(lines):
             line = lines[row]
             self.timeline.select_line(line.id)
@@ -1338,16 +1370,22 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage("Edited word text")
 
     def undo(self) -> None:
+        command = self.history.next_undo()
         label = self.history.undo(self.project)
         if label:
+            if touches_lyrics(command):
+                self._lyrics_dirty = True
             self._ensure_audios()
             self.timeline.update()
             self._project_edited()
             self.statusBar().showMessage(f"Undo: {label}")
 
     def redo(self) -> None:
+        command = self.history.next_redo()
         label = self.history.redo(self.project)
         if label:
+            if touches_lyrics(command):
+                self._lyrics_dirty = True
             self._ensure_audios()
             self.timeline.update()
             self._project_edited()

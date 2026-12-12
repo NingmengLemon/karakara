@@ -596,12 +596,6 @@ dependencies = [
     { name = "soundfile" },
 ]
 
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-    { name = "ty" },
-]
-
 [package.metadata]
 requires-dist = [
     { name = "charset-normalizer", specifier = ">=3.4" },
@@ -612,12 +606,6 @@ requires-dist = [
     { name = "pyside6-essentials", specifier = ">=6.12" },
     { name = "sounddevice", specifier = ">=0.5.1" },
     { name = "soundfile", specifier = ">=0.13.1" },
-]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "pytest", specifier = ">=8" },
-    { name = "ty", specifier = ">=0.0.80" },
 ]
 
 [[package]]

@@ -6,7 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QMessageBox
 
 from karakara_app.i18n import LANGUAGES, language_from_environment, set_language
 from karakara_app.main_window import MainWindow, apply_dark_theme
@@ -30,13 +30,16 @@ def main(argv: list[str] | None = None) -> int:
     app = QApplication(sys.argv if argv is None else [sys.argv[0], *argv])
     apply_dark_theme(app)
 
-    project = Project.load(args.project) if args.project else Project.empty()
-    window = MainWindow(project, project_path=args.project)
+    window = MainWindow(Project.empty())
+    if args.project is not None:
+        try:
+            window.load_project_path(args.project)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(None, "Open Project", str(exc))
+            return 1
     window.show()
     if args.audio is not None:
         window.load_audio_path(args.audio)
-    elif project.audio_tracks and project.audio_tracks[0].path:
-        window.load_audio_path(project.audio_tracks[0].path, mark_dirty=False)
     if args.lyrics is not None:
         window.load_lyrics_path(args.lyrics)
     return app.exec()

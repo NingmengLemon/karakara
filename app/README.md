@@ -68,7 +68,9 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 | `karakara_app/model.py` | 工程/轨道/行/词、原子保存、撤销栈 |
 | `karakara_app/lrc.py` | LRC 导入导出 |
 | `karakara_app/audio.py` | 音频解码、峰值、sounddevice 播放与输出设备 |
-| `karakara_app/timeline.py` | 自绘时间轴、命中、滚轮平移/缩放、拖拽、手动打轴 |
+| `karakara_app/timeline.py` | 自绘时间轴、轨道头、命中、滚轮平移/缩放、拖拽、手动打轴 |
+| `karakara_app/preview.py` | 跟随播放头的歌词预览 |
+| `karakara_app/track_properties_dialog.py` | 轨道名称/颜色/歌手/语言/gain/offset 属性 |
 | `karakara_app/i18n.py` | 英文源串到界面文案的轻量翻译骨架 |
 | `karakara_app/main_window.py` | 主窗口、检查器、菜单/工具栏、文件操作 |
 

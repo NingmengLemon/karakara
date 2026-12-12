@@ -88,6 +88,11 @@ def output_devices() -> list[OutputDevice]:
     return result
 
 
+def output_device_key(device: OutputDevice) -> str:
+    """持久化用的稳定标识：host API + 设备名，不用会漂移的索引。"""
+    return f"{device.hostapi}\x1f{device.name}"
+
+
 def default_output_device() -> int | None:
     """Windows 默认输出设备；优先尊重系统默认，而不是第一个 WASAPI 设备。"""
     devices = sd.query_devices()
@@ -119,161 +124,6 @@ def _select_output() -> tuple[int | None, bool]:
     hostapi_index = int(sd.query_devices(device)["hostapi"])
     name = str(sd.query_hostapis(hostapi_index)["name"])
     return device, "WASAPI" in name
-
-
-class AudioPlayer:
-    def __init__(self, device: int | None = None) -> None:
-        self._audio: AudioData | None = None
-        self._stream: sd.OutputStream | None = None
-        self._lock = threading.Lock()
-        self._frame = 0
-        self._playing = False
-        self._device = device
-        self._muted = False
-        self.available = False
-        self.error = ""
-
-    @property
-    def audio(self) -> AudioData | None:
-        return self._audio
-
-    @property
-    def device(self) -> int | None:
-        return self._device
-
-    def set_device(self, device: int | None) -> None:
-        """切换输出设备；已载入音频时立即重开 stream。"""
-        self._device = device
-        if self._audio is None:
-            return
-        position = self.position_ms()
-        self.close()
-        self._frame = 0
-        self._open()
-        self.seek(position)
-
-    def set_muted(self, muted: bool) -> None:
-        with self._lock:
-            self._muted = muted
-
-    def set_audio(self, audio: AudioData) -> None:
-        self.close()
-        self._audio = audio
-        self._frame = 0
-        self._open()
-
-    def _open(self) -> None:
-        audio = self._audio
-        if audio is None:
-            return
-        try:
-            if self._device is None:
-                device, wasapi = _select_output()
-            else:
-                device = self._device
-                hostapi_index = int(sd.query_devices(device)["hostapi"])
-                name = str(sd.query_hostapis(hostapi_index)["name"])
-                wasapi = "WASAPI" in name
-            extra = sd.WasapiSettings(exclusive=False) if wasapi else None
-            stream = sd.OutputStream(
-                device=device,
-                samplerate=audio.sample_rate,
-                channels=audio.samples.shape[1],
-                dtype="float32",
-                blocksize=256,
-                latency="low",
-                callback=self._callback,
-                extra_settings=extra,
-            )
-            try:
-                stream.start()
-            except Exception:
-                stream.close()
-                raise
-            self._stream = stream
-            self.available = True
-            self.error = ""
-        except Exception as exc:  # noqa: BLE001
-            self.available = False
-            self.error = repr(exc)
-            self._stream = None
-
-    def _callback(self, outdata, frames, time_info, status) -> None:  # noqa: ANN001
-        del time_info, status
-        with self._lock:
-            audio = self._audio
-            if audio is None or not self._playing:
-                outdata.fill(0)
-                return
-            start = self._frame
-            end = min(start + frames, len(audio.samples))
-            chunk = audio.samples[start:end]
-            outdata.fill(0)
-            if len(chunk) and not self._muted:
-                outdata[: len(chunk)] = chunk
-            self._frame = end
-            if end >= len(audio.samples):
-                self._playing = False
-
-    def play(self) -> bool:
-        if not self.available or self._audio is None:
-            return False
-        with self._lock:
-            if self._frame >= len(self._audio.samples):
-                self._frame = 0
-            self._playing = True
-        return True
-
-    def pause(self) -> None:
-        with self._lock:
-            self._playing = False
-
-    def toggle(self) -> bool:
-        if self.is_playing:
-            self.pause()
-            return False
-        return self.play()
-
-    @property
-    def is_playing(self) -> bool:
-        with self._lock:
-            return self._playing
-
-    def seek(self, position_ms: float) -> None:
-        audio = self._audio
-        if audio is None:
-            return
-        frame = int(max(0.0, position_ms) / 1000.0 * audio.sample_rate)
-        with self._lock:
-            self._frame = min(frame, len(audio.samples))
-
-    def position_ms(self) -> float:
-        audio = self._audio
-        if audio is None:
-            return 0.0
-        with self._lock:
-            frame = self._frame
-            playing = self._playing
-        position = frame / audio.sample_rate * 1000.0
-        if playing and self._stream is not None:
-            try:
-                position -= float(self._stream.latency) * 1000.0
-            except Exception:  # noqa: BLE001
-                pass
-        return max(0.0, min(position, audio.duration_ms))
-
-    def close(self) -> None:
-        stream = self._stream
-        self._stream = None
-        with self._lock:
-            self._playing = False
-        if stream is not None:
-            try:
-                stream.stop()
-                stream.close()
-            except Exception:  # noqa: BLE001
-                pass
-        self.available = False
 
 
 def _stereo_at_rate(audio: AudioData, rate: int) -> NDArray[np.float32]:

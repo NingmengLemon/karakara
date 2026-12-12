@@ -28,7 +28,7 @@
 分离（Demucs 系）和对齐（HubertFA / qwen3）各自需要 PyTorch 与模型，而主程序不需要。
 拆开之后：
 
-- **主环境极小**：运行时依赖闭包只有 11 个包
+- **主环境极小**：直接运行时依赖只有 6 个
   （`av / lemony-lrc-parser / karakara-runtime / numpy / requests / typing-extensions`）。
   CUDA 版 PyTorch 单独就占约 2.7GB，装上它主环境会大一个数量级。
 - **版本诉求不再打架**：分离侧要 `numpy>=2`、主程序锁 `numpy<2`，进程隔离后各用各的。

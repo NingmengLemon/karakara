@@ -270,14 +270,19 @@ def project_to_lyrics(project: Project, *, track_id: str | None = None) -> Lyric
     return lyrics
 
 
-def serialize_lrc(project: Project) -> str:
-    return project_to_lyrics(project).dumps(options=SERIALIZE)
+def serialize_lrc(project: Project, *, track_id: str | None = None) -> str:
+    return project_to_lyrics(project, track_id=track_id).dumps(options=SERIALIZE)
 
 
-def write_lrc(project: Project, path: str | Path) -> Path:
+def write_lrc(
+    project: Project,
+    path: str | Path,
+    *,
+    track_id: str | None = None,
+) -> Path:
     target = Path(path).resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-    text = serialize_lrc(project)
+    text = serialize_lrc(project, track_id=track_id)
     fd, temp_name = tempfile.mkstemp(
         prefix=target.name + ".", suffix=".tmp", dir=target.parent
     )

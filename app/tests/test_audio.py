@@ -7,8 +7,10 @@ import numpy as np
 from karakara_app.audio import (
     AudioData,
     MultiAudioPlayer,
+    OutputDevice,
     PlaybackTrack,
     _stereo_at_rate,
+    output_device_key,
 )
 
 
@@ -59,6 +61,11 @@ def test_multi_audio_mixes_gain_mute_and_solo() -> None:
     out.fill(0)
     player._callback(out, 2, None, None)
     assert np.allclose(out, [[0.1, 0.1], [0.2, 0.2]])
+
+
+def test_output_device_key_uses_name_and_hostapi() -> None:
+    device = OutputDevice(4, "FiiO KA13", "MME", 2)
+    assert output_device_key(device) == "MME\x1fFiiO KA13"
 
 
 def test_stereo_at_rate_handles_mono_and_resampling() -> None:

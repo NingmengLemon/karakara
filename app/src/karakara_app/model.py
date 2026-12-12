@@ -392,12 +392,26 @@ class SetWordBoundaryCommand:
             setattr(found[1], self.field, self.old_ms)
 
 
+_CJK_CHAR = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
 def _text_segments(text: str) -> list[str]:
-    """按空白分词；没有空白且含 CJK 时退化为逐字。"""
+    """按空白分词；含 CJK 时 CJK 逐字、拉丁片段保持整词。"""
     if not text.strip():
         return []
-    if re.search(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]", text):
-        return re.findall(r"\S\s*", text)
+    if _CJK_CHAR.search(text):
+        raw = re.findall(
+            r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]"
+            r"|[^\s\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]+|\s+",
+            text,
+        )
+        segments: list[str] = []
+        for token in raw:
+            if token.isspace() and segments:
+                segments[-1] += token
+            else:
+                segments.append(token)
+        return segments
     segments = re.findall(r"\S+\s*", text)
     return segments if segments else [text]
 
@@ -533,6 +547,20 @@ class RemoveLyricTrackCommand:
 
     def undo(self, project: Project) -> None:
         project.lyric_tracks.insert(self.index, self.track)
+
+
+@dataclass
+class AddAudioTrackCommand:
+    track: AudioTrack
+    index: int
+    label: str = "添加音频轨"
+
+    def apply(self, project: Project) -> None:
+        project.audio_tracks.insert(self.index, self.track)
+
+    def undo(self, project: Project) -> None:
+        if self.track in project.audio_tracks:
+            project.audio_tracks.remove(self.track)
 
 
 @dataclass
@@ -759,6 +787,22 @@ class ReplaceLinesCommand:
             track.lines = copy.deepcopy(self.old_lines)
 
 
+def touches_lyrics(command: object) -> bool:
+    """命令是否改了歌词内容/时间；轨道静音、gain、颜色等不算。"""
+    return isinstance(
+        command,
+        (
+            SetLineBoundaryCommand,
+            SetWordBoundaryCommand,
+            ShiftLineCommand,
+            ShiftWordCommand,
+            SetLockedCommand,
+            ReplaceWordsCommand,
+            ReplaceLinesCommand,
+        ),
+    )
+
+
 class History:
     def __init__(self) -> None:
         self._undo: list[Command] = []
@@ -802,6 +846,16 @@ class History:
 
     def mark_saved(self) -> None:
         self.dirty = False
+
+    @property
+    def last_command(self) -> Command | None:
+        return self._undo[-1] if self._undo else None
+
+    def next_undo(self) -> Command | None:
+        return self._undo[-1] if self._undo else None
+
+    def next_redo(self) -> Command | None:
+        return self._redo[-1] if self._redo else None
 
     @property
     def can_undo(self) -> bool:

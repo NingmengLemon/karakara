@@ -870,11 +870,12 @@ class TimelineWidget(QWidget):
                 painter.setPen(QPen(QColor(TEXT), 1))
                 painter.setFont(QFont("Segoe UI", 9))
                 flags = int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
-                # 词块隐藏的行级 LOD 才允许换行；放大到能看见词块后保持单行，
-                # 避免文字压到词的时间条上。
-                if ms_per_px > 40:
-                    flags |= int(Qt.TextFlag.TextWordWrap)
-                painter.drawText(block.adjusted(5, 0, -5, 0), flags, line.text)
+                text_rect = block.adjusted(5, 0, -5, 0)
+                # 行级 LOD 用整块高度；词块出现后只占顶部文字条，避免压到词条。
+                if line.words and ms_per_px <= 40:
+                    text_rect.setHeight(min(34.0, block.height()))
+                flags |= int(Qt.TextFlag.TextWordWrap)
+                painter.drawText(text_rect, flags, line.text)
             if ms_per_px <= 40:
                 for word in line.words:
                     wx1 = self.ms_to_x(word.start_ms)

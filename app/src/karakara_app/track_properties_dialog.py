@@ -47,6 +47,7 @@ class TrackPropertiesDialog(QDialog):
         form.addRow(tr("Color"), self.color_button)
 
         self.gain_spin: QDoubleSpinBox | None = None
+        self.offset_spin: QDoubleSpinBox | None = None
         self.singer_edit: QLineEdit | None = None
         self.language_combo: QComboBox | None = None
         if kind == "audio" and isinstance(track, AudioTrack):
@@ -55,6 +56,12 @@ class TrackPropertiesDialog(QDialog):
             self.gain_spin.setSingleStep(0.1)
             self.gain_spin.setValue(track.gain)
             form.addRow(tr("Gain"), self.gain_spin)
+            self.offset_spin = QDoubleSpinBox()
+            self.offset_spin.setRange(-60_000, 60_000)
+            self.offset_spin.setSingleStep(10.0)
+            self.offset_spin.setSuffix(" ms")
+            self.offset_spin.setValue(track.offset_ms)
+            form.addRow(tr("Offset"), self.offset_spin)
         if kind == "lyric" and isinstance(track, LyricTrack):
             self.singer_edit = QLineEdit(track.singer)
             form.addRow(tr("Singer"), self.singer_edit)
@@ -90,6 +97,8 @@ class TrackPropertiesDialog(QDialog):
         }
         if self.gain_spin is not None:
             result["gain"] = self.gain_spin.value()
+        if self.offset_spin is not None:
+            result["offset_ms"] = self.offset_spin.value()
         if self.singer_edit is not None:
             result["singer"] = self.singer_edit.text().strip()
         if self.language_combo is not None:

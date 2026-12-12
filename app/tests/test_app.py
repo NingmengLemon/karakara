@@ -5,7 +5,14 @@ from typing import Any, cast
 
 import pytest
 from karakara_app.main_window import MainWindow, apply_dark_theme
-from karakara_app.model import LyricLine, Project, Word, new_id
+from karakara_app.model import (
+    AudioTrack,
+    LyricLine,
+    LyricTrack,
+    Project,
+    Word,
+    new_id,
+)
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 
@@ -39,6 +46,28 @@ def test_main_window_smoke_and_edit(qapp: QApplication) -> None:
     window.close()
 
 
+def test_load_project_keeps_track_name(qapp: QApplication, tmp_path: Path) -> None:
+    sample_audio = (
+        Path(__file__).resolve().parents[2] / "samples" / "whisper_a_secret_to_me.mp3"
+    )
+    project, _line = _project()
+    track = AudioTrack(
+        id=new_id("audio"),
+        name="Custom One",
+        path=str(sample_audio),
+        duration_ms=207_000,
+        sample_rate=44_100,
+    )
+    project.audio_tracks = [track]
+    target = project.save(tmp_path / "project.json")
+
+    window = MainWindow(Project.empty())
+    window.load_project_path(target)
+    assert window.project.audio_tracks[0].name == "Custom One"
+    window.history.mark_saved()
+    window.close()
+
+
 def test_lyrics_load_does_not_prompt_for_audio_only_changes(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -60,6 +89,39 @@ def test_lyrics_load_does_not_prompt_for_audio_only_changes(
     window._lyrics_dirty = True
     assert not window._confirm_lyrics_discard()
     assert called
+    window.history.mark_saved()
+    window.close()
+
+
+def test_track_edits_do_not_mark_lyrics_dirty(qapp: QApplication) -> None:
+    project, _line = _project()
+    window = MainWindow(project)
+    track = project.ensure_lyric_track()
+    track.height = 220.0
+    window.timeline.refresh()
+    view = next(item for item in window.timeline.tracks if item.kind == "lyric")
+    window.timeline._toggle_track_flag(view, "mute")
+    assert not window._lyrics_dirty
+    window.history.mark_saved()
+    window.close()
+
+
+def test_align_selected_uses_line_track(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, first_line = _project()
+    second_track = LyricTrack(id=new_id("track"), name="Second")
+    second_track.lines.append(LyricLine(new_id("line"), "second", 6_000, 8_000))
+    project.lyric_tracks.append(second_track)
+    window = MainWindow(project)
+    captured: list[tuple[int, ...] | None] = []
+    monkeypatch.setattr(
+        window, "open_align_dialog", lambda only_lines=None: captured.append(only_lines)
+    )
+    window.timeline.select_line(second_track.lines[0].id)
+    window.align_selected()
+    assert captured == [(0,)]
+    assert first_line.id != second_track.lines[0].id
     window.history.mark_saved()
     window.close()
 

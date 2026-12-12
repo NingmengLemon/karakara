@@ -173,6 +173,13 @@ def test_split_line_into_words() -> None:
         "界",
     ]
 
+    mixed = LyricLine(id="mixed", text="你好 world", start_ms=0, end_ms=4_000)
+    assert [word.text for word in split_line_into_words(mixed)] == [
+        "你",
+        "好 ",
+        "world",
+    ]
+
 
 def test_split_and_merge_words() -> None:
     word = Word(id="w", text="hello", start_ms=1_000, end_ms=5_000)
