@@ -6,13 +6,13 @@ import re
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
 from karakara_core.utils.lrc import Lyrics, load_lyrics
 
 from karakara_engine.app.dependencies import get_job_manager, get_settings
 from karakara_engine.config import MAX_UPLOAD_BYTES, Settings
 from karakara_engine.errors import ApiError
-from karakara_engine.jobs.manager import JobManager, JobQueueFull
+from karakara_engine.jobs.manager import CapacityReservation, JobManager, JobQueueFull
 from karakara_engine.jobs.models import AlignJobInput
 from karakara_engine.options import (
     parse_align_options,
@@ -124,6 +124,7 @@ async def submit_align(
     lyrics: Annotated[str, Form(description="完整行级 LRC 文本")],
     manager: Annotated[JobManager, Depends(get_job_manager)],
     settings: Annotated[Settings, Depends(get_settings)],
+    request: Request,
     options: Annotated[str, Form(description="AlignOptionsModel 的 JSON")] = "{}",
 ) -> JobState:
     """提交一次对齐 job；返回 202 与 queued 状态，不阻塞到完成。"""
@@ -131,15 +132,19 @@ async def submit_align(
     validate_align_options(options_model)
     validate_aligner_url(options_model.aligner_url, settings)
 
-    try:
-        reservation = manager.reserve_capacity()
-    except JobQueueFull as exc:
-        raise ApiError(
-            429,
-            "queue_full",
-            str(exc),
-            remediation="等正在运行的 job 结束或调大 KARAKARA_MAX_ACTIVE_JOBS。",
-        ) from exc
+    existing = request.scope.get("karakara.reservation")
+    if isinstance(existing, CapacityReservation):
+        reservation = existing
+    else:
+        try:
+            reservation = manager.reserve_capacity()
+        except JobQueueFull as exc:
+            raise ApiError(
+                429,
+                "queue_full",
+                str(exc),
+                remediation="等正在运行的 job 结束或调大 KARAKARA_MAX_ACTIVE_JOBS。",
+            ) from exc
 
     try:
         job_id, work_dir = manager.new_work_dir()

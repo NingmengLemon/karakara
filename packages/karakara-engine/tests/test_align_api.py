@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from threading import Event, Timer
 
 import pytest
@@ -14,7 +15,7 @@ from karakara_core.errors import InvalidOptions, NoWordTimingError
 from karakara_core.reports import ProgressEvent, RunReport
 from karakara_engine.app.application import create_app
 from karakara_engine.app.routers.align import safe_upload_filename
-from support import AUDIO_BYTES, ApiHelper, FakeBehavior
+from support import AUDIO_BYTES, ApiHelper, FakeBehavior, FakeServiceFactory, create_api
 
 #: job 状态的固定字段集合。
 JOB_KEYS = {
@@ -416,6 +417,20 @@ def test_empty_audio_is_rejected(api: ApiHelper) -> None:
     assert response.json()["code"] == "invalid_audio"
 
 
+def test_queue_full_is_rejected_before_the_body(tmp_path: Path) -> None:
+    factory = FakeServiceFactory()
+    client, api = create_api(tmp_path, factory, max_active_jobs=1)
+    with client:
+        reservation = api.manager.reserve_capacity()
+        try:
+            response = api.post()
+        finally:
+            reservation.release()
+
+    assert response.status_code == 429
+    assert response.json()["code"] == "queue_full"
+
+
 def test_request_body_limit_is_enforced_before_form_parsing() -> None:
     """请求体上限必须早于 multipart 解析生效，避免先落盘再 413。"""
     app = create_app(max_body_size=1024)
@@ -425,3 +440,4 @@ def test_request_body_limit_is_enforced_before_form_parsing() -> None:
 
     assert response.status_code == 413
     assert response.json()["code"] == "payload_too_large"
+    assert app.state.job_manager._in_flight == 0

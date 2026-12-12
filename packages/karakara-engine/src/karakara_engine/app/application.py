@@ -24,7 +24,7 @@ from karakara_engine.config import (
     Settings,
 )
 from karakara_engine.engine_manifest import load_engine_manifest
-from karakara_engine.jobs.manager import JobManager
+from karakara_engine.jobs.manager import JobManager, JobQueueFull
 from karakara_engine.jobs.runner import (
     AlignJobRunner,
     ServiceFactory,
@@ -72,19 +72,24 @@ def _content_length(scope: Scope) -> int | None:
 
 
 async def _send_payload_too_large(send: Send) -> None:
-    body = json.dumps(
+    await _send_json(
+        send,
+        413,
         {
             "code": "payload_too_large",
             "message": "请求体超过 engine 的大小上限",
             "detail": None,
             "remediation": "缩小音频/歌词文件，或调大上传上限后再提交。",
         },
-        ensure_ascii=False,
-    ).encode()
+    )
+
+
+async def _send_json(send: Send, status: int, payload: dict[str, object]) -> None:
+    body = json.dumps(payload, ensure_ascii=False).encode()
     await send(
         {
             "type": "http.response.start",
-            "status": 413,
+            "status": status,
             "headers": [
                 (b"content-type", b"application/json"),
                 (b"content-length", str(len(body)).encode()),
@@ -92,6 +97,42 @@ async def _send_payload_too_large(send: Send) -> None:
         }
     )
     await send({"type": "http.response.body", "body": body, "more_body": False})
+
+
+class _UploadReservationMiddleware:
+    """在读取上传前占一个 job 槽位，避免大文件先落盘再收到 429。"""
+
+    def __init__(self, app: ASGIApp, manager: JobManager) -> None:
+        self.app = app
+        self.manager = manager
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] != "http"
+            or scope.get("method") != "POST"
+            or scope.get("path") != "/v1/align"
+        ):
+            await self.app(scope, receive, send)
+            return
+        try:
+            reservation = self.manager.reserve_capacity()
+        except JobQueueFull as exc:
+            await _send_json(
+                send,
+                429,
+                {
+                    "code": "queue_full",
+                    "message": str(exc),
+                    "detail": None,
+                    "remediation": "等正在运行的 job 结束或调大 KARAKARA_MAX_ACTIVE_JOBS。",
+                },
+            )
+            return
+        scope["karakara.reservation"] = reservation
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            reservation.release()
 
 
 def create_app(
@@ -149,6 +190,7 @@ def create_app(
 
     if max_body_size is not None:
         app.add_middleware(_BodyLimitMiddleware, max_body_size=max_body_size)
+    app.add_middleware(_UploadReservationMiddleware, manager=manager)
     install_error_handlers(app)
     app.include_router(meta.router, prefix="/v1")
     app.include_router(align.router, prefix="/v1")
