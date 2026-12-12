@@ -169,6 +169,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     steps = build_steps(only=args.only)
+    if not steps:
+        print("没有可运行的检查步骤：目标 project 不存在或没有被发现")
+        return 1
     failed: list[str] = []
     for step in steps:
         if not _run(step):
