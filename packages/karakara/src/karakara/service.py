@@ -94,6 +94,7 @@ class AlignOptions:
     Attributes:
         aligner_language: 送给对齐器的语言；``"auto"`` 按整首歌判定。
         target_lang: 只对齐该语言的行，其余行原样保留。
+        only_lines: 只对齐这些 0-based 行号；其余行原样保留。``None`` 表示全部。
         ja_granularity: 日文片段粒度；``None`` 表示调用方未指定（CLI 会先解析成后端
             默认值，服务层原样透传）。
         offset_ms: **手动**全局偏移（ms）；``None`` 表示不偏移。
@@ -113,6 +114,7 @@ class AlignOptions:
 
     aligner_language: Literal["auto"] | LangCode = "auto"
     target_lang: LangCode | None = None
+    only_lines: tuple[int, ...] | None = None
     ja_granularity: str | None = None
     offset_ms: float | None = None
     estimate_offset: bool = False
@@ -299,6 +301,20 @@ class KaraokeService:
         metadata_filter = options.metadata_filter or _EMPTY_METADATA_FILTER
         working_lyrics = lyrics.copy()
         total_lines = len(working_lyrics)
+        selected_lines: set[int] | None = None
+        if options.only_lines is not None:
+            if not options.only_lines:
+                raise InvalidOptions("only_lines 不能是空列表")
+            invalid = [
+                index
+                for index in options.only_lines
+                if index < 0 or index >= total_lines
+            ]
+            if invalid:
+                raise InvalidOptions(
+                    f"only_lines 越界: {invalid}（共 {total_lines} 行）"
+                )
+            selected_lines = set(options.only_lines)
         dumper = AudioDumper(options.dump_dir)
         line_reports: list[LineReport] = []
         run_warnings: list[str] = []
@@ -353,13 +369,23 @@ class KaraokeService:
         check_cancel(STAGE_SEPARATING)
         emit(ProgressEvent(STAGE_SEPARATING, 0, 1, "separating vocals"))
         separation_started = time.perf_counter()
-        vocal_np, sample_rate = _separate_vocals(
-            audio,
-            separator=self._separator,
-            dumper=dumper,
-            separate_work_dir=options.separate_work_dir,
-            vocals=vocals,
-        )
+        try:
+            vocal_np, sample_rate = _separate_vocals(
+                audio,
+                separator=self._separator,
+                dumper=dumper,
+                separate_work_dir=options.separate_work_dir,
+                vocals=vocals,
+                cancel=cancel,
+            )
+        except Cancelled as exc:
+            if exc.report is None:
+                raise Cancelled(
+                    str(exc),
+                    stage=exc.stage or STAGE_SEPARATING,
+                    report=snapshot(str(exc)),
+                ) from exc
+            raise
         if vocals is None:
             separation_elapsed_s = time.perf_counter() - separation_started
         emit(ProgressEvent(STAGE_SEPARATING, 1, 1, "vocals ready"))
@@ -459,6 +485,11 @@ class KaraokeService:
         for index, line in enumerate(working_lyrics):
             check_cancel(STAGE_ALIGNING)
             text = line.text
+            if selected_lines is not None and index not in selected_lines:
+                output = _preserved_line(line)
+                result.append(output)
+                finish_line(index, text, output, "preserved", "not-selected")
+                continue
             preserve_reason = _preserve_reason(
                 line,
                 text,

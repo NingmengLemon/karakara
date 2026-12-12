@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
@@ -11,7 +12,7 @@ import soundfile as sf
 from karakara.aligner.abc import AbstractAligner, AlignedWord, LangCode
 from karakara.cancel import Cancellation
 from karakara.core import ExistingBywordPolicy
-from karakara.errors import Cancelled, NoWordTimingError
+from karakara.errors import Cancelled, InvalidOptions, NoWordTimingError
 from karakara.preprocess import AudioPreprocessConfig
 from karakara.reports import ProgressEvent, RunCounts
 from karakara.separator.abc import AbstractStemSeparator
@@ -94,10 +95,12 @@ def _options(
     metadata_filter: MetadataFilter | None = None,
     aligner_backend: str | None = "hfa",
     separator_model: str | None = None,
+    only_lines: tuple[int, ...] | None = None,
 ) -> AlignOptions:
     return AlignOptions(
         aligner_language=aligner_language,
         target_lang=target_lang,
+        only_lines=only_lines,
         existing_byword_policy=existing_byword_policy,
         trim_line_tail=trim_line_tail,
         refine_collapsed_words=refine_collapsed_words,
@@ -151,6 +154,102 @@ def test_align_options_defaults_match_the_existing_pipeline() -> None:
 # --------------------------------------------------------------------------
 # 报告
 # --------------------------------------------------------------------------
+
+
+def test_only_lines_aligns_selected_lines_and_preserves_others() -> None:
+    audio = np.ones((2, 100), dtype=np.float32)
+    lyrics = Lyrics.loads("[00:01.00]A\n[00:02.00]B\n[00:03.00]C\n")
+    service, aligner, _separator = _service(audio, lambda text: _words((text, 0, 100)))
+
+    result = service.align(
+        "ignored.wav",
+        lyrics,
+        options=_options(only_lines=(1,)),
+    )
+
+    assert aligner.received_texts == ["B"]
+    assert [line.status for line in result.report.lines] == [
+        "preserved",
+        "aligned",
+        "preserved",
+    ]
+    assert [line.reason for line in result.report.lines] == [
+        "not-selected",
+        None,
+        "not-selected",
+    ]
+    assert result.report.counts == RunCounts(
+        total_lines=3,
+        alignable=1,
+        attempted=1,
+        aligned=1,
+        preserved=2,
+        units=1,
+    )
+
+
+def test_only_lines_rejects_out_of_range() -> None:
+    audio = np.ones((2, 100), dtype=np.float32)
+    lyrics = Lyrics.loads("[00:01.00]A\n")
+    service, _aligner, _separator = _service(audio, lambda text: _words((text, 0, 100)))
+
+    with pytest.raises(InvalidOptions):
+        service.align("ignored.wav", lyrics, options=_options(only_lines=(1,)))
+
+
+class _SlowSeparator(AbstractStemSeparator):
+    def __init__(self) -> None:
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.closed = False
+
+    def separate(
+        self,
+        audio_path: str | Path,
+        dest_dir: str | Path,
+        *,
+        stems: Sequence[str] | None = None,
+    ) -> dict[str, Path]:
+        del audio_path, dest_dir, stems
+        self.started.set()
+        self.release.wait(timeout=5.0)
+        return {self.VOCAL_STEM_NAME: Path("unused.wav")}
+
+    def close(self) -> None:
+        self.closed = True
+        self.release.set()
+
+
+def test_cancel_terminates_blocking_separator() -> None:
+    separator = _SlowSeparator()
+    service = KaraokeService(
+        aligner=FakeAligner(lambda text: _words((text, 0, 100))),
+        separator=separator,
+    )
+    cancel = Cancellation()
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            service.align(
+                "ignored.wav",
+                Lyrics.loads("[00:01.00]A\n"),
+                options=_options(),
+                cancel=cancel,
+            )
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    assert separator.started.wait(timeout=5.0)
+    cancel.cancel()
+    thread.join(timeout=5.0)
+
+    assert not thread.is_alive()
+    assert errors and isinstance(errors[0], Cancelled)
+    assert errors[0].report is not None
+    assert separator.closed
 
 
 def test_report_tracks_line_statuses_reasons_and_counts() -> None:

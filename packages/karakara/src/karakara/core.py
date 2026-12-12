@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 from logging import getLogger
 from pathlib import Path
 from typing import Literal
@@ -16,7 +17,9 @@ from karakara.aligner.postprocess import (
     count_zero_length,
     refine_collapsed_words,
 )
+from karakara.cancel import CancelToken
 from karakara.debug import AudioDumper
+from karakara.errors import Cancelled
 from karakara.offset import (
     DEFAULT_ANCHOR_TOLERANCE_MS,
     estimate_offset,
@@ -47,6 +50,7 @@ def _separate_vocals(
     dumper: AudioDumper,
     separate_work_dir: str | Path | None = None,
     vocals: str | Path | None = None,
+    cancel: CancelToken | None = None,
 ) -> tuple[NDArray, int]:
     """取得人声轨（必要时先分离），返回 ``(channels, samples)`` 数组与采样率。
 
@@ -67,7 +71,45 @@ def _separate_vocals(
         with tempfile.TemporaryDirectory(
             prefix="karakara-sep-", dir=str(work_root) if work_root else None
         ) as tmp:
-            stems = separator.separate(audio, tmp, stems=(separator.VOCAL_STEM_NAME,))
+            if cancel is None:
+                stems = separator.separate(
+                    audio, tmp, stems=(separator.VOCAL_STEM_NAME,)
+                )
+            else:
+                if cancel.is_cancelled():
+                    raise Cancelled("cancelled before separation", stage="separating")
+                result: list[dict[str, Path]] = []
+                errors: list[BaseException] = []
+
+                def run_separation() -> None:
+                    try:
+                        result.append(
+                            separator.separate(
+                                audio, tmp, stems=(separator.VOCAL_STEM_NAME,)
+                            )
+                        )
+                    except BaseException as exc:  # noqa: BLE001 - 传回调用线程
+                        errors.append(exc)
+
+                thread = threading.Thread(
+                    target=run_separation,
+                    name="karakara-separation",
+                    daemon=True,
+                )
+                thread.start()
+                while thread.is_alive():
+                    thread.join(timeout=0.1)
+                    if cancel.is_cancelled():
+                        close = getattr(separator, "close", None)
+                        if close is not None:
+                            close()
+                        thread.join(timeout=2.0)
+                        raise Cancelled(
+                            "cancelled during separation", stage="separating"
+                        )
+                if errors:
+                    raise errors[0]
+                stems = result[0]
             vocal_np, sample_rate = load_audio_native(stems[separator.VOCAL_STEM_NAME])
 
     dumper.dump("01_vocal_stem", vocal_np, sample_rate)
