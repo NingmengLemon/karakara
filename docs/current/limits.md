@@ -59,9 +59,10 @@
   等返回或超时，不能中断远端推理。
   job 表在内存里，重启或 TTL 过期后旧 job 会丢。见
   [engine README](../../packages/karakara-engine/README.md)。
-- **旧 `packages/karakara` 已删除，不再有 `karakara.*` import 兼容层。** 包内代码与测试
-  全部用 `karakara_core` / `karakara_cli`；CLI 入口是 `karakara` 或
-  `python -m karakara_cli`。CLI 命令集收缩与旧 `karakara-gui` 删除仍未做。
+- **CLI 命令集还没收缩，`karakara-gui` 仍保留。** 入口是 `karakara` 或
+  `python -m karakara_cli`；CLI 仍保留完整的参数表与交互模式，
+  `karakara-gui` 仍是当前唯一的偏移对照工具。目标形态见
+  [拆分稿](../design/2026-12-08-engine-app-refactor.md)。
 - **没有 CI。** `ruff` / `ty` / `pytest` 都配好了，一次跑完用 `just check`（它调
   `scripts/check_all.py`，覆盖 7 个环境共 16 步），但仓库里没有 workflow，
   所以每次都得手动触发。

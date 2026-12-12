@@ -16,12 +16,12 @@
 
 | 环节 | 做什么 | 在哪 |
 |---|---|---|
-| 分离 | 从混音里取出人声轨，写 32 位浮点 WAV 到临时目录 | `separator/`，worker 见 `workers/separator-*/` |
-| 预处理 | 响度归一化（默认开）、颤音抑制（默认开）、动态范围压缩（默认关） | `preprocess.py` |
-| 全局偏移 | 估计一个常量偏移，过不了校验就不动 | `offset.py`，现状见 [offset.md](offset.md) |
-| 逐行切段 | 每行取 `[本行起点, 行尾)`；无显式行尾时取下一行起点 | `core._line_sample_range` |
-| 对齐 | 音频片段 + 行文本 → 逐单元 `(文本, 起, 止)` | `aligner/`，现状见 [aligner.md](aligner.md) |
-| 产物 | 合并零长度单元后序列化，foobar2000 兼容的逐字标签、3 位小数 | `utils/lrc.py`、`core._merge_zero_length_tokens` |
+| 分离 | 从混音里取出人声轨，写 32 位浮点 WAV 到临时目录 | `karakara_core/separator/`，worker 见 `workers/separator-*/` |
+| 预处理 | 响度归一化（默认开）、颤音抑制（默认开）、动态范围压缩（默认关） | `karakara_core/preprocess.py` |
+| 全局偏移 | 估计一个常量偏移，过不了校验就不动 | `karakara_core/offset.py`，现状见 [offset.md](offset.md) |
+| 逐行切段 | 每行取 `[本行起点, 行尾)`；无显式行尾时取下一行起点 | `karakara_core.core._line_sample_range` |
+| 对齐 | 音频片段 + 行文本 → 逐单元 `(文本, 起, 止)` | `karakara_core/aligner/`，现状见 [aligner.md](aligner.md) |
+| 产物 | 合并零长度单元后序列化，foobar2000 兼容的逐字标签、3 位小数 | `karakara_core/utils/lrc.py`、`karakara_core.core._merge_zero_length_tokens` |
 
 ## 为什么要拆成两个独立进程
 
@@ -111,11 +111,8 @@ tests/                      仓库级检查：文档链接、入口一致性、w
 ```
 
 CLI 只做参数解析与装配，流水线逻辑在 core，批处理发现与逐项编排在 CLI，因此都能被直接测试。
-命令名 `karakara` 由 `karakara-cli` 提供（`uv run karakara`，等价于 `python -m karakara_cli`）。
-
-旧 `packages/karakara` 兼容层已删除，不再有 `karakara.*` import 路径；`python -m karakara`
-也不存在，入口是 `karakara` 或 `python -m karakara_cli`。core/cli 的测试分别在
-`packages/karakara-core/tests` 与 `packages/karakara-cli/tests`。
+命令名 `karakara` 由 `karakara-cli` 提供（`uv run karakara`，等价于 `python -m karakara_cli`）；
+core/cli 的测试分别在 `packages/karakara-core/tests` 与 `packages/karakara-cli/tests`。
 
 | 位置 | 职责 |
 |---|---|

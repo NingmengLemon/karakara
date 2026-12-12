@@ -122,9 +122,10 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
   对它指定 `char` 会在**开跑前**报错（能力写在登记表里），而不是跑完人声分离才从服务端
   拿到 400。
 
-实现是 `languages._expand_to_chars`：按读音把每个モーラ归到字符，切点只取「有モーラ的字符
-的开头」，因此不会造出模型没报告过的边界。展开后有两道自检（片段文本按序拼回原文、音节序列
-不变），任一条不成立就退回整块。已知答案与不变量在 `workers/aligner-hfa/tests/test_server.py`。
+实现是 `workers/aligner-hfa/src/karakara_align_hfa/languages.py` 的 `_expand_to_chars`：
+按读音把每个モーラ归到字符，切点只取「有モーラ的字符的开头」，因此不会造出模型没报告过的
+边界。展开后有两道自检（片段文本按序拼回原文、音节序列不变），任一条不成立就退回整块。
+已知答案与不变量在 `workers/aligner-hfa/tests/test_server.py`。
 
 ## 零长度单元怎么处理
 
@@ -138,7 +139,8 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 
 **② 合并（总是生效）。** 序列化按 `[start]文本[end]` 写标签，零长度单元会写出与前一个
 **完全相同**的标签；解析器把这种重复标签当异常丢掉（自带 `Unordered time tag dropped`）。
-`core._merge_zero_length_tokens` 把这件事显式化：文本一个字符不变，产物变规范、告警消失。
+`karakara_core.core._merge_zero_length_tokens` 把这件事显式化：文本一个字符不变，产物变规范、
+告警消失。
 合并后的产物里不会有连续重复的时间标签，`packages/karakara-core/tests/test_zero_length.py`
 直接断言这一点。
 
@@ -147,7 +149,8 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 超过本行正常跨度的中位数。分配按文本长度加权。默认关闭的原因是这是**推断值**：模型只说了
 「这两个边界落在同一帧里」，我们不知道该往哪边分。
 
-实现：`aligner/postprocess.py`（统计与细分）+ `core._merge_zero_length_tokens`（合并）。
+实现：`karakara_core/aligner/postprocess.py`（统计与细分）+
+`karakara_core.core._merge_zero_length_tokens`（合并）。
 实测数字与根因见 [records/2026-09-12-qwen3-80ms-zero-length.md](../records/2026-09-12-qwen3-80ms-zero-length.md)。
 
 ## 行尾拖进间奏（`--trim-line-tail`）
