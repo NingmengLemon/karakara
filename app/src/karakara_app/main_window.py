@@ -1104,7 +1104,7 @@ class MainWindow(QMainWindow):
             if not only_lines:
                 self.statusBar().showMessage("All lines are locked.")
                 return
-        dialog = AlignDialog(self)
+        dialog = AlignDialog(self, self._last_align_settings)
         if not dialog.exec():
             return
         settings = dialog.settings()

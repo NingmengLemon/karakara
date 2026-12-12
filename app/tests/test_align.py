@@ -4,7 +4,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import karakara_app.align_worker as align_worker
-from karakara_app.align_dialog import AlignSettings
+from karakara_app.align_dialog import AlignDialog, AlignSettings
 from karakara_app.engine_client import align_result_from_payload
 from karakara_app.lrc import lines_from_lyrics
 from karakara_app.model import (
@@ -277,6 +277,31 @@ def test_align_settings_maps_to_core_options() -> None:
     assert request["aligner_url"] is None
     assert request["aligner_timeout"] is None
     assert request["only_lines"] is None
+
+
+def test_align_dialog_restores_previous_settings(qapp: object) -> None:
+    initial = AlignSettings(
+        engine_url="http://127.0.0.1:8790",
+        aligner_url="http://127.0.0.1:8788",
+        aligner_language="en",
+        separator_model="model.onnx",
+        offset_ms=120,
+        min_vocal_activity=0.2,
+        existing_byword_policy="preserve",
+        trim_line_tail=True,
+    )
+
+    dialog = AlignDialog(settings=initial)
+    restored = dialog.settings()
+
+    assert restored.engine_url == initial.engine_url
+    assert restored.aligner_url == initial.aligner_url
+    assert restored.aligner_language == initial.aligner_language
+    assert restored.separator_model == initial.separator_model
+    assert restored.offset_ms == initial.offset_ms
+    assert restored.min_vocal_activity == initial.min_vocal_activity
+    assert restored.existing_byword_policy == initial.existing_byword_policy
+    assert restored.trim_line_tail is True
 
 
 def test_align_settings_limits_lines() -> None:

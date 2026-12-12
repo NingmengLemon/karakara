@@ -89,14 +89,19 @@ class AlignSettings:
 
 
 class AlignDialog(QDialog):
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self,
+        parent: QWidget | None = None,
+        settings: AlignSettings | None = None,
+    ) -> None:
         super().__init__(parent)
+        initial = settings or AlignSettings()
         self.setWindowTitle("Align Lyrics")
         self.setMinimumWidth(420)
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
-        self.engine_url = QLineEdit()
+        self.engine_url = QLineEdit(initial.engine_url)
         self.engine_url.setPlaceholderText("http://127.0.0.1:8790（空 = 进程内 core）")
         form.addRow("Engine URL", self.engine_url)
 
@@ -106,10 +111,10 @@ class AlignDialog(QDialog):
             self.aligner_backend.setItemData(
                 self.aligner_backend.count() - 1, backend.description, 3
             )
-        self.aligner_backend.setCurrentText(DEFAULT_ALIGNER_BACKEND)
+        self.aligner_backend.setCurrentText(initial.aligner_backend)
         form.addRow("Aligner backend", self.aligner_backend)
 
-        self.aligner_url = QLineEdit()
+        self.aligner_url = QLineEdit(initial.aligner_url)
         self._update_url_placeholder()
         self.aligner_backend.currentTextChanged.connect(
             lambda _text: self._update_url_placeholder()
@@ -118,6 +123,7 @@ class AlignDialog(QDialog):
 
         self.language = QComboBox()
         self.language.addItems(LANGUAGES)
+        self.language.setCurrentText(initial.aligner_language)
         form.addRow("Language", self.language)
 
         self.separator_backend = QComboBox()
@@ -126,10 +132,10 @@ class AlignDialog(QDialog):
             self.separator_backend.setItemData(
                 self.separator_backend.count() - 1, backend.description, 3
             )
-        self.separator_backend.setCurrentText(DEFAULT_SEPARATOR_BACKEND)
+        self.separator_backend.setCurrentText(initial.separator_backend)
         form.addRow("Separator backend", self.separator_backend)
 
-        self.separator_model = QLineEdit()
+        self.separator_model = QLineEdit(initial.separator_model)
         self.separator_model.setPlaceholderText("UVR_Demucs_Model_1")
         form.addRow("Separator model", self.separator_model)
 
@@ -137,20 +143,23 @@ class AlignDialog(QDialog):
         self.offset.setRange(-30_000, 30_000)
         self.offset.setDecimals(0)
         self.offset.setSuffix(" ms")
+        self.offset.setValue(initial.offset_ms)
         form.addRow("Manual offset", self.offset)
 
         self.min_activity = QDoubleSpinBox()
         self.min_activity.setRange(0.0, 1.0)
         self.min_activity.setDecimals(3)
         self.min_activity.setSingleStep(0.01)
-        self.min_activity.setValue(0.01)
+        self.min_activity.setValue(initial.min_vocal_activity)
         form.addRow("Min vocal activity", self.min_activity)
 
         self.policy = QComboBox()
         self.policy.addItems(POLICIES)
+        self.policy.setCurrentText(initial.existing_byword_policy)
         form.addRow("Existing byword", self.policy)
 
         self.trim = QCheckBox("Trim line tail to vocal end + 300ms")
+        self.trim.setChecked(initial.trim_line_tail)
         form.addRow("", self.trim)
 
         layout.addLayout(form)
