@@ -87,6 +87,24 @@ def test_history_noop_is_ignored() -> None:
     assert not history.dirty
 
 
+def test_undo_back_to_saved_state_clears_dirty() -> None:
+    project, line = _project()
+    history = History()
+    first = SetLineBoundaryCommand(line.id, "start_ms", 1_000, 1_100)
+    second = SetLineBoundaryCommand(line.id, "start_ms", 1_100, 1_200)
+    assert history.execute(first, project)
+    history.mark_saved()
+    assert not history.dirty
+    assert history.execute(second, project)
+    assert history.dirty
+
+    history.undo(project)
+
+    assert not history.dirty
+    history.redo(project)
+    assert history.dirty
+
+
 def test_line_end_edit_marks_end_explicit() -> None:
     project, line = _project()
     line.end_explicit = False

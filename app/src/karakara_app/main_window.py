@@ -826,7 +826,7 @@ class MainWindow(QMainWindow):
         self.timeline.refresh()
         self.timeline.fit_to_project()
         if mark_dirty:
-            self.history.dirty = True
+            self.history.mark_dirty()
         self._update_title()
         self._update_time()
 
@@ -963,7 +963,7 @@ class MainWindow(QMainWindow):
         self.action_report.setEnabled(False)
         self.timeline.history = self.history
         self.timeline.set_project(self.project)
-        self.history.dirty = True
+        self.history.mark_dirty()
         self._refresh_all()
         message = f"Loaded {len(track.lines)} lines"
         if imported.warnings:

@@ -134,7 +134,7 @@ def test_lyrics_load_does_not_prompt_for_audio_only_changes(
 ) -> None:
     project, _line = _project()
     window = MainWindow(project)
-    window.history.dirty = True
+    window.history.mark_dirty()
     window._lyrics_dirty = False
     called = False
 

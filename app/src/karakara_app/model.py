@@ -880,7 +880,21 @@ class History:
     def __init__(self) -> None:
         self._undo: list[Command] = []
         self._redo: list[Command] = []
-        self.dirty = False
+        self._saved_depth = 0
+        self._forced_dirty = False
+
+    @property
+    def dirty(self) -> bool:
+        """是否偏离最近一次保存点；撤销回保存点后应重新变干净。"""
+        return self._forced_dirty or len(self._undo) != self._saved_depth
+
+    @dirty.setter
+    def dirty(self, value: bool) -> None:
+        if value:
+            self._forced_dirty = True
+        else:
+            self._saved_depth = len(self._undo)
+            self._forced_dirty = False
 
     def execute(self, command: Command, project: Project) -> bool:
         if getattr(command, "is_noop", False):
@@ -888,7 +902,6 @@ class History:
         command.apply(project)
         self._undo.append(command)
         self._redo.clear()
-        self.dirty = True
         return True
 
     def record(self, command: Command) -> bool:
@@ -896,7 +909,6 @@ class History:
             return False
         self._undo.append(command)
         self._redo.clear()
-        self.dirty = True
         return True
 
     def undo(self, project: Project) -> str | None:
@@ -905,7 +917,6 @@ class History:
         command = self._undo.pop()
         command.undo(project)
         self._redo.append(command)
-        self.dirty = True
         return command.label
 
     def redo(self, project: Project) -> str | None:
@@ -914,11 +925,15 @@ class History:
         command = self._redo.pop()
         command.apply(project)
         self._undo.append(command)
-        self.dirty = True
         return command.label
 
+    def mark_dirty(self) -> None:
+        """记录一次没有进撤销栈的外部修改（例如替换音频资产）。"""
+        self._forced_dirty = True
+
     def mark_saved(self) -> None:
-        self.dirty = False
+        self._saved_depth = len(self._undo)
+        self._forced_dirty = False
 
     @property
     def last_command(self) -> Command | None:
