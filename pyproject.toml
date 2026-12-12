@@ -120,6 +120,7 @@ select = [
     "B",    # flake8-bugbear
     "BLE",  # flake8-blind-except
     "C4",   # flake8-comprehensions
+    "PLR2004",  # 比较里出现未命名常量
     "PYI",  # flake8-pyi
     "RUF",  # ruff 自带规则
 ]
@@ -131,6 +132,15 @@ select = [
 # cast。真正有价值的是 ANN 的其余部分：**函数必须有注解**（这条以前由 mypy 的
 # disallow_untyped_defs 保证，mypy 移除后交给 ruff）。
 ignore = ["RUF001", "RUF002", "RUF003", "ANN401"]
+
+# 测试里的数字多半是 fixture 的语义值（采样数、行号、期望时长），强行提常量只会
+# 把断言和被测行为隔开；PLR2004 只约束生产代码。
+[tool.ruff.lint.per-file-ignores]
+"app/tests/**" = ["PLR2004"]
+"packages/*/tests/**" = ["PLR2004"]
+"workers/*/tests/**" = ["PLR2004"]
+"tests/**" = ["PLR2004"]
+"scripts/**" = ["PLR2004"]
 
 # FastAPI 的依赖注入就是靠「在默认值里调用 File()/Form()/Depends()」，B008 在这类
 # 文件上是误报。列在这里而不是按文件豁免：豁免清单会随着文件改名悄悄失效（曾经挂着
