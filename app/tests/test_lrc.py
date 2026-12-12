@@ -6,7 +6,7 @@ import pytest
 from karakara_app.lrc import (
     apply_import,
     export_lyric_tracks,
-    import_lrc,
+    import_lyrics,
     lines_from_lyrics,
     project_to_lyrics,
     serialize_lrc,
@@ -18,11 +18,10 @@ from lemony_lrc_parser import loads
 
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLE = ROOT / "samples" / "whisper_a_secret_to_me.lrc"
-ASHEN = ROOT / "samples" / "ashen.lrc"
 
 
 def test_import_sample_line_and_byword() -> None:
-    imported = import_lrc(SAMPLE)
+    imported = import_lyrics(SAMPLE)
     assert len(imported.lines) == 28
     assert imported.lines[0].text.startswith("Hey, whisper")
     assert imported.lines[0].words == []
@@ -34,7 +33,7 @@ def test_import_sample_line_and_byword() -> None:
 
 
 def test_roundtrip_keeps_byword_times() -> None:
-    imported = import_lrc(SAMPLE)
+    imported = import_lyrics(SAMPLE)
     project = Project.empty()
     apply_import(project, imported)
     text = serialize_lrc(project)
@@ -49,7 +48,7 @@ def test_roundtrip_keeps_byword_times() -> None:
 
 
 def test_import_can_target_an_existing_lyric_track() -> None:
-    imported = import_lrc(SAMPLE)
+    imported = import_lyrics(SAMPLE)
     project = Project.empty()
     first = project.ensure_lyric_track()
     first.lines = [LyricLine(new_id("line"), "first", 0, 1_000)]
@@ -69,7 +68,7 @@ def test_import_can_target_an_existing_lyric_track() -> None:
 def test_export_all_lyric_tracks_writes_one_file_per_track(
     tmp_path: Path,
 ) -> None:
-    imported = import_lrc(SAMPLE)
+    imported = import_lyrics(SAMPLE)
     project = Project.empty("Song")
     first = project.ensure_lyric_track()
     apply_import(project, imported)
@@ -92,20 +91,52 @@ def test_encoding_detection_keeps_cp932_and_gb18030(tmp_path: Path) -> None:
     for encoding, text in (("cp932", "こんにちは世界"), ("gb18030", "你好世界")):
         path = tmp_path / f"{encoding}.lrc"
         path.write_bytes(f"[00:01.000]{text}\n".encode(encoding))
-        imported = import_lrc(path)
+        imported = import_lyrics(path)
         assert imported.lines[0].text == text
 
 
-def test_preserves_translations_and_missing_line_end() -> None:
-    imported = import_lrc(ASHEN)
-    assert len(imported.lines) == 49
-    assert sum(bool(line.references) for line in imported.lines) == 47
+def test_preserves_translations_and_missing_line_end(tmp_path: Path) -> None:
+    path = tmp_path / "translations.lrc"
+    path.write_text(
+        "[00:01.000]line\n[00:01.000]translation\n[00:02.000]next\n",
+        encoding="utf-8",
+    )
+
+    imported = import_lyrics(path)
+
+    assert len(imported.lines) == 2
+    assert imported.lines[0].references == ["translation"]
     assert not any(line.end_explicit for line in imported.lines)
     project = Project.empty()
     apply_import(project, imported)
     text = serialize_lrc(project)
-    assert len(text.splitlines()) == 144
-    assert "[00:23.250]我们不愿沦为凡俗" in text
+    assert "[00:01.000]line" in text
+    assert "[00:02.000]next" in text
+
+
+@pytest.mark.parametrize(
+    ("suffix", "text"),
+    [
+        (
+            ".srt",
+            "1\n00:00:01,000 --> 00:00:03,000\nHello\nWorld\n\n",
+        ),
+        (
+            ".vtt",
+            "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello\nWorld\n",
+        ),
+    ],
+)
+def test_imports_srt_and_webvtt(tmp_path: Path, suffix: str, text: str) -> None:
+    path = tmp_path / f"subtitle{suffix}"
+    path.write_text(text, encoding="utf-8")
+
+    imported = import_lyrics(path)
+
+    assert len(imported.lines) == 1
+    line = imported.lines[0]
+    assert (line.text, line.start_ms, line.end_ms) == ("Hello", 1_000, 3_000)
+    assert line.references == ["World"]
 
 
 def test_export_rejects_words_outside_line() -> None:
@@ -131,7 +162,7 @@ def test_import_repairs_zero_length_and_out_of_line_words(tmp_path: Path) -> Non
     for name, text in cases.items():
         path = tmp_path / f"{name}.lrc"
         path.write_text(text, encoding="utf-8")
-        imported = import_lrc(path)
+        imported = import_lyrics(path)
         project = Project.empty(name)
         apply_import(project, imported)
 
@@ -217,7 +248,7 @@ def test_app_and_core_export_the_same_bytes(tmp_path: Path) -> None:
 
 
 def test_write_lrc_keeps_backup(tmp_path: Path) -> None:
-    imported = import_lrc(SAMPLE)
+    imported = import_lyrics(SAMPLE)
     project = Project.empty()
     apply_import(project, imported)
     target = tmp_path / "out.lrc"

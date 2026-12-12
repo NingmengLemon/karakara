@@ -19,6 +19,8 @@ from lemony_lrc_parser import (
     Lyrics,
     LyricToken,
     loads,
+    parse_srt,
+    parse_webvtt,
 )
 
 from karakara_app.model import LyricLine as AppLine
@@ -36,7 +38,7 @@ _CANDIDATE_ENCODINGS = ["utf_8", "gb18030", "cp932"]
 
 
 @dataclass
-class LrcImport:
+class LyricsImport:
     metadata: dict[str, str] = field(default_factory=dict)
     lines: list[AppLine] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -144,11 +146,19 @@ def _normalise_imported_words(
     return merged, effective_end
 
 
-def import_lrc(path: str | Path) -> LrcImport:
+def import_lyrics(path: str | Path) -> LyricsImport:
+    """按扩展名导入 LRC、SRT 或 WebVTT。"""
     source = Path(path)
-    lyrics = loads(_read_text(source))
+    text = _read_text(source)
+    suffix = source.suffix.lower()
+    if suffix == ".srt":
+        lyrics = parse_srt(text)
+    elif suffix == ".vtt":
+        lyrics = parse_webvtt(text)
+    else:
+        lyrics = loads(text)
     parsed = list(lyrics)
-    result = LrcImport(
+    result = LyricsImport(
         metadata={str(key): str(value) for key, value in lyrics.metadata.items()}
     )
     for index, line in enumerate(parsed):
@@ -194,7 +204,7 @@ def import_lrc(path: str | Path) -> LrcImport:
 
 def apply_import(
     project: Project,
-    imported: LrcImport,
+    imported: LyricsImport,
     *,
     track_name: str = "Lyrics",
     track_id: str | None = None,
@@ -393,8 +403,8 @@ def import_into_project(
     *,
     track_name: str = "Lyrics",
     track_id: str | None = None,
-) -> tuple[LyricTrack, LrcImport]:
-    imported = import_lrc(path)
+) -> tuple[LyricTrack, LyricsImport]:
+    imported = import_lyrics(path)
     return (
         apply_import(
             project,

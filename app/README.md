@@ -9,24 +9,24 @@ uv sync
 uv run karakara-app --audio song.flac --lyrics song.lrc
 ```
 
-也可以不带参数启动，用 File 菜单打开音频/LRC/工程。工程是 JSON；LRC 导入导出走与 CLI
-相同的 `lemony-lrc-parser` 方言。
+也可以不带参数启动，用 File 菜单导入音频/歌词、打开工程。工程是 JSON；歌词导入支持
+LRC、SRT 和 WebVTT，LRC 导出走与 CLI 相同的 `lemony-lrc-parser` 方言。
 
 ## 现在能做什么
 
 - 打开 wav/flac/mp3，画波形，sounddevice 播放、暂停、定位；工具栏可选输出设备，默认跟随系统。
-- 导入行级或逐字 LRC；没有词级时间的行保持行级。
+- 导入 LRC、SRT 或 WebVTT；LRC 可以是行级或逐字，没有词级时间的行保持行级。
 - 时间轴：无修饰键滚轮平移，`Alt`/`Ctrl` + 滚轮缩放；选中行或词。播放头可点击/拖动，
   行级 LOD 下长行会自动换行，放大到词块出现后保持单行，避免压住词的时间条。
 - 底部歌词预览条跟随播放头显示上一行/当前行/下一行、翻译和当前词高亮；落在块间间隙时
   显示 `gap` 时长，不会把下一行当成正在唱的行。
 - 加载歌词后再打开音频不会弹保存提示；只有会替换当前歌词的导入才检查歌词是否未保存。
 - 多轨：轨道头 `M`/`S` 切换静音/独奏，拖轨道头底边调高度；`Track` 菜单可添加/删除轨道、
-  上下移动轨道，也可以用 `Add Reference Audio...` 增加参考音频轨。双击轨道头或
+  上下移动轨道，也可以用 `Import Reference Audio...` 增加参考音频轨。双击轨道头或
   `Track -> Track Properties...` 可改名称、颜色，歌词轨可改歌手/语言，音频轨可调 gain。
   多条音频轨会在回调里混成一个输出流；歌词轨的静音/独奏控制显示。
-- `--lang en|zh` 或 `KARAKARA_APP_LANG` 选择界面语言；当前只迁移了主窗口/菜单/检查器的
-  一部分文案，缺翻译时回退英文。
+- `--lang en|zh` 或 `KARAKARA_APP_LANG` 选择界面语言；字符串资源在
+  `app/src/karakara_app/locales/*.json`，缺翻译时回退英文。
 - 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调。
 - 行级 LRC 生成第一批词：选中没有词级的行，`Split Line into Words` 按空白/CJK 字符切分，
   时间按字符数均分。
@@ -56,7 +56,7 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
   还没做，app 用 job 轮询而不是 SSE；取消会停掉分离 worker，但已发出的对齐 HTTP 请求仍
   只能等它返回或超时。
 - 对齐报告有逐行表格，双击可定位到时间轴；失败时只有错误弹窗，没有把失败报告保存下来。
-- 不能新建行或粘贴文本，空工程必须先导入 LRC。
+- 不能新建行或粘贴文本，空工程必须先导入歌词（LRC/SRT/WebVTT）。
 - 多歌手还没有专门工作流；现在能增删/排序多条歌词轨、绑定歌手/语言、混音多条音频轨和
   加参考音频，但还没有按歌手分离 stem。
 - 打包、安装器、IME/DPI 回归、崩溃恢复。
@@ -66,7 +66,7 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 | 模块 | 职责 |
 |---|---|
 | `karakara_app/model.py` | 工程/轨道/行/词、原子保存、撤销栈 |
-| `karakara_app/lrc.py` | LRC 导入导出 |
+| `karakara_app/lrc.py` | 歌词导入（LRC/SRT/WebVTT）与 LRC 导出 |
 | `karakara_app/audio.py` | 音频解码、峰值、sounddevice 播放与输出设备 |
 | `karakara_app/timeline.py` | 自绘时间轴、轨道头、命中、滚轮平移/缩放、拖拽、手动打轴 |
 | `karakara_app/preview.py` | 跟随播放头的歌词预览 |
