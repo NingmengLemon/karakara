@@ -55,7 +55,9 @@ from karakara_app.model import (
     History,
     LyricLine,
     LyricTrack,
+    MoveTrackCommand,
     Project,
+    RemoveAudioTrackCommand,
     RemoveLyricTrackCommand,
     ReplaceLinesCommand,
     ReplaceWordsCommand,
@@ -193,7 +195,17 @@ class MainWindow(QMainWindow):
             "Add Lyric Track", slot=self.add_lyric_track
         )
         self.action_remove_lyric_track = self._action(
-            "Remove Lyric Track", slot=self.remove_active_lyric_track
+            "Remove Track", slot=self.remove_active_track
+        )
+        self.action_move_track_up = self._action(
+            "Move Track Up",
+            shortcut="Ctrl+Alt+Up",
+            slot=lambda: self.move_active_track(-1),
+        )
+        self.action_move_track_down = self._action(
+            "Move Track Down",
+            shortcut="Ctrl+Alt+Down",
+            slot=lambda: self.move_active_track(1),
         )
         self.action_track_properties = self._action(
             "Track Properties...",
@@ -270,6 +282,9 @@ class MainWindow(QMainWindow):
         track_menu.addSeparator()
         track_menu.addAction(self.action_add_lyric_track)
         track_menu.addAction(self.action_remove_lyric_track)
+        track_menu.addSeparator()
+        track_menu.addAction(self.action_move_track_up)
+        track_menu.addAction(self.action_move_track_down)
         track_menu.addSeparator()
         track_menu.addAction(self.action_track_properties)
 
@@ -551,6 +566,22 @@ class MainWindow(QMainWindow):
             )
         self.player.set_tracks(playback)
 
+    def _ensure_audios(self) -> None:
+        for track in self.project.audio_tracks:
+            if track.id in self.audios or not track.path:
+                continue
+            try:
+                self.audios[track.id] = load_audio(track.path)
+            except Exception as exc:  # noqa: BLE001
+                self.statusBar().showMessage(f"{track.name} not loaded: {exc}")
+        if self.project.audio_tracks:
+            self.audio = self.audios.get(self.project.audio_tracks[0].id)
+        else:
+            self.audio = None
+        self.timeline.audio = self.audio
+        self.timeline.audios = self.audios
+        self._sync_audio_mix()
+
     def _project_edited(self) -> None:
         self._lyrics_dirty = True
         self._sync_audio_mix()
@@ -773,6 +804,30 @@ class MainWindow(QMainWindow):
             self._project_edited()
             self.statusBar().showMessage(f"Added {track.name}")
 
+    def remove_active_track(self) -> None:
+        target = self.timeline.active_track or ("lyric", 0)
+        kind, index = target
+        if kind == "audio":
+            if not 0 <= index < len(self.project.audio_tracks):
+                return
+            track = self.project.audio_tracks[index]
+            command = RemoveAudioTrackCommand(track, index)
+            if self.history.execute(command, self.project):
+                self.audios.pop(track.id, None)
+                if self.project.audio_tracks:
+                    self.audio = self.audios.get(self.project.audio_tracks[0].id)
+                else:
+                    self.audio = None
+                self.timeline.audio = self.audio
+                self.timeline.audios = self.audios
+                self._sync_audio_mix()
+                self.timeline.refresh()
+                self.timeline.select_track("lyric", 0)
+                self._project_edited()
+                self.statusBar().showMessage(f"Removed {track.name}")
+            return
+        self.remove_active_lyric_track()
+
     def remove_active_lyric_track(self) -> None:
         if len(self.project.lyric_tracks) <= 1:
             self.statusBar().showMessage("Keep at least one lyric track.")
@@ -787,6 +842,24 @@ class MainWindow(QMainWindow):
             )
             self._project_edited()
             self.statusBar().showMessage(f"Removed {track.name}")
+
+    def move_active_track(self, delta: int) -> None:
+        target = self.timeline.active_track
+        if target is None:
+            return
+        kind, index = target
+        tracks = (
+            self.project.audio_tracks if kind == "audio" else self.project.lyric_tracks
+        )
+        new_index = index + delta
+        if not 0 <= new_index < len(tracks):
+            return
+        command = MoveTrackCommand(kind, index, new_index)
+        if self.history.execute(command, self.project):
+            self.timeline.refresh()
+            self.timeline.select_track(kind, new_index)
+            self._project_edited()
+            self.statusBar().showMessage("Moved track")
 
     def load_lyrics_path(self, path: str | Path) -> None:
         target = Path(path)
@@ -1240,6 +1313,7 @@ class MainWindow(QMainWindow):
     def undo(self) -> None:
         label = self.history.undo(self.project)
         if label:
+            self._ensure_audios()
             self.timeline.update()
             self._project_edited()
             self.statusBar().showMessage(f"Undo: {label}")
@@ -1247,6 +1321,7 @@ class MainWindow(QMainWindow):
     def redo(self) -> None:
         label = self.history.redo(self.project)
         if label:
+            self._ensure_audios()
             self.timeline.update()
             self._project_edited()
             self.statusBar().showMessage(f"Redo: {label}")

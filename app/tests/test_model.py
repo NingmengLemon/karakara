@@ -7,7 +7,10 @@ from karakara_app.model import (
     AudioTrack,
     History,
     LyricLine,
+    LyricTrack,
+    MoveTrackCommand,
     Project,
+    RemoveAudioTrackCommand,
     ReplaceWordsCommand,
     SetLineBoundaryCommand,
     SetLockedCommand,
@@ -124,11 +127,33 @@ def test_track_controls_roundtrip() -> None:
     track.mute = True
     track.solo = True
     track.height = 210.0
+    track.color = "#ff8800"
     restored = Project.from_dict(project.to_dict())
     restored_track = restored.lyric_tracks[0]
     assert restored_track.mute
     assert restored_track.solo
     assert restored_track.height == 210.0
+    assert restored_track.color == "#ff8800"
+
+
+def test_move_and_remove_tracks_are_undoable() -> None:
+    project, _line = _project()
+    audio = project.audio_tracks[0]
+    history = History()
+    second = LyricTrack(id=new_id("track"), name="Second")
+    project.lyric_tracks.append(second)
+
+    move = MoveTrackCommand("lyric", 0, 1)
+    assert history.execute(move, project)
+    assert project.lyric_tracks[0] is second
+    history.undo(project)
+    assert project.lyric_tracks[0] is not second
+
+    remove = RemoveAudioTrackCommand(audio, 0)
+    assert history.execute(remove, project)
+    assert not project.audio_tracks
+    history.undo(project)
+    assert project.audio_tracks[0] is audio
 
 
 def test_split_line_into_words() -> None:

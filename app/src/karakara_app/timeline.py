@@ -158,12 +158,13 @@ class TimelineWidget(QWidget):
         y = RULER_H + 4.0
         for index, track in enumerate(self.project.audio_tracks):
             height = max(TRACK_MIN_H, min(TRACK_MAX_H, float(track.height)))
+            color = track.color or AUDIO_COLOR
             tracks.append(
-                TrackView("audio", index, y, height, track.name, AUDIO_COLOR, track)
+                TrackView("audio", index, y, height, track.name, color, track)
             )
             y += height + TRACK_GAP
         for index, track in enumerate(self.project.lyric_tracks):
-            color = WORD_COLORS[index % len(WORD_COLORS)]
+            color = track.color or WORD_COLORS[index % len(WORD_COLORS)]
             height = max(TRACK_MIN_H, min(TRACK_MAX_H, float(track.height)))
             tracks.append(
                 TrackView("lyric", index, y, height, track.name, color, track)

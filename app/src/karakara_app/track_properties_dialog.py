@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
+    QColorDialog,
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
     QLineEdit,
+    QPushButton,
     QVBoxLayout,
     QWidget,
 )
@@ -36,6 +39,13 @@ class TrackPropertiesDialog(QDialog):
         self.name_edit = QLineEdit(track.name)
         form.addRow(tr("Name"), self.name_edit)
 
+        self.color = track.color or ("#4aa3ff" if kind == "audio" else "#7bd88f")
+
+        self.color_button = QPushButton(tr("Color"))
+        self._update_color_button()
+        self.color_button.clicked.connect(self._pick_color)
+        form.addRow(tr("Color"), self.color_button)
+
         self.gain_spin: QDoubleSpinBox | None = None
         self.singer_edit: QLineEdit | None = None
         self.language_combo: QComboBox | None = None
@@ -61,9 +71,22 @@ class TrackPropertiesDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def _update_color_button(self) -> None:
+        self.color_button.setStyleSheet(
+            f"background-color: {self.color}; color: #081018;"
+        )
+        self.color_button.setText(self.color)
+
+    def _pick_color(self) -> None:
+        color = QColorDialog.getColor(QColor(self.color), self, tr("Color"))
+        if color.isValid():
+            self.color = color.name()
+            self._update_color_button()
+
     def values(self) -> dict[str, object]:
         result: dict[str, object] = {
-            "name": self.name_edit.text().strip() or self.track.name
+            "name": self.name_edit.text().strip() or self.track.name,
+            "color": self.color,
         }
         if self.gain_spin is not None:
             result["gain"] = self.gain_spin.value()

@@ -120,6 +120,7 @@ class LyricTrack:
     mute: bool = False
     solo: bool = False
     height: float = 180.0
+    color: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -130,6 +131,7 @@ class LyricTrack:
             "mute": self.mute,
             "solo": self.solo,
             "height": self.height,
+            "color": self.color,
             "lines": [line.to_dict() for line in self.lines],
         }
 
@@ -144,6 +146,7 @@ class LyricTrack:
             mute=bool(data.get("mute", False)),
             solo=bool(data.get("solo", False)),
             height=float(data.get("height", 180.0)),
+            color=str(data.get("color", "")),
         )
 
 
@@ -160,6 +163,7 @@ class AudioTrack:
     solo: bool = False
     role: str = "mix"
     height: float = 110.0
+    color: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -174,6 +178,7 @@ class AudioTrack:
             "solo": self.solo,
             "role": self.role,
             "height": self.height,
+            "color": self.color,
         }
 
     @classmethod
@@ -190,6 +195,7 @@ class AudioTrack:
             solo=bool(data.get("solo", False)),
             role=str(data.get("role", "mix")),
             height=float(data.get("height", 110.0)),
+            color=str(data.get("color", "")),
         )
 
 
@@ -527,6 +533,54 @@ class RemoveLyricTrackCommand:
 
     def undo(self, project: Project) -> None:
         project.lyric_tracks.insert(self.index, self.track)
+
+
+@dataclass
+class RemoveAudioTrackCommand:
+    track: AudioTrack
+    index: int
+    label: str = "删除音频轨"
+
+    def apply(self, project: Project) -> None:
+        if self.track in project.audio_tracks:
+            project.audio_tracks.remove(self.track)
+
+    def undo(self, project: Project) -> None:
+        project.audio_tracks.insert(self.index, self.track)
+
+
+@dataclass
+class MoveTrackCommand:
+    kind: TrackKind
+    old_index: int
+    new_index: int
+    label: str = "移动轨道"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_index == self.new_index
+
+    def _move(self, project: Project, old_index: int, new_index: int) -> None:
+        if self.kind == "audio":
+            if not 0 <= old_index < len(project.audio_tracks):
+                return
+            track = project.audio_tracks.pop(old_index)
+            project.audio_tracks.insert(
+                max(0, min(new_index, len(project.audio_tracks))), track
+            )
+        else:
+            if not 0 <= old_index < len(project.lyric_tracks):
+                return
+            lyric = project.lyric_tracks.pop(old_index)
+            project.lyric_tracks.insert(
+                max(0, min(new_index, len(project.lyric_tracks))), lyric
+            )
+
+    def apply(self, project: Project) -> None:
+        self._move(project, self.old_index, self.new_index)
+
+    def undo(self, project: Project) -> None:
+        self._move(project, self.new_index, self.old_index)
 
 
 @dataclass
