@@ -160,8 +160,7 @@ KARAKARA_SEPARATOR_CMD='"C:\sep-env\Scripts\python.exe" "-m" "karakara_sep_demuc
 核心的运行时依赖闭包 11 个包（含本地包 `karakara-runtime`），不含 torch：
 
 ```
-av / karakara-runtime / lemony-lrc-parser / numpy / pydantic /
-pypinyin / regex / requests / soundfile / typing-extensions / zhconv
+av / karakara-runtime / lemony-lrc-parser / numpy / requests / typing-extensions
 ```
 
 图形的包另外要 `numpy`、`lemony-lrc-parser`（都已在上面的闭包里）与可选的 `sounddevice`。

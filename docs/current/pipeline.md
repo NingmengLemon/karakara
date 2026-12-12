@@ -29,7 +29,7 @@
 拆开之后：
 
 - **主环境极小**：运行时依赖闭包只有 11 个包
-  （`av / lemony-lrc-parser / karakara-runtime / numpy / pydantic / pypinyin / regex / requests / soundfile / typing-extensions / zhconv`）。
+  （`av / lemony-lrc-parser / karakara-runtime / numpy / requests / typing-extensions`）。
   CUDA 版 PyTorch 单独就占约 2.7GB，装上它主环境会大一个数量级。
 - **版本诉求不再打架**：分离侧要 `numpy>=2`、主程序锁 `numpy<2`，进程隔离后各用各的。
 - **不强制 GPU**：主进程不初始化 CUDA 上下文；两个 worker 都可以指向另一台机器或另一个环境。

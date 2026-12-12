@@ -77,6 +77,7 @@ dev = [
     "pytest-asyncio>=1.2.0",
     "pytest-cov>=7.0.0",
     "ruff>=0.15.8",
+    "soundfile>=0.13.1",
     # 放在 dev 里是为了让 ty 能解析 `karakara_gui.player` 的 import；
     # 运行时它通过 karakara-gui 的 playback extra 或下面的 gui 组给。
     "sounddevice>=0.5.1",
