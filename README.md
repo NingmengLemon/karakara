@@ -163,6 +163,5 @@ uv project；CLI 入口是 `karakara` 或 `python -m karakara_cli`。目标结�
 - [python-audio-separator](https://github.com/nomadkaraoke/python-audio-separator)
 - [HubertFA](https://github.com/wolfgitpr/HubertFA)
 - [Qwen3ForcedAligner](https://huggingface.co/Qwen/Qwen3-ForcedAligner-0.6B)
-- [Gentle container](https://hub.docker.com/r/lowerquality/gentle)（早期尝试，未接入）
 
 `samples/` 下的样本文件版权归各自的原始创作者所有。
