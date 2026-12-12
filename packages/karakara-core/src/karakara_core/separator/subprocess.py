@@ -275,6 +275,27 @@ class SubprocessStemSeparator(AbstractStemSeparator):
         except subprocess.TimeoutExpired:
             return process.poll()
 
+    def _kill_process(self) -> None:
+        """超时后丢弃卡住的 worker；下一次请求会重新拉起。"""
+        process, self._process = self._process, None
+        self._reader = None
+        if process is None:
+            return
+        try:
+            process.kill()
+        except OSError:
+            pass
+        try:
+            process.wait(timeout=_SHUTDOWN_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            pass
+        for stream in (process.stdin, process.stdout):
+            if stream is not None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+
     def _request(
         self, payload: dict[str, Any], timeout: float | None
     ) -> dict[str, Any]:
@@ -296,6 +317,7 @@ class SubprocessStemSeparator(AbstractStemSeparator):
             try:
                 line = self._reader.read_line(timeout)
             except TimeoutError as exc:
+                self._kill_process()
                 raise StemSeparationError(str(exc)) from exc
             if line is None:
                 # stdout 已关闭：把进程 reap 掉才能拿到真实退出码。不等的话
