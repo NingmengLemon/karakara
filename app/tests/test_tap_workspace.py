@@ -126,3 +126,38 @@ def test_whole_draft_alignment_applies_anchors(qapp: QApplication) -> None:
     assert [line.anchor_ms for line in workspace.draft.lines] == [None, None]
     window._draft_dirty = False
     window.close()
+
+
+def test_partial_alignment_does_not_use_tail_gap_as_anchor(
+    qapp: QApplication,
+) -> None:
+    project = Project.empty("tap-partial")
+    project.ensure_lyric_track()
+    window = MainWindow(project)
+    window.open_text_draft()
+    workspace = window._tap_workspace
+    assert isinstance(workspace, TapWorkspace)
+    workspace.draft.lines = [
+        DraftLine("a", "first"),
+        DraftLine("b", "second"),
+    ]
+    workspace._reload()
+    from lemony_lrc_parser import BasicLyricLine, LyricLine, Lyrics, LyricToken
+
+    lyrics = Lyrics()
+    lyrics.add_line(
+        LyricLine(
+            start=0,
+            end=3_000,
+            content=BasicLyricLine(
+                [
+                    LyricToken(content="first", start=1_000, end=1_400),
+                    LyricToken(content="\nsecond", start=1_400, end=None),
+                ]
+            ),
+        )
+    )
+    with pytest.raises(ValueError, match=r"start time|每一行"):
+        workspace._anchors_from_result(SimpleNamespace(lyrics=lyrics))
+    window._draft_dirty = False
+    window.close()

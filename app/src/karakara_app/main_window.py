@@ -1332,6 +1332,8 @@ class MainWindow(QMainWindow):
         command = SetTrackPropertiesCommand(kind, track.id, old_values, new_values)
         if self.history.execute(command, self.project):
             self.timeline.refresh()
+            if self._tap_workspace is not None:
+                self._tap_workspace.refresh_binding()
             self._project_edited()
             self.statusBar().showMessage(tr("status.updated_track", name=track.name))
 

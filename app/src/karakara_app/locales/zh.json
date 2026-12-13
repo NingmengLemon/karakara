@@ -120,6 +120,7 @@
   "tap.align": "整首草稿对齐...",
   "tap.align_needs_unanchored_audio": "整首对齐需要草稿尚未打点，并绑定一条音频轨。",
   "tap.align_no_audio": "请先给歌词轨绑定一条可播放音频轨。",
+  "tap.align_engine_unsupported": "整首草稿对齐目前只支持进程内对齐，不支持 Engine URL。",
   "tap.align_line_count_mismatch": "对齐器返回的行数不一致。",
   "tap.align_line_missing": "对齐器没有为每一行草稿返回起点。",
   "tap.align_invalid_timing": "对齐器返回了无效的草稿时间。",

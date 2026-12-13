@@ -299,6 +299,9 @@ class TapWorkspace(QDialog):
             return track.duration_ms + track.offset_ms
         return 0.0
 
+    def refresh_binding(self) -> None:
+        self._reload()
+
     def has_running_align(self) -> bool:
         return self._align_thread is not None
 
@@ -321,6 +324,11 @@ class TapWorkspace(QDialog):
         audio = self._audio_track()
         if audio is None or not audio.path or audio.duration_ms <= 0:
             QMessageBox.warning(self, tr("tap.align"), tr("tap.align_no_audio"))
+            return
+        if self.main_window.last_align_settings.engine_url.strip():
+            QMessageBox.warning(
+                self, tr("tap.align"), tr("tap.align_engine_unsupported")
+            )
             return
         if not self.main_window._confirm_non_vocal_alignment(audio):
             return
@@ -399,23 +407,25 @@ class TapWorkspace(QDialog):
         for index, line in enumerate(self.draft.lines):
             line_offsets.append(offset)
             offset += len(line.text) + (1 if index + 1 < len(self.draft.lines) else 0)
+        token_starts = {
+            text_start: float(token_start)
+            for text_start, _end, token_start in ranges
+            if token_start is not None
+        }
+        audio = self._audio_track()
+        offset_ms = audio.offset_ms if audio is not None else 0.0
         anchors: list[float] = []
         for offset in line_offsets:
-            found: float | None = None
-            for _start, end, token_start in ranges:
-                if token_start is not None and end > offset:
-                    found = float(token_start)
-                    break
+            found = token_starts.get(offset)
             if found is None:
                 raise ValueError(tr("tap.align_line_missing"))
-            anchors.append(float(round(found)))
+            anchors.append(float(round(found + offset_ms)))
         if any(not math.isfinite(value) or value < 0 for value in anchors):
             raise ValueError(tr("tap.align_invalid_timing"))
-        audio = self._audio_track()
         if (
             audio is not None
             and audio.duration_ms > 0
-            and anchors[-1] > audio.duration_ms + 1
+            and anchors[-1] > audio.duration_ms + audio.offset_ms + 1
         ):
             raise ValueError(tr("tap.align_invalid_timing"))
         if anchors != sorted(set(anchors)):
