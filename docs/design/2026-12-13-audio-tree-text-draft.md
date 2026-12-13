@@ -343,7 +343,7 @@ dirty = ProjectHistory.dirty or any(DraftHistory.dirty)
 
 未完成：
 
-- 歌词轨绑定、TextDraft、Tap Workspace、Fill。
+- TextDraft、Tap Workspace、Fill。
 - 素材 GC。
 - group 的树感知拖动排序、折叠展开。
 - engine 模式直接使用已分离音频的 API。

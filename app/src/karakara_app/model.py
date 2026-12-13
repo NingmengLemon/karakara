@@ -758,6 +758,9 @@ class AddAudioTrackCommand:
         if self.track in project.audio_tracks:
             project.audio_tracks.remove(self.track)
 
+    def asset_paths(self) -> set[str]:
+        return {self.track.path} if self.track.path else set()
+
 
 @dataclass
 class RemoveAudioTrackCommand:
@@ -798,6 +801,9 @@ class RemoveAudioTrackCommand:
             lyric = project.find_track(lyric_id)
             if lyric is not None:
                 lyric.align_audio_track_id = binding
+
+    def asset_paths(self) -> set[str]:
+        return {track.path for _index, track in self.removed if track.path}
 
 
 @dataclass
@@ -871,6 +877,13 @@ class SeparateAudioCommand:
             lyric = project.find_track(lyric_id)
             if lyric is not None:
                 lyric.align_audio_track_id = binding
+
+    def asset_paths(self) -> set[str]:
+        return {
+            path
+            for path in [self._old_path, *(child.path for child in self.children)]
+            if path
+        }
 
 
 @dataclass
@@ -1275,6 +1288,14 @@ class History:
 
     def next_redo(self) -> Command | None:
         return self._redo[-1] if self._redo else None
+
+    def referenced_asset_paths(self) -> set[str]:
+        paths: set[str] = set()
+        for command in [*self._undo, *self._redo]:
+            getter = getattr(command, "asset_paths", None)
+            if getter is not None:
+                paths.update(getter())
+        return paths
 
     @property
     def can_undo(self) -> bool:

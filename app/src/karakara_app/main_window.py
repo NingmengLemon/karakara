@@ -1074,6 +1074,9 @@ class MainWindow(QMainWindow):
             False,
         )
         if not accepted:
+            self.statusBar().showMessage(
+                tr("status.lyric_still_unbound", name=lyric.name)
+            )
             return
         chosen = children[names.index(name)]
         command = SetLyricAudioBindingCommand(lyric.id, None, chosen.id)
@@ -1082,7 +1085,7 @@ class MainWindow(QMainWindow):
     def _on_separate_finished(self, stems: object) -> None:
         self._close_separate_progress()
         if not isinstance(stems, dict) or self._separate_source_id is None:
-            self._on_separate_failed("invalid separator result")
+            self._on_separate_failed(tr("status.invalid_separator_result"))
             return
         source = self.project.find_audio_track(self._separate_source_id)
         if source is None or self.project_path is None:
@@ -1331,6 +1334,24 @@ class MainWindow(QMainWindow):
                 return
             track = self.project.audio_tracks[index]
             subtree = self.project.audio_subtree(track)
+            subtree_ids = {item.id for item in subtree}
+            affected = [
+                lyric
+                for lyric in self.project.lyric_tracks
+                if lyric.align_audio_track_id in subtree_ids
+            ]
+            if affected and track.is_group:
+                self.statusBar().showMessage(tr("status.group_has_bindings"))
+                return
+            if affected:
+                answer = QMessageBox.question(
+                    self,
+                    tr("action.remove_track"),
+                    tr("status.clear_binding_confirm"),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if answer != QMessageBox.StandardButton.Yes:
+                    return
             command = RemoveAudioTrackCommand(track, index)
             if self.history.execute(command, self.project):
                 for item in subtree:
@@ -1444,29 +1465,62 @@ class MainWindow(QMainWindow):
 
     def _copy_audio_assets(self, target: Path) -> None:
         project_dir = target.resolve().parent
+        plan: list[tuple[AudioTrack, Path, Path, str]] = []
+        current_paths = {
+            track.path for track in self.project.iter_audio_leaves() if track.path
+        }
         for track in self.project.iter_audio_leaves():
             if not track.path:
                 continue
-            source = self._audio_file_path(track.path)
+            source = self._audio_file_path(track.path).resolve()
             if not source.is_file():
-                raise FileNotFoundError(f"音频文件不存在: {source}")
+                raise FileNotFoundError(tr("status.audio_asset_missing", path=source))
             try:
-                relative = source.resolve().relative_to(project_dir)
+                relative_path = source.relative_to(project_dir)
+                destination = source
             except ValueError:
-                asset_dir = project_dir / "audio"
-                asset_dir.mkdir(parents=True, exist_ok=True)
-                destination = asset_dir / f"{track.id}{source.suffix.lower()}"
-                if source.resolve() != destination.resolve():
-                    shutil.copy2(source, destination)
-                relative = destination.relative_to(project_dir)
-            track.path = relative.as_posix()
+                destination = (
+                    project_dir / "audio" / f"{track.id}{source.suffix.lower()}"
+                )
+                relative_path = destination.relative_to(project_dir)
+            plan.append((track, source, destination, relative_path.as_posix()))
+        # 撤销/重做栈里可能还引用当前不在工程中的素材，例如分离后的源 mix。
+        # 相对路径按原样复制，保证撤销后路径仍然可解析。
+        history_copies: list[tuple[Path, Path]] = []
+        for raw in self.history.referenced_asset_paths():
+            if not raw or raw in current_paths:
+                continue
+            stored = Path(raw)
+            if stored.is_absolute():
+                continue
+            destination = (project_dir / stored).resolve()
+            if not destination.is_relative_to(project_dir):
+                continue
+            source = self._audio_file_path(raw).resolve()
+            if source.is_file() and source != destination:
+                history_copies.append((source, destination))
+        # 所有源文件先校验，复制完成后再改内存里的路径；任何一步失败都不会
+        # 留下半改写的 track.path。
+        for _track, source, destination, _relative in plan:
+            if source != destination:
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, destination)
+        for source, destination in history_copies:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, destination)
+        for track, _source, _destination, relative in plan:
+            track.path = relative
 
     def _save_to(self, target: Path) -> bool:
+        old_paths = {track.id: track.path for track in self.project.audio_tracks}
         try:
             self._copy_audio_assets(target)
             self.project.save(target)
         except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "action.save_project", str(exc))
+            for track in self.project.audio_tracks:
+                if track.id in old_paths:
+                    track.path = old_paths[track.id]
+            QMessageBox.critical(self, tr("dialog.save_project_as"), str(exc))
             return False
         return True
 
@@ -1596,29 +1650,36 @@ class MainWindow(QMainWindow):
             self.preferences.save(self._settings)
         return True
 
-    def _alignment_audio_track(
-        self, lyric: LyricTrack | None = None
-    ) -> AudioTrack | None:
-        if lyric is not None and lyric.align_audio_track_id is not None:
-            audio = self.project.find_audio_track(lyric.align_audio_track_id)
-            if audio is not None and audio.is_leaf and audio.path:
-                return audio
-            return None
+    def _preferred_alignment_audio_track(self) -> AudioTrack | None:
         target = self.timeline.active_track
         if target is not None and target[0] == "audio":
             if 0 <= target[1] < len(self.project.audio_tracks):
                 track = self.project.audio_tracks[target[1]]
-                if track.is_group or not track.path:
-                    return None
-                return track
+                if not track.is_group and track.path:
+                    return track
         return self.project.primary_audio_track()
+
+    def _alignment_audio_track(
+        self, lyric: LyricTrack | None = None
+    ) -> AudioTrack | None:
+        if lyric is not None:
+            if lyric.align_audio_track_id is None:
+                return None
+            audio = self.project.find_audio_track(lyric.align_audio_track_id)
+            if audio is not None and audio.is_leaf and audio.path:
+                return audio
+            return None
+        return self._preferred_alignment_audio_track()
 
     def _choose_alignment_audio(self, lyric: LyricTrack) -> AudioTrack | None:
         candidates = [track for track in self.project.iter_audio_leaves() if track.path]
         if not candidates:
             self.statusBar().showMessage(tr("status.no_leaf_audio"))
             return None
-        current = self._alignment_audio_track(lyric)
+        current = (
+            self._alignment_audio_track(lyric)
+            or self._preferred_alignment_audio_track()
+        )
         names = [track.name for track in candidates]
         selected = current.name if current in candidates else names[0]
         name, accepted = QInputDialog.getItem(
@@ -2300,7 +2361,9 @@ class MainWindow(QMainWindow):
             return
         if self._separate_thread is not None:
             QMessageBox.information(
-                self, "Separation running", "Wait for separation before closing."
+                self,
+                tr("dialog.separation_running"),
+                tr("status.separation_running_close"),
             )
             event.ignore()
             return

@@ -14,9 +14,11 @@ from karakara_app.model import (
     LyricLine,
     LyricTrack,
     Project,
+    SeparateAudioCommand,
     Word,
     new_id,
 )
+from karakara_app.preferences import Preferences
 from karakara_app.track_properties_dialog import TrackPropertiesDialog
 from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
@@ -582,6 +584,81 @@ def test_ungroup_promotes_children(qapp: QApplication) -> None:
     promoted = project.find_audio_track(child.id)
     assert promoted is not None
     assert promoted.parent_id is None
+    window.history.mark_saved()
+    window.close()
+
+
+def test_unbound_lyric_alignment_chooses_and_remembers_audio(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    project, _line = _project()
+    audio = AudioTrack(id=new_id("audio"), name="audio", path="audio.wav")
+    project.audio_tracks = [audio]
+    lyric = project.lyric_tracks[0]
+    lyric.align_audio_track_id = None
+    window = MainWindow(project)
+    window.preferences = Preferences(confirm_non_vocal_alignment=False)
+    monkeypatch.setattr(
+        QInputDialog, "getItem", lambda *_args, **_kwargs: (audio.name, True)
+    )
+    monkeypatch.setattr("karakara_app.main_window.AlignDialog.exec", lambda _self: 0)
+
+    window.open_align_dialog()
+
+    assert lyric.align_audio_track_id == audio.id
+    window.history.mark_saved()
+    window.close()
+
+
+def test_save_as_keeps_assets_referenced_by_undo(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    old_dir = tmp_path / "old"
+    (old_dir / "audio").mkdir(parents=True)
+    source_file = old_dir / "audio" / "source.wav"
+    sf.write(str(source_file), np.zeros(100, dtype=np.float32), 48_000)
+    project = Project.empty("undo-assets")
+    source = AudioTrack(id=new_id("audio"), name="source", path="audio/source.wav")
+    project.audio_tracks = [source]
+    window = MainWindow(project)
+    window.project_path = old_dir / "project.json"
+    child_file = old_dir / "vocals.wav"
+    sf.write(str(child_file), np.zeros(100, dtype=np.float32), 48_000)
+    child = AudioTrack(
+        id=new_id("audio"), name="vocals", path=str(child_file), stem_type="vocals"
+    )
+    assert window.history.execute(SeparateAudioCommand(source.id, [child]), project)
+    target = tmp_path / "new" / "project.json"
+
+    assert window._save_to(target)
+    window.project_path = target
+    window.history.undo(project)
+    assert window._save_to(target)
+    window.history.mark_saved()
+    window.close()
+
+
+def test_failed_asset_copy_keeps_track_paths(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    existing = tmp_path / "existing.wav"
+    sf.write(str(existing), np.zeros(100, dtype=np.float32), 48_000)
+    project = Project.empty("atomic-assets")
+    first = AudioTrack(id=new_id("audio"), name="first", path=str(existing))
+    second = AudioTrack(
+        id=new_id("audio"), name="second", path=str(tmp_path / "missing.wav")
+    )
+    project.audio_tracks = [first, second]
+    window = MainWindow(project)
+    monkeypatch.setattr(
+        QMessageBox,
+        "critical",
+        lambda *_args, **_kwargs: QMessageBox.StandardButton.Ok,
+    )
+
+    assert not window._save_to(tmp_path / "project" / "project.json")
+    assert first.path == str(existing)
+    assert second.path == str(tmp_path / "missing.wav")
     window.history.mark_saved()
     window.close()
 

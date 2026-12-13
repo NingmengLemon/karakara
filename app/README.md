@@ -30,7 +30,7 @@ LRC、SRT 和 WebVTT，LRC 导出走与 CLI 相同的 `lemony-lrc-parser` 方言
   `Import Reference Audio...` 增加参考音频轨。双击轨道头或
   `Track -> Track Properties...` 可改名称、颜色，歌词轨可改歌手/语言，音频轨可调 gain。
   多条音频轨会在回调里按有效启用状态混成一个输出流；歌词轨的静音/独奏控制显示。
-  音频分组目前有模型和绘制基础，Separator 入口还未接。
+  音频分组可通过 `Track -> Separate Audio...` 创建，子音轨缩进显示在 group 下。
 - `Edit -> Preferences...`（`Ctrl+,`）可调自动翻页锚点、检查器微调步长、右侧编辑余量、
   最大缩放视窗、词块显示阈值和对齐非已知人声轨前的确认；参数存进 `QSettings`，应用后立即生效。
 - `--lang en|zh`、`KARAKARA_APP_LANG` 或菜单里的 `Language` 选择界面语言；切换立即
@@ -44,7 +44,7 @@ LRC、SRT 和 WebVTT，LRC 导出走与 CLI 相同的 `lemony-lrc-parser` 方言
 - 锁定行/词。
 - `Track -> Separate Audio...` 对根音频轨显式跑 Demucs，生成 group 和多条 stem 参考轨；
   分离产物写到工程目录的 `stems/<源轨 id>/`。子音轨不能再次分离，`Ungroup Audio` 会把
-  group 拆掉、子轨提升为根轨。Align 现在直接使用当前选中的叶子音频轨，不再隐式分离。
+  group 拆掉、子轨提升为根轨。Align 使用歌词轨绑定的叶子音频轨，不再隐式分离。
 - `Timing -> Align All...` 和 `Align Selected...`：对当前活动歌词轨使用它绑定的叶子音频轨，
   未绑定时先选择并记住绑定；`Align Selected` 只重对齐当前未锁定行，其余行原样保留。结果进撤销栈，
   锁定行保留，状态栏显示逐行计数摘要。真实 HFA + Demucs 已在
@@ -64,8 +64,8 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 ## 还没有
 
 - engine 已有可选 HTTP 模式（Engine URL），默认仍进程内调 core；engine 的 separate/analyze
-  还没做，app 用 job 轮询而不是 SSE；取消会停掉分离 worker，但已发出的对齐 HTTP 请求仍
-  只能等它返回或超时。
+  还没做，app 用 job 轮询而不是 SSE；取消会停掉对齐请求，但显式分离目前没有取消入口，
+  已发出的对齐 HTTP 请求仍只能等它返回或超时。
 - 对齐报告有逐行表格，双击可定位到时间轴；失败时只有错误弹窗，没有把失败报告保存下来。
 - 还没有行/词多选批量编辑、吸附与循环播放；拆行暂不支持已有词级时间的行。
 - 多歌手还没有专门工作流；现在能增删/排序多条歌词轨、绑定歌手/语言/对齐音频、混音多条音频轨和
