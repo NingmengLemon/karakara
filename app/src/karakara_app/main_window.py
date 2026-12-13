@@ -995,8 +995,6 @@ class MainWindow(QMainWindow):
         source = audio.path
         track = self.project.find_audio_track(track_id) if track_id else None
         if track is None:
-            track = self._primary_audio_track()
-        if track is None:
             track = AudioTrack(
                 id=new_id("audio"),
                 name=source.stem,
@@ -1154,6 +1152,11 @@ class MainWindow(QMainWindow):
         tracks = (
             self.project.audio_tracks if kind == "audio" else self.project.lyric_tracks
         )
+        if kind == "audio" and any(
+            track.is_group for track in self.project.audio_tracks
+        ):
+            self.statusBar().showMessage(tr("status.grouped_audio_move_unavailable"))
+            return
         new_index = index + delta
         if not 0 <= new_index < len(tracks):
             return

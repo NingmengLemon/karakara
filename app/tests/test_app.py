@@ -466,6 +466,54 @@ def test_playback_uses_effective_audio_enabled(qapp: QApplication) -> None:
     window.close()
 
 
+def test_open_audio_adds_a_root_instead_of_overwriting_a_stem(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    project = Project.empty("open-audio")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)
+    child = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
+    )
+    project.audio_tracks = [group, child]
+    window = MainWindow(project)
+    new_audio = tmp_path / "new.wav"
+    sf.write(str(new_audio), np.zeros(1_000, dtype=np.float32), 48_000)
+
+    window.load_audio_path(new_audio)
+
+    assert child.path == "vocals.wav"
+    assert project.audio_tracks[-1].path == str(new_audio.resolve())
+    assert project.audio_tracks[-1].parent_id is None
+    window.history.mark_saved()
+    window.close()
+
+
+def test_grouped_audio_tracks_cannot_be_moved(qapp: QApplication) -> None:
+    project = Project.empty("move-group")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)
+    child = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
+    )
+    project.audio_tracks = [group, child]
+    window = MainWindow(project)
+    window.timeline.select_track("audio", 0)
+
+    window.move_active_track(1)
+
+    assert [track.id for track in project.audio_tracks] == [group.id, child.id]
+    assert "not available" in window.statusBar().currentMessage()
+    window.history.mark_saved()
+    window.close()
+
+
 def test_primary_audio_is_the_first_playable_leaf(qapp: QApplication) -> None:
     project, _line = _project()
     reference = AudioTrack(id=new_id("audio"), name="reference", duration_ms=30_000)

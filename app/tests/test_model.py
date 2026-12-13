@@ -195,6 +195,94 @@ def test_removing_a_group_removes_its_subtree() -> None:
     ]
 
 
+def test_leaf_solo_keeps_its_ancestors_enabled() -> None:
+    project = Project.empty("leaf-solo")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)
+    vocals = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
+    )
+    instrumental = AudioTrack(
+        id=new_id("audio"),
+        name="instrumental",
+        path="instrumental.wav",
+        parent_id=group.id,
+        stem_type="other",
+    )
+    project.audio_tracks = [group, vocals, instrumental]
+    instrumental.enabled = False
+
+    command = SoloAudioCommand.build(project, vocals)
+    command.apply(project)
+
+    assert project.audio_effective_enabled(vocals)
+    assert group.enabled
+    assert not instrumental.enabled
+
+
+def test_solo_of_a_single_track_is_a_noop() -> None:
+    project = Project.empty("single-solo")
+    only = AudioTrack(id=new_id("audio"), name="audio")
+    project.audio_tracks = [only]
+
+    command = SoloAudioCommand.build(project, only)
+
+    assert command.is_noop
+
+
+def test_removing_the_last_child_removes_the_empty_group(tmp_path: Path) -> None:
+    project = Project.empty("last-child")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)
+    child = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
+    )
+    project.audio_tracks = [group, child]
+    history = History()
+    command = RemoveAudioTrackCommand(child, 1)
+
+    assert history.execute(command, project)
+    assert project.audio_tracks == []
+    target = project.save(tmp_path / "last-child.json")
+    assert target.exists()
+    history.undo(project)
+    assert [track.id for track in project.audio_tracks] == [group.id, child.id]
+
+
+def test_separating_a_child_track_is_rejected() -> None:
+    project = Project.empty("child-separate")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)
+    child = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
+    )
+    project.audio_tracks = [group, child]
+    command = SeparateAudioCommand(
+        child.id,
+        [
+            AudioTrack(
+                id=new_id("audio"),
+                name="nested",
+                path="nested.wav",
+                stem_type="other",
+            )
+        ],
+    )
+
+    with pytest.raises(ValueError, match="根音轨"):
+        command.apply(project)
+    assert project.audio_tracks == [group, child]
+
+
 def test_audio_enabled_and_solo_commands() -> None:
     project = Project.empty("enabled")
     group = AudioTrack(id=new_id("audio"), name="Song", is_group=True, parent_id=None)

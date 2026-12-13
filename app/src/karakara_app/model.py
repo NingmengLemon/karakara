@@ -726,6 +726,12 @@ class RemoveAudioTrackCommand:
         found = project.find_audio_track(self.track.id)
         if found is None:
             return
+        if found.is_leaf and found.parent_id is not None:
+            parent = project.find_audio_track(found.parent_id)
+            if parent is not None and len(project.audio_children(parent.id)) == 1:
+                # 子轨是 group 的最后一个成员时，连带移除空 group，避免工程
+                # 变成无法通过 save() 校验的中间状态。
+                found = parent
         index = project.audio_tracks.index(found)
         subtree = project.audio_subtree(found)
         self.removed = [(index + offset, item) for offset, item in enumerate(subtree)]
@@ -748,12 +754,22 @@ class SeparateAudioCommand:
 
     def _source(self, project: Project) -> AudioTrack | None:
         track = project.find_audio_track(self.source_id)
-        return track if track is not None and track.is_leaf else None
+        if track is None or not track.is_leaf or track.parent_id is not None:
+            return None
+        if not self.children:
+            raise ValueError("分离至少需要一个子音轨")
+        ids = [child.id for child in self.children]
+        if len(ids) != len(set(ids)):
+            raise ValueError("分离产生的子音轨 id 重复")
+        existing = {track.id for track in project.audio_tracks}
+        if any(child_id in existing for child_id in ids):
+            raise ValueError("分离产生的子音轨 id 已存在")
+        return track
 
     def apply(self, project: Project) -> None:
         source = self._source(project)
         if source is None:
-            return
+            raise ValueError("只能分离根音轨")
         self._old_path = source.path
         self._old_duration = source.duration_ms
         self._old_sample_rate = source.sample_rate
@@ -762,6 +778,8 @@ class SeparateAudioCommand:
         for offset, child in enumerate(self.children):
             child.parent_id = source.id
             child.is_group = False
+            child.offset_ms = source.offset_ms
+            child.gain = source.gain
             project.audio_tracks.insert(index + offset, child)
         source.is_group = True
         source.path = ""
@@ -800,9 +818,9 @@ class UngroupAudioCommand:
         group = self._group_track(project)
         if group is None:
             return
-        self._group = copy.deepcopy(group)
+        self._group = group
         self._index = project.audio_tracks.index(group)
-        self._children = copy.deepcopy(project.audio_children(group.id))
+        self._children = list(project.audio_children(group.id))
         for child in project.audio_children(group.id):
             child.parent_id = None
         project.audio_tracks.pop(self._index)
@@ -846,12 +864,20 @@ class SoloAudioCommand:
     new_values: dict[str, bool]
     label: str = "command.solo_audio_track"
 
+    @property
+    def is_noop(self) -> bool:
+        return self.old_values == self.new_values
+
     @classmethod
     def build(cls, project: Project, target: AudioTrack) -> SoloAudioCommand:
         old_values = {track.id: track.enabled for track in project.audio_tracks}
         new_values = dict.fromkeys(old_values, False)
         for track in project.audio_subtree(target):
             new_values[track.id] = True
+        ancestor = project.find_audio_track(target.parent_id or "")
+        while ancestor is not None:
+            new_values[ancestor.id] = True
+            ancestor = project.find_audio_track(ancestor.parent_id or "")
         return cls(target.id, old_values, new_values)
 
     def apply(self, project: Project) -> None:
@@ -955,7 +981,7 @@ class SetLockedCommand:
 
 @dataclass
 class SetTrackFlagCommand:
-    kind: TrackKind
+    kind: Literal["lyric"]
     track_id: str
     field: TrackFlag
     old_value: bool

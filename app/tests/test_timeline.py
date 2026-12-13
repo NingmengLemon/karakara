@@ -174,6 +174,21 @@ def test_last_line_end_can_be_extended(qapp: QApplication) -> None:
     assert history.can_undo
 
 
+def test_single_track_solo_does_not_start_dirty(qapp: QApplication) -> None:
+    project = Project.empty("single")
+    only = AudioTrack(id=new_id("audio"), name="only", path="only.wav")
+    project.audio_tracks = [only]
+    history = History()
+    timeline = TimelineWidget(project, history)
+    view = next(track for track in timeline.tracks if track.kind == "audio")
+
+    assert timeline._track_flags(view) == (True, False)
+    timeline._solo_audio_track(view)
+
+    assert timeline._track_flags(view) == (True, True)
+    assert not history.can_undo
+
+
 def test_group_waveform_and_audio_flags(qapp: QApplication) -> None:
     project = Project.empty("group")
     group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)

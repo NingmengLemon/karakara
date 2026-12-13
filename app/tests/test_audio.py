@@ -76,6 +76,21 @@ def test_multi_audio_mixes_gain() -> None:
     assert np.allclose(out, [[0.25, 0.25], [0.4, 0.4]])
 
 
+def test_empty_mix_keeps_playhead_position() -> None:
+    player = MultiAudioPlayer()
+    player._tracks = {
+        "a": PlaybackTrack("a", _audio(np.zeros((100, 2), dtype=np.float32)))
+    }
+    player._prepared = {"a": np.zeros((100, 2), dtype=np.float32)}
+    player._rate = 10
+    player._duration_frames = 100
+    player._frame = 42
+
+    player.set_tracks([])
+
+    assert player._frame == 42
+
+
 def test_output_device_key_uses_name_and_hostapi() -> None:
     device = OutputDevice(4, "FiiO KA13", "MME", 2)
     assert output_device_key(device) == "MME\x1fFiiO KA13"

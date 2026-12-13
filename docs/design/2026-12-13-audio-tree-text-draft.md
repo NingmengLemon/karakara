@@ -62,7 +62,7 @@ effective_enabled(leaf) = leaf.enabled and all ancestors enabled
 
 Solo 做成可撤销的快捷操作，不是持久字段：
 
-- 对叶子轨 solo：记录当前所有音频节点的 enabled 状态，启用目标叶子轨，禁用其他所有音频节点。
+- 对叶子轨 solo：记录当前所有音频节点的 enabled 状态，启用目标叶子轨和它的祖先 group，禁用其他所有音频节点。
 - 对 group solo：记录当前状态，启用 group 和全部子轨，禁用其他所有音频节点。
 - 撤销恢复操作前的启用状态。
 - 播放逻辑只看 enabled，不引入额外的 solo 判定。
@@ -335,11 +335,12 @@ dirty = ProjectHistory.dirty or any(DraftHistory.dirty)
 - 播放层按祖先 enabled 过滤，只混叶子轨。
 - group 组件包络波形。
 - 时间轴 group/子轨缩进、group 启用和 solo 按钮、子轨颜色。
+- 音频轨移动在存在 group 时暂时禁用，避免破坏树顺序。
 
 未完成：
 
 - 显式 Separator 对话框和分离 worker。
 - 歌词轨绑定、TextDraft、Tap Workspace、Fill。
 - 素材复制和 GC。
-- group 拖动排序、折叠展开。
+- group 的树感知拖动排序、折叠展开和 Ungroup 入口。
 - 对齐流程从当前主音轨切换到选中叶子轨。

@@ -212,12 +212,14 @@ class MultiAudioPlayer:
     def set_tracks(self, tracks: list[PlaybackTrack]) -> None:
         new_tracks = {track.track_id: track for track in tracks}
         if not new_tracks:
+            frame = self._frame
             self.close()
             with self._lock:
                 self._tracks = {}
                 self._prepared = {}
                 self._rate = None
                 self._duration_frames = 0
+                self._frame = frame
             return
         rate = next(iter(new_tracks.values())).audio.sample_rate
         old_rate = self._rate

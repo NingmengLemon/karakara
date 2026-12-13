@@ -170,6 +170,7 @@ class TimelineWidget(QWidget):
         self._pan: _Pan | None = None
         self._track_resize: _TrackResize | None = None
         self._playhead_drag = False
+        self._solo_audio_id: str | None = None
         self.active_track: tuple[TrackKind, int] | None = None
         self.active_track_id: str | None = None
         self.setMinimumHeight(360)
@@ -210,6 +211,7 @@ class TimelineWidget(QWidget):
         self.selected_line_id = None
         self.selected_word_id = None
         self.playhead_ms = 0.0
+        self._solo_audio_id = None
         self.active_track = ("lyric", 0) if project.lyric_tracks else None
         self.active_track_id = (
             project.lyric_tracks[0].id if project.lyric_tracks else None
@@ -221,6 +223,7 @@ class TimelineWidget(QWidget):
     def refresh(self) -> None:
         self._rebuild_tracks()
         self._clamp_active_track()
+        self._solo_audio_id = None
         self.update()
 
     def set_preferences(self, preferences: Preferences) -> None:
@@ -371,14 +374,16 @@ class TimelineWidget(QWidget):
             if header is not None:
                 action, track = header
                 self.select_track(track.kind, track.index)
-                if action in ("mute", "solo"):
+                if action in ("enabled", "solo"):
                     if track.kind == "audio":
                         if action == "solo":
                             self._solo_audio_track(track)
                         else:
                             self._toggle_audio_enabled(track)
                     else:
-                        self._toggle_track_flag(track, action)
+                        self._toggle_track_flag(
+                            track, "solo" if action == "solo" else "mute"
+                        )
                 elif action == "resize":
                     self._track_resize = _TrackResize(
                         kind=track.kind,
@@ -594,7 +599,7 @@ class TimelineWidget(QWidget):
                 self.setCursor(Qt.CursorShape.ArrowCursor)
             elif header[0] == "resize":
                 self.setCursor(Qt.CursorShape.SizeVerCursor)
-            elif header[0] in ("mute", "solo"):
+            elif header[0] in ("enabled", "solo"):
                 self.setCursor(Qt.CursorShape.PointingHandCursor)
             else:
                 self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -695,6 +700,7 @@ class TimelineWidget(QWidget):
             return
         command = SetAudioEnabledCommand(data.id, data.enabled, not data.enabled)
         if self.history.execute(command, self.project):
+            self._solo_audio_id = None
             self.update()
             self.project_edited.emit()
             self.status_message.emit(tr(command.label))
@@ -704,7 +710,13 @@ class TimelineWidget(QWidget):
         if not isinstance(data, AudioTrack):
             return
         command = SoloAudioCommand.build(self.project, data)
+        if command.is_noop:
+            self._solo_audio_id = data.id
+            self.update()
+            self.status_message.emit(tr(command.label))
+            return
         if self.history.execute(command, self.project):
+            self._solo_audio_id = data.id
             self.update()
             self.project_edited.emit()
             self.status_message.emit(tr(command.label))
@@ -723,7 +735,7 @@ class TimelineWidget(QWidget):
         else:
             label = "command.solo_track" if not old_value else "command.unsolo_track"
         command = SetTrackFlagCommand(
-            track.kind,
+            "lyric",
             str(data.id),
             field,
             old_value,
@@ -961,14 +973,7 @@ class TimelineWidget(QWidget):
     def _track_flags(self, track: TrackView) -> tuple[bool, bool]:
         data = track.data
         if isinstance(data, AudioTrack):
-            subtree_ids = {item.id for item in self.project.audio_subtree(data)}
-            others = [
-                item for item in self.project.audio_tracks if item.id not in subtree_ids
-            ]
-            soloed = all(
-                item.enabled for item in self.project.audio_subtree(data)
-            ) and not any(item.enabled for item in others)
-            return data.enabled, soloed
+            return data.enabled, data.id == self._solo_audio_id
         return bool(data.mute), bool(data.solo)
 
     def _track_button_rects(self, track: TrackView) -> dict[str, QRectF]:
@@ -976,7 +981,7 @@ class TimelineWidget(QWidget):
         solo_x = HEADER_W - 8 - TRACK_BUTTON_W
         mute_x = solo_x - TRACK_BUTTON_W - 4
         return {
-            "mute": QRectF(mute_x, y, TRACK_BUTTON_W, TRACK_BUTTON_H),
+            "enabled": QRectF(mute_x, y, TRACK_BUTTON_W, TRACK_BUTTON_H),
             "solo": QRectF(solo_x, y, TRACK_BUTTON_W, TRACK_BUTTON_H),
         }
 
@@ -987,8 +992,8 @@ class TimelineWidget(QWidget):
         if y >= track.y + track.height - 6:
             return "resize", track
         buttons = self._track_button_rects(track)
-        if buttons["mute"].contains(x, y):
-            return "mute", track
+        if buttons["enabled"].contains(x, y):
+            return "enabled", track
         if buttons["solo"].contains(x, y):
             return "solo", track
         return "select", track
@@ -1046,7 +1051,7 @@ class TimelineWidget(QWidget):
                 count = len(self.project.audio_children(track.data.id))
                 subtitle = tr("ui.audio_group", count=count)
             elif track.data.stem_type:
-                subtitle = f"{track.data.stem_type} · {tr('ui.audio')}"
+                subtitle = f"{tr(f'stem.{track.data.stem_type}')} · {tr('ui.audio')}"
             else:
                 subtitle = tr("ui.audio")
         else:
@@ -1062,7 +1067,7 @@ class TimelineWidget(QWidget):
         enabled, solo = self._track_flags(track)
         enabled_label = "E" if track.kind == "audio" else "H"
         for name, rect, active in (
-            (enabled_label, self._track_button_rects(track)["mute"], enabled),
+            (enabled_label, self._track_button_rects(track)["enabled"], enabled),
             ("S", self._track_button_rects(track)["solo"], solo),
         ):
             painter.setPen(QPen(QColor(SELECTED if active else LINE_COLOR), 1))
@@ -1159,6 +1164,7 @@ class TimelineWidget(QWidget):
             return
         muted = not self.project.audio_effective_enabled(track.data)
         painter.save()
+        painter.setClipRect(rect)
         if muted:
             painter.setOpacity(0.35)
         center = track.y + track.height / 2
@@ -1192,11 +1198,14 @@ class TimelineWidget(QWidget):
         if not isinstance(track.data, AudioTrack):
             return
         children = self.project.audio_children(track.data.id)
+        children.sort(key=lambda child: 1 if child.stem_type == "vocals" else 0)
         center = track.y + track.height / 2
         amplitude = track.height / 2 - 12
         width = int(self.width() - HEADER_W)
         loaded = 0
+        has_loaded_audio = any(child.id in self.audios for child in children)
         painter.save()
+        painter.setClipRect(rect)
         if not track.data.enabled:
             painter.setOpacity(0.35)
         for child in children:
@@ -1222,7 +1231,11 @@ class TimelineWidget(QWidget):
             painter.setPen(QPen(QColor(MUTED), 1))
             painter.setFont(QFont("Segoe UI", 9))
             painter.drawText(
-                rect, Qt.AlignmentFlag.AlignCenter, tr("ui.no_audio_loaded")
+                rect,
+                Qt.AlignmentFlag.AlignCenter,
+                tr("ui.no_enabled_stems")
+                if has_loaded_audio
+                else tr("ui.no_audio_loaded"),
             )
         else:
             painter.setPen(QPen(QColor(GRID), 1))
