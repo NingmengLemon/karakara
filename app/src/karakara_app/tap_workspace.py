@@ -346,6 +346,7 @@ class TapWorkspace(QDialog):
                 self.main_window.last_align_settings,
                 only_lines=None,
                 trim_line_tail=False,
+                offset_ms=0.0,
             ),
         )
         thread = QThread(self)
@@ -407,16 +408,28 @@ class TapWorkspace(QDialog):
         for index, line in enumerate(self.draft.lines):
             line_offsets.append(offset)
             offset += len(line.text) + (1 if index + 1 < len(self.draft.lines) else 0)
-        token_starts = {
-            text_start: float(token_start)
+        token_starts = [
+            (text_start, float(token_start))
             for text_start, _end, token_start in ranges
             if token_start is not None
-        }
+        ]
         audio = self._audio_track()
         offset_ms = audio.offset_ms if audio is not None else 0.0
         anchors: list[float] = []
-        for offset in line_offsets:
-            found = token_starts.get(offset)
+        for index, offset in enumerate(line_offsets):
+            line_end = (
+                line_offsets[index + 1]
+                if index + 1 < len(line_offsets)
+                else len(full_text)
+            )
+            found = next(
+                (
+                    start
+                    for text_start, start in token_starts
+                    if offset <= text_start < line_end
+                ),
+                None,
+            )
             if found is None:
                 raise ValueError(tr("tap.align_line_missing"))
             anchors.append(float(round(found + offset_ms)))

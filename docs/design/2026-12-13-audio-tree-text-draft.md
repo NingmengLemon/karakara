@@ -342,6 +342,7 @@ dirty = ProjectHistory.dirty or any(DraftHistory.dirty)
 - Align 改为直接使用歌词轨绑定的叶子轨，不再隐式分离。
 - TextDraft 持久化、纯文本导入、Tap Workspace、逐行打点、独立 DraftHistory、手动 Fill。
 - 无 anchor 草稿的整首对齐和结果预览；结果写回 DraftHistory。
+- 整首草稿对齐目前只在进程内模式下开放；配置了 Engine URL 时会明确拒绝。
 - 粗打快捷键可在首选项里编辑，且只在 Tap Workspace 聚焦时生效。
 
 未完成：
