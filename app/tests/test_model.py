@@ -405,8 +405,25 @@ def test_text_draft_rejects_missing_or_duplicate_anchors() -> None:
         draft_to_lyric_lines(draft, audio_end_ms=5_000.0)
 
     draft.lines[0].anchor_ms = 3_000.0
-    with pytest.raises(ValueError, match="相同"):
+    with pytest.raises(ValueError, match="同一毫秒"):
         draft_to_lyric_lines(draft, audio_end_ms=5_000.0)
+
+    draft = TextDraft(
+        lines=[
+            DraftLine("a", "first", 1_000.0),
+            DraftLine("b", "second", 1_000.4),
+        ]
+    )
+    with pytest.raises(ValueError, match="同一毫秒"):
+        draft_to_lyric_lines(draft, audio_end_ms=5_000.0)
+
+    draft = TextDraft(lines=[DraftLine("a", "first", 9_000.0)])
+    with pytest.raises(ValueError, match="超出音频"):
+        draft_to_lyric_lines(draft, audio_end_ms=5_000.0)
+
+    draft = TextDraft(lines=[DraftLine("a", "first", float("inf"))])
+    with pytest.raises(ValueError, match="有限数"):
+        draft.validate()
 
 
 def test_lyric_audio_binding_roundtrip_and_validation(tmp_path: Path) -> None:

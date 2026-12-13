@@ -108,6 +108,9 @@ class TapWorkspace(QDialog):
         action_row.addStretch(1)
         action_row.addWidget(self.btn_fill)
         layout.addLayout(action_row)
+        self.fill_hint = QLabel("")
+        self.fill_hint.setWordWrap(True)
+        layout.addWidget(self.fill_hint)
 
         self._timer = QTimer(self)
         self._timer.setInterval(50)
@@ -116,6 +119,13 @@ class TapWorkspace(QDialog):
         self._shortcuts: list[QShortcut] = []
         self._install_shortcuts()
         self._reload()
+
+    def refresh_shortcuts(self) -> None:
+        for shortcut in self._shortcuts:
+            shortcut.setEnabled(False)
+            shortcut.deleteLater()
+        self._shortcuts = []
+        self._install_shortcuts()
 
     def _install_shortcuts(self) -> None:
         prefs = self.main_window.preferences
@@ -151,10 +161,16 @@ class TapWorkspace(QDialog):
                 0, min(self._current_row, len(self.draft.lines) - 1)
             )
             self.lines.setCurrentRow(self._current_row)
-        self.btn_fill.setEnabled(
-            bool(self.draft.lines)
-            and all(line.anchor_ms is not None for line in self.draft.lines)
-        )
+        missing = sum(1 for line in self.draft.lines if line.anchor_ms is None)
+        self.btn_fill.setEnabled(bool(self.draft.lines) and missing == 0)
+        if not self.draft.lines:
+            hint = tr("tap.fill_need_text")
+        elif missing:
+            hint = tr("tap.fill_need_anchors", count=missing)
+        else:
+            hint = ""
+        self.fill_hint.setText(hint)
+        self.btn_fill.setToolTip(hint)
 
     def _row_changed(self, row: int) -> None:
         if row >= 0:
@@ -186,7 +202,7 @@ class TapWorkspace(QDialog):
         line = self._current_line()
         if line is None:
             return
-        anchor = self.main_window.timeline.playhead_ms
+        anchor = round(self.main_window.timeline.playhead_ms)
         self._execute(
             SetDraftAnchorCommand(self.track.id, line.id, line.anchor_ms, anchor)
         )
@@ -255,12 +271,17 @@ class TapWorkspace(QDialog):
         )
         if track is not None and track.duration_ms > 0:
             return track.duration_ms + track.offset_ms
-        return self.main_window.project.duration_ms()
+        return 0.0
 
     def fill_track(self) -> None:
         if self.track not in self.main_window.project.lyric_tracks:
             QMessageBox.warning(self, tr("tap.fill"), tr("status.draft_track_missing"))
             self.close()
+            return
+        if not self.btn_fill.isEnabled():
+            QMessageBox.information(
+                self, tr("tap.fill"), self.fill_hint.text() or tr("tap.fill_blocked")
+            )
             return
         try:
             new_lines = draft_to_lyric_lines(

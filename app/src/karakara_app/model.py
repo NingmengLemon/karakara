@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
 import re
 import shutil
@@ -140,6 +141,18 @@ class DraftLine:
 class TextDraft:
     lines: list[DraftLine] = field(default_factory=list)
     detached: bool = False
+
+    def validate(self) -> None:
+        ids = [line.id for line in self.lines]
+        if len(ids) != len(set(ids)):
+            raise ValueError("draft line id 重复")
+        for line in self.lines:
+            if line.anchor_ms is None:
+                continue
+            if not math.isfinite(line.anchor_ms):
+                raise ValueError(f"draft line anchor 必须是有限数: {line.id}")
+            if line.anchor_ms < 0:
+                raise ValueError(f"draft line anchor 不能为负数: {line.id}")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -383,12 +396,7 @@ class Project:
                 if audio.is_group:
                     raise ValueError(f"歌词轨不能绑定音频 group: {binding}")
             if lyric.draft is not None:
-                ids = [line.id for line in lyric.draft.lines]
-                if len(ids) != len(set(ids)):
-                    raise ValueError(f"歌词轨 {lyric.id} 的 draft line id 重复")
-                for line in lyric.draft.lines:
-                    if line.anchor_ms is not None and line.anchor_ms < 0:
-                        raise ValueError(f"draft line anchor 不能为负数: {line.id}")
+                lyric.draft.validate()
 
     def find_track_any(
         self, kind: TrackKind, track_id: str
@@ -1328,6 +1336,7 @@ class SetDraftAnchorCommand:
 
 
 def draft_to_lyric_lines(draft: TextDraft, *, audio_end_ms: float) -> list[LyricLine]:
+    draft.validate()
     if not draft.lines:
         return []
     anchors: list[float] = []
@@ -1335,10 +1344,13 @@ def draft_to_lyric_lines(draft: TextDraft, *, audio_end_ms: float) -> list[Lyric
         if line.anchor_ms is None:
             raise ValueError("draft 还有未打点的行")
         anchors.append(line.anchor_ms)
-    if len(set(anchors)) != len(anchors):
-        raise ValueError("draft 有两个相同的 anchor")
+    rounded = [round(anchor) for anchor in anchors]
+    if len(set(rounded)) != len(rounded):
+        raise ValueError("draft 有两个 anchor 落在同一毫秒")
     if anchors != sorted(anchors):
         raise ValueError("draft anchor 顺序与文本行顺序不一致")
+    if audio_end_ms > 0 and anchors[-1] > audio_end_ms:
+        raise ValueError("draft 最后一个 anchor 超出音频终点")
     result: list[LyricLine] = []
     for index, line in enumerate(draft.lines):
         start = float(line.anchor_ms or 0.0)

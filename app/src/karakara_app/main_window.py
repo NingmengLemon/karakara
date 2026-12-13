@@ -508,6 +508,8 @@ class MainWindow(QMainWindow):
         self.preferences = preferences
         preferences.save(self._settings)
         self.timeline.set_preferences(preferences)
+        if self._tap_workspace is not None:
+            self._tap_workspace.refresh_shortcuts()
         self._update_nudge_labels()
         self.statusBar().showMessage(tr("status.preferences_saved"))
 

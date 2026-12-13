@@ -10,15 +10,16 @@ uv run karakara-app --audio song.flac --lyrics song.lrc
 ```
 
 也可以不带参数启动，用 File 菜单导入音频/歌词、打开工程。工程是 JSON；歌词导入支持
-LRC、SRT 和 WebVTT，LRC 导出走与 CLI 相同的 `lemony-lrc-parser` 方言。
+LRC、SRT 和 WebVTT，纯文本进入 TextDraft；LRC 导出走与 CLI 相同的 `lemony-lrc-parser` 方言。
 
 ## 现在能做什么
 
 - 打开 wav/flac/mp3，画波形，sounddevice 播放、暂停、定位；加载大文件显示带百分比的进度，
   可取消。工具栏可选输出设备，默认跟随系统。波形在放大到峰值桶以下时直接读原始采样，
   画出每个像素内的 min/max；最细可到 100ms 视窗。
-- 导入 LRC、SRT、WebVTT 或纯文本；纯文本按连续一秒占位，之后在时间轴上重打。
-- 行编辑：粘贴多行歌词、添加/删除行、在播放头拆分、与下一行合并、编辑行文本；全部进撤销栈。
+- 导入 LRC、SRT、WebVTT；纯文本 `.txt` 导入或粘贴会生成 TextDraft，不创建占位时间行。
+- 行编辑：添加/删除行、在播放头拆分、与下一行合并、编辑行文本；这些操作进撤销栈。
+  “粘贴歌词”进入 TextDraft，不直接改时间轴。
 - 时间轴：无修饰键滚轮平移，`Ctrl` + 滚轮以鼠标为中心缩放，`Alt` + 滚轮以播放头为中心
   缩放；选中行或词。播放头可点击/拖动，播放时越过右边界会把播放头放到视窗约 35% 处再继续。
   行级 LOD 下长行会自动换行，放大到词块出现后保持单行，避免压住词的时间条。
@@ -39,7 +40,7 @@ LRC、SRT 和 WebVTT，LRC 导出走与 CLI 相同的 `lemony-lrc-parser` 方言
 - `--lang en|zh`、`KARAKARA_APP_LANG` 或菜单里的 `Language` 选择界面语言；切换立即
   重译菜单、工具栏和检查器，字符串资源在 `app/src/karakara_app/locales/*.json`，缺翻译时回退英文。
 - 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调；无歌词
-  时间时可以先粘贴纯文本或用 `Add Line...` 建行。
+  时间时可以先在 TextDraft 里粘贴纯文本再填入，或用 `Add Line...` 建行。
 - 行级 LRC 生成第一批词：选中没有词级的行，`Split Line into Words` 按空白/CJK 字符切分，
   时间按字符数均分。
 - 逐词编辑：选词后 `Split Word`、`Merge Word`、`Delete Word`、`F2` 改词文本；词边界可拖，
@@ -87,6 +88,7 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 | `karakara_app/audio.py` | 音频解码、峰值、sounddevice 播放与输出设备 |
 | `karakara_app/timeline.py` | 自绘时间轴、轨道头、命中、滚轮平移/缩放、拖拽、手动打轴 |
 | `karakara_app/preview.py` | 跟随播放头的歌词预览 |
+| `karakara_app/tap_workspace.py` | TextDraft 粗打窗口、锚点编辑和 Fill |
 | `karakara_app/track_properties_dialog.py` | 轨道名称/颜色/歌手/语言/gain/offset 属性 |
 | `karakara_app/theme.py` | 应用配色与轨道默认色 |
 | `karakara_app/i18n.py` | 英文源串到界面文案的轻量翻译骨架 |

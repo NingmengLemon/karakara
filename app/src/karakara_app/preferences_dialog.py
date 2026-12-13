@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFormLayout,
     QKeySequenceEdit,
+    QMessageBox,
     QVBoxLayout,
     QWidget,
 )
@@ -69,6 +70,36 @@ class PreferencesDialog(QDialog):
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def accept(self) -> None:
+        sequences = [
+            self.tap_key.keySequence(),
+            self.tap_back_key.keySequence(),
+            self.tap_fill_key.keySequence(),
+            self.tap_exit_key.keySequence(),
+        ]
+        texts = [
+            sequence.toString(QKeySequence.SequenceFormat.PortableText)
+            for sequence in sequences
+        ]
+        if any(
+            sequence.isEmpty() or not text
+            for sequence, text in zip(sequences, texts, strict=True)
+        ):
+            QMessageBox.warning(
+                self,
+                tr("dialog.preferences"),
+                tr("preferences.shortcuts_invalid"),
+            )
+            return
+        if len(set(texts)) != len(texts):
+            QMessageBox.warning(
+                self,
+                tr("dialog.preferences"),
+                tr("preferences.shortcuts_duplicate"),
+            )
+            return
+        super().accept()
 
     def preferences(self) -> Preferences:
         return Preferences(
