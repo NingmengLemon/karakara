@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QThread, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QDialog,
@@ -15,13 +16,17 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QProgressDialog,
     QPushButton,
     QSlider,
     QVBoxLayout,
 )
 
+from karakara_app.align_worker import AlignFailure, AlignWorker
 from karakara_app.i18n import tr
+from karakara_app.lrc import draft_to_alignment_lyrics
 from karakara_app.model import (
+    AudioTrack,
     Command,
     DraftLine,
     FillNewLyricTrackCommand,
@@ -29,6 +34,7 @@ from karakara_app.model import (
     LyricTrack,
     ReplaceLinesCommand,
     SetDraftAnchorCommand,
+    SetDraftAnchorsCommand,
     SetDraftTextCommand,
     TextDraft,
     draft_to_lyric_lines,
@@ -49,6 +55,9 @@ class TapWorkspace(QDialog):
         self.draft = track.draft
         self.history = History()
         self._local_dirty = False
+        self._align_thread: QThread | None = None
+        self._align_worker: AlignWorker | None = None
+        self._align_progress: QProgressDialog | None = None
         self._current_row = 0
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(tr("tap.title", name=track.name))
@@ -100,11 +109,14 @@ class TapWorkspace(QDialog):
         self.btn_undo.clicked.connect(self.undo_draft)
         self.btn_redo = QPushButton(tr("action.redo"))
         self.btn_redo.clicked.connect(self.redo_draft)
+        self.btn_align = QPushButton(tr("tap.align"))
+        self.btn_align.clicked.connect(self.align_draft)
         self.btn_fill = QPushButton(tr("tap.fill"))
         self.btn_fill.clicked.connect(self.fill_track)
         action_row.addWidget(self.btn_paste)
         action_row.addWidget(self.btn_undo)
         action_row.addWidget(self.btn_redo)
+        action_row.addWidget(self.btn_align)
         action_row.addStretch(1)
         action_row.addWidget(self.btn_fill)
         layout.addLayout(action_row)
@@ -171,6 +183,15 @@ class TapWorkspace(QDialog):
             hint = ""
         self.fill_hint.setText(hint)
         self.btn_fill.setToolTip(hint)
+        can_align = (
+            bool(self.draft.lines)
+            and all(line.anchor_ms is None for line in self.draft.lines)
+            and self._audio_track() is not None
+        )
+        self.btn_align.setEnabled(can_align)
+        self.btn_align.setToolTip(
+            "" if can_align else tr("tap.align_needs_unanchored_audio")
+        )
 
     def _row_changed(self, row: int) -> None:
         if row >= 0:
@@ -273,6 +294,112 @@ class TapWorkspace(QDialog):
             return track.duration_ms + track.offset_ms
         return 0.0
 
+    def _audio_track(self) -> AudioTrack | None:
+        return self.main_window.project.find_audio_track(
+            self.track.align_audio_track_id or ""
+        )
+
+    def align_draft(self) -> None:
+        if self._align_thread is not None:
+            return
+        if not self.btn_align.isEnabled():
+            QMessageBox.information(
+                self, tr("tap.align"), tr("tap.align_needs_unanchored_audio")
+            )
+            return
+        audio = self._audio_track()
+        if audio is None or not audio.path:
+            QMessageBox.warning(self, tr("tap.align"), tr("tap.align_no_audio"))
+            return
+        try:
+            lyrics = draft_to_alignment_lyrics(
+                self.draft, duration_ms=max(1.0, audio.duration_ms + audio.offset_ms)
+            )
+        except ValueError as exc:
+            QMessageBox.warning(self, tr("tap.align"), str(exc))
+            return
+        worker = AlignWorker(
+            self.main_window._audio_file_path(audio.path),
+            lyrics,
+            replace(self.main_window.last_align_settings, only_lines=None),
+        )
+        thread = QThread(self)
+        worker.moveToThread(thread)
+        progress = QProgressDialog(
+            tr("tap.aligning"),
+            tr("action.cancel"),
+            0,
+            len(self.draft.lines),
+            self,
+        )
+        progress.setWindowTitle(tr("tap.align"))
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.canceled.connect(worker.request_cancel)
+        progress.show()
+        self._align_worker = worker
+        self._align_thread = thread
+        self._align_progress = progress
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_align_progress)
+        worker.finished.connect(self._on_align_finished)
+        worker.failed.connect(self._on_align_failed)
+        worker.cancelled.connect(self._on_align_cancelled)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        worker.cancelled.connect(thread.quit)
+        thread.finished.connect(self._on_align_thread_finished)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _on_align_progress(self, event) -> None:  # noqa: ANN001
+        if self._align_progress is None:
+            return
+        total = max(1, int(getattr(event, "total", 0) or len(self.draft.lines)))
+        self._align_progress.setMaximum(total)
+        self._align_progress.setValue(int(getattr(event, "current", 0) or 0))
+
+    def _on_align_finished(self, result) -> None:  # noqa: ANN001
+        lines = list(result.lyrics)
+        if len(lines) != len(self.draft.lines):
+            self._on_align_failed(AlignFailure(tr("tap.align_line_count_mismatch")))
+            return
+        anchors: list[tuple[str, float | None, float | None]] = [
+            (
+                line.id,
+                line.anchor_ms,
+                float(round(float(parsed.start))),
+            )
+            for line, parsed in zip(self.draft.lines, lines, strict=True)
+        ]
+        command = SetDraftAnchorsCommand(self.track.id, anchors)
+        if not self.history.execute(command, self.main_window.project):
+            self._on_align_failed(AlignFailure(tr("tap.align_no_changes")))
+            return
+        self._mark_dirty()
+        self.main_window.statusBar().showMessage(tr("tap.aligned"))
+
+    def _on_align_failed(self, failure: AlignFailure) -> None:
+        self._close_align_progress()
+        QMessageBox.warning(self, tr("tap.align"), failure.message)
+
+    def _on_align_cancelled(self, message: str) -> None:
+        self._close_align_progress()
+        self.main_window.statusBar().showMessage(
+            tr("status.alignment_cancelled", message=message)
+        )
+
+    def _close_align_progress(self) -> None:
+        if self._align_progress is not None:
+            self._align_progress.close()
+            self._align_progress = None
+
+    def _on_align_thread_finished(self) -> None:
+        self._close_align_progress()
+        self._align_worker = None
+        self._align_thread = None
+
     def fill_track(self) -> None:
         if self.track not in self.main_window.project.lyric_tracks:
             QMessageBox.warning(self, tr("tap.fill"), tr("status.draft_track_missing"))
@@ -369,6 +496,12 @@ class TapWorkspace(QDialog):
         )
 
     def closeEvent(self, event) -> None:  # noqa: ANN001
+        if self._align_thread is not None:
+            QMessageBox.information(
+                self, tr("tap.align"), tr("status.wait_for_alignment")
+            )
+            event.ignore()
+            return
         self._timer.stop()
         super().closeEvent(event)
 

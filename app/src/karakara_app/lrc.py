@@ -403,6 +403,25 @@ def project_to_lyrics(project: Project, *, track_id: str | None = None) -> Lyric
     return lyrics
 
 
+def draft_to_alignment_lyrics(draft: TextDraft, *, duration_ms: float) -> Lyrics:
+    """Build provisional timed lines for whole-draft alignment."""
+    if not draft.lines:
+        return Lyrics()
+    span = max(1.0, duration_ms)
+    step = span / len(draft.lines)
+    lyrics = Lyrics()
+    for index, draft_line in enumerate(draft.lines):
+        start = round(index * step)
+        end = round((index + 1) * step)
+        content = BasicLyricLine(
+            [LyricToken(content=draft_line.text, start=None, end=end)]
+        )
+        lyrics.add_line(
+            LyricLine(start=start, end=end, content=content, reference_lines=[])
+        )
+    return lyrics
+
+
 def serialize_lrc(project: Project, *, track_id: str | None = None) -> str:
     return project_to_lyrics(project, track_id=track_id).dumps(options=SERIALIZE)
 

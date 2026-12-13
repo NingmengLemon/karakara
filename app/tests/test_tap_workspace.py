@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from karakara_app.main_window import MainWindow
 from karakara_app.model import DraftLine, Project, TextDraft
@@ -86,4 +88,47 @@ def test_draft_undo_returns_to_clean(qapp: QApplication) -> None:
     workspace.undo_draft()
     assert workspace.draft.lines[0].anchor_ms is None
     assert not window._draft_dirty
+    window.close()
+
+
+def test_whole_draft_alignment_applies_anchors(qapp: QApplication) -> None:
+    project = Project.empty("tap-align")
+    project.ensure_lyric_track()
+    window = MainWindow(project)
+    window.open_text_draft()
+    workspace = window._tap_workspace
+    assert isinstance(workspace, TapWorkspace)
+    workspace.draft.lines = [
+        DraftLine("a", "first"),
+        DraftLine("b", "second"),
+    ]
+    workspace._reload()
+    from lemony_lrc_parser import BasicLyricLine, LyricLine, Lyrics, LyricToken
+
+    result_lyrics = Lyrics()
+    result_lyrics.add_line(
+        LyricLine(
+            start=1_000,
+            end=2_000,
+            content=BasicLyricLine(
+                [LyricToken(content="first", start=None, end=2_000)]
+            ),
+        )
+    )
+    result_lyrics.add_line(
+        LyricLine(
+            start=2_000,
+            end=3_000,
+            content=BasicLyricLine(
+                [LyricToken(content="second", start=None, end=3_000)]
+            ),
+        )
+    )
+    workspace._on_align_finished(SimpleNamespace(lyrics=result_lyrics))
+
+    assert [line.anchor_ms for line in workspace.draft.lines] == [1_000.0, 2_000.0]
+    assert window._draft_dirty
+    workspace.history.undo(project)
+    assert [line.anchor_ms for line in workspace.draft.lines] == [None, None]
+    window._draft_dirty = False
     window.close()

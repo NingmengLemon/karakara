@@ -341,11 +341,12 @@ dirty = ProjectHistory.dirty or any(DraftHistory.dirty)
 - 歌词轨绑定、未绑定时选择音频、分离后的重新绑定和删除音频时的绑定清理。
 - Align 改为直接使用歌词轨绑定的叶子轨，不再隐式分离。
 - TextDraft 持久化、纯文本导入、Tap Workspace、逐行打点、独立 DraftHistory、手动 Fill。
+- 无 anchor 草稿的整首对齐和结果预览；结果写回 DraftHistory。
 - 粗打快捷键可在首选项里编辑，且只在 Tap Workspace 聚焦时生效。
 
 未完成：
 
-- 整首/缺口对齐及其预览；ghost 预览。
+- 缺口对齐及其预览；ghost 预览。
 - 素材 GC。
 - group 的树感知拖动排序、折叠展开。
 - engine 模式直接使用已分离音频的 API。

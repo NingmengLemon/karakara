@@ -1335,6 +1335,31 @@ class SetDraftAnchorCommand:
             line.anchor_ms = self.old_anchor_ms
 
 
+@dataclass
+class SetDraftAnchorsCommand:
+    track_id: str
+    anchors: list[tuple[str, float | None, float | None]]
+    label: str = "command.set_draft_anchors"
+
+    def _lines(self, project: Project) -> dict[str, DraftLine]:
+        track = project.find_track(self.track_id)
+        if track is None or track.draft is None:
+            return {}
+        return {line.id: line for line in track.draft.lines}
+
+    def apply(self, project: Project) -> None:
+        lines = self._lines(project)
+        for line_id, _old, new in self.anchors:
+            if line_id in lines:
+                lines[line_id].anchor_ms = new
+
+    def undo(self, project: Project) -> None:
+        lines = self._lines(project)
+        for line_id, old, _new in self.anchors:
+            if line_id in lines:
+                lines[line_id].anchor_ms = old
+
+
 def draft_to_lyric_lines(draft: TextDraft, *, audio_end_ms: float) -> list[LyricLine]:
     draft.validate()
     if not draft.lines:

@@ -699,6 +699,10 @@ class MainWindow(QMainWindow):
         self._update_time()
         self._update_preview()
 
+    @property
+    def last_align_settings(self) -> AlignSettings:
+        return self._last_align_settings
+
     def _update_title(self) -> None:
         mask = " *" if (self.history.dirty or self._draft_dirty) else ""
         name = self.project_path.name if self.project_path else self.project.title

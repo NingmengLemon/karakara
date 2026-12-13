@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 from karakara_app.lrc import (
     apply_import,
+    draft_to_alignment_lyrics,
     export_lyric_tracks,
     import_lyrics,
     lines_from_lyrics,
@@ -267,3 +268,16 @@ def test_write_lrc_keeps_backup(tmp_path: Path) -> None:
     first = target.read_bytes()
     write_lrc(project, target)
     assert target.with_suffix(".lrc.bak").read_bytes() == first
+
+
+def test_draft_to_alignment_lyrics_creates_provisional_lines() -> None:
+    from karakara_app.model import DraftLine, TextDraft
+
+    lyrics = draft_to_alignment_lyrics(
+        TextDraft([DraftLine("a", "first"), DraftLine("b", "second")]),
+        duration_ms=4_000.0,
+    )
+    parsed = list(lyrics)
+    assert [line.text for line in parsed] == ["first", "second"]
+    assert [line.start for line in parsed] == [0, 2_000]
+    assert [line.end for line in parsed] == [2_000, 4_000]
