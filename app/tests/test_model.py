@@ -21,6 +21,7 @@ from karakara_app.model import (
     SetAudioEnabledCommand,
     SetLineBoundaryCommand,
     SetLockedCommand,
+    SetLyricAudioBindingCommand,
     SetTrackFlagCommand,
     SetTrackHeightCommand,
     SetTrackPropertiesCommand,
@@ -353,6 +354,57 @@ def test_audio_tree_rejects_orphan_and_nested_group() -> None:
     ]
     with pytest.raises(ValueError, match="嵌套"):
         project.validate_audio_tree()
+
+
+def test_lyric_audio_binding_roundtrip_and_validation(tmp_path: Path) -> None:
+    project = Project.empty("binding")
+    audio = AudioTrack(id=new_id("audio"), name="vocals", path="vocals.wav")
+    project.audio_tracks = [audio]
+    lyric = project.ensure_lyric_track()
+    command = SetLyricAudioBindingCommand(lyric.id, None, audio.id)
+    history = History()
+
+    assert history.execute(command, project)
+    assert lyric.align_audio_track_id == audio.id
+    loaded = Project.from_dict(project.to_dict())
+    assert loaded.lyric_tracks[0].align_audio_track_id == audio.id
+    history.undo(project)
+    assert lyric.align_audio_track_id is None
+
+    group = AudioTrack(id=new_id("audio"), name="group", is_group=True)
+    project.audio_tracks = [group, audio]
+    audio.parent_id = group.id
+    with pytest.raises(ValueError, match="叶子音频轨"):
+        SetLyricAudioBindingCommand(lyric.id, None, group.id).apply(project)
+
+
+def test_separation_clears_bound_lyrics_and_undo_restores() -> None:
+    project = Project.empty("separate-binding")
+    source = AudioTrack(id=new_id("audio"), name="Song", path="song.wav")
+    lyric = project.ensure_lyric_track()
+    lyric.align_audio_track_id = source.id
+    project.audio_tracks = [source]
+    child = AudioTrack(id=new_id("audio"), name="vocals", path="vocals.wav")
+    history = History()
+
+    assert history.execute(SeparateAudioCommand(source.id, [child]), project)
+    assert lyric.align_audio_track_id is None
+    history.undo(project)
+    assert lyric.align_audio_track_id == source.id
+
+
+def test_removing_audio_clears_bindings_and_undo_restores() -> None:
+    project = Project.empty("remove-binding")
+    audio = AudioTrack(id=new_id("audio"), name="audio", path="audio.wav")
+    lyric = project.ensure_lyric_track()
+    lyric.align_audio_track_id = audio.id
+    project.audio_tracks = [audio]
+    history = History()
+
+    assert history.execute(RemoveAudioTrackCommand(audio, 0), project)
+    assert lyric.align_audio_track_id is None
+    history.undo(project)
+    assert lyric.align_audio_track_id == audio.id
 
 
 def test_project_save_load_roundtrip(tmp_path: Path) -> None:

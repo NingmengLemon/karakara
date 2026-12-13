@@ -73,6 +73,7 @@ from karakara_app.model import (
     SeparateAudioCommand,
     SetLineBoundaryCommand,
     SetLockedCommand,
+    SetLyricAudioBindingCommand,
     SetTrackPropertiesCommand,
     SetWordBoundaryCommand,
     ShiftLineCommand,
@@ -1050,6 +1051,34 @@ class MainWindow(QMainWindow):
             self._separate_progress.close()
             self._separate_progress = None
 
+    def _rebind_lyric_after_separation(
+        self, lyric: LyricTrack, children: list[AudioTrack]
+    ) -> None:
+        if not children:
+            return
+        names = [child.name for child in children]
+        default = next(
+            (
+                index
+                for index, child in enumerate(children)
+                if child.stem_type == "vocals"
+            ),
+            0,
+        )
+        name, accepted = QInputDialog.getItem(
+            self,
+            tr("dialog.separate_audio"),
+            tr("dialog.rebind_lyric_prompt", name=lyric.name),
+            names,
+            default,
+            False,
+        )
+        if not accepted:
+            return
+        chosen = children[names.index(name)]
+        command = SetLyricAudioBindingCommand(lyric.id, None, chosen.id)
+        self.history.execute(command, self.project)
+
     def _on_separate_finished(self, stems: object) -> None:
         self._close_separate_progress()
         if not isinstance(stems, dict) or self._separate_source_id is None:
@@ -1090,12 +1119,21 @@ class MainWindow(QMainWindow):
                 )
             )
         command = SeparateAudioCommand(source.id, children)
+        bound_lyrics = [
+            lyric.id
+            for lyric in self.project.lyric_tracks
+            if lyric.align_audio_track_id == source.id
+        ]
         try:
             if not self.history.execute(command, self.project):
                 return
         except Exception as exc:  # noqa: BLE001
             self._on_separate_failed(str(exc))
             return
+        for lyric_id in bound_lyrics:
+            lyric = self.project.find_track(lyric_id)
+            if lyric is not None:
+                self._rebind_lyric_after_separation(lyric, children)
         self._ensure_audios()
         self.timeline.refresh()
         index = self.project.audio_tracks.index(source)
@@ -1258,7 +1296,9 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(tr("status.track_missing"))
                 return
             track = tracks[index]
-        dialog = TrackPropertiesDialog(kind, track, index, self)
+        dialog = TrackPropertiesDialog(
+            kind, track, index, self, self.project.iter_audio_leaves()
+        )
         if not dialog.exec():
             return
         new_values = dialog.values()
@@ -1556,7 +1596,14 @@ class MainWindow(QMainWindow):
             self.preferences.save(self._settings)
         return True
 
-    def _alignment_audio_track(self) -> AudioTrack | None:
+    def _alignment_audio_track(
+        self, lyric: LyricTrack | None = None
+    ) -> AudioTrack | None:
+        if lyric is not None and lyric.align_audio_track_id is not None:
+            audio = self.project.find_audio_track(lyric.align_audio_track_id)
+            if audio is not None and audio.is_leaf and audio.path:
+                return audio
+            return None
         target = self.timeline.active_track
         if target is not None and target[0] == "audio":
             if 0 <= target[1] < len(self.project.audio_tracks):
@@ -1565,6 +1612,32 @@ class MainWindow(QMainWindow):
                     return None
                 return track
         return self.project.primary_audio_track()
+
+    def _choose_alignment_audio(self, lyric: LyricTrack) -> AudioTrack | None:
+        candidates = [track for track in self.project.iter_audio_leaves() if track.path]
+        if not candidates:
+            self.statusBar().showMessage(tr("status.no_leaf_audio"))
+            return None
+        current = self._alignment_audio_track(lyric)
+        names = [track.name for track in candidates]
+        selected = current.name if current in candidates else names[0]
+        name, accepted = QInputDialog.getItem(
+            self,
+            tr("dialog.bind_lyric_audio"),
+            tr("dialog.bind_lyric_audio_prompt"),
+            names,
+            names.index(selected),
+            False,
+        )
+        if not accepted:
+            return None
+        chosen = candidates[names.index(name)]
+        command = SetLyricAudioBindingCommand(
+            lyric.id, lyric.align_audio_track_id, chosen.id
+        )
+        if not self.history.execute(command, self.project):
+            return None
+        return chosen
 
     def align_selected(self) -> None:
         line = self.timeline.selected_line()
@@ -1587,14 +1660,15 @@ class MainWindow(QMainWindow):
         if self._align_thread is not None:
             self.statusBar().showMessage(tr("status.alignment_running"))
             return
-        audio_track = self._alignment_audio_track()
-        if audio_track is None:
-            self.statusBar().showMessage(tr("status.select_leaf_audio"))
-            return
         if not self.project.iter_lines():
             self.statusBar().showMessage(tr("status.import_lyrics_first"))
             return
         _index, track = self._active_lyric_track()
+        audio_track = self._alignment_audio_track(track)
+        if audio_track is None:
+            audio_track = self._choose_alignment_audio(track)
+            if audio_track is None:
+                return
         if only_lines is None:
             only_lines = self._alignable_line_indices(track)
             if not only_lines:

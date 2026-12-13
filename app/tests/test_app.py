@@ -17,6 +17,7 @@ from karakara_app.model import (
     Word,
     new_id,
 )
+from karakara_app.track_properties_dialog import TrackPropertiesDialog
 from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -581,6 +582,51 @@ def test_ungroup_promotes_children(qapp: QApplication) -> None:
     promoted = project.find_audio_track(child.id)
     assert promoted is not None
     assert promoted.parent_id is None
+    window.history.mark_saved()
+    window.close()
+
+
+def test_track_properties_expose_audio_binding(qapp: QApplication) -> None:
+    project = Project.empty("properties")
+    audio = AudioTrack(id=new_id("audio"), name="vocals", path="vocals.wav")
+    project.audio_tracks = [audio]
+    lyric = project.ensure_lyric_track()
+
+    dialog = TrackPropertiesDialog("lyric", lyric, 0, audio_tracks=[audio])
+    assert dialog.binding_combo is not None
+    dialog.binding_combo.setCurrentIndex(1)
+    values = dialog.values()
+
+    assert values["align_audio_track_id"] == audio.id
+
+
+def test_separation_rebinds_bound_lyrics(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    source_path = tmp_path / "mix.wav"
+    sf.write(str(source_path), np.zeros(1_000, dtype=np.float32), 48_000)
+    project = Project.empty("rebind")
+    source = AudioTrack(
+        id=new_id("audio"), name="Song", path=str(source_path), duration_ms=20.0
+    )
+    lyric = project.ensure_lyric_track()
+    lyric.align_audio_track_id = source.id
+    project.audio_tracks = [source]
+    window = MainWindow(project)
+    window.project_path = tmp_path / "project.json"
+    vocal_path = tmp_path / "stems" / source.id / "vocals.wav"
+    vocal_path.parent.mkdir(parents=True)
+    sf.write(str(vocal_path), np.zeros(1_000, dtype=np.float32), 48_000)
+    window._separate_source_id = source.id
+    monkeypatch.setattr(
+        QInputDialog, "getItem", lambda *_args, **_kwargs: ("vocals", True)
+    )
+
+    window._on_separate_finished({"vocals": vocal_path})
+
+    assert source.is_group
+    assert lyric.align_audio_track_id is not None
+    assert lyric.align_audio_track_id != source.id
     window.history.mark_saved()
     window.close()
 

@@ -29,6 +29,7 @@ class TrackPropertiesDialog(QDialog):
         track: AudioTrack | LyricTrack,
         index: int = 0,
         parent: QWidget | None = None,
+        audio_tracks: list[AudioTrack] | None = None,
     ) -> None:
         super().__init__(parent)
         self.kind = kind
@@ -54,6 +55,7 @@ class TrackPropertiesDialog(QDialog):
         self.offset_spin: QDoubleSpinBox | None = None
         self.singer_edit: QLineEdit | None = None
         self.language_combo: QComboBox | None = None
+        self.binding_combo: QComboBox | None = None
         if kind == "audio" and isinstance(track, AudioTrack) and not track.is_group:
             self.gain_spin = QDoubleSpinBox()
             self.gain_spin.setRange(0.0, 2.0)
@@ -75,6 +77,21 @@ class TrackPropertiesDialog(QDialog):
                 self.language_combo.addItem(track.language)
             self.language_combo.setCurrentText(track.language)
             form.addRow(tr("track.language"), self.language_combo)
+            self.binding_combo = QComboBox()
+            self.binding_combo.addItem(tr("track.no_audio_binding"), None)
+            current = track.align_audio_track_id
+            found = False
+            for audio in audio_tracks or []:
+                if audio.is_group:
+                    continue
+                self.binding_combo.addItem(audio.name, audio.id)
+                if audio.id == current:
+                    found = True
+                    self.binding_combo.setCurrentIndex(self.binding_combo.count() - 1)
+            if current is not None and not found:
+                self.binding_combo.addItem(current, current)
+                self.binding_combo.setCurrentIndex(self.binding_combo.count() - 1)
+            form.addRow(tr("track.align_audio"), self.binding_combo)
 
         layout.addLayout(form)
         buttons = QDialogButtonBox(
@@ -110,4 +127,6 @@ class TrackPropertiesDialog(QDialog):
             result["singer"] = self.singer_edit.text().strip()
         if self.language_combo is not None:
             result["language"] = self.language_combo.currentText()
+        if self.binding_combo is not None:
+            result["align_audio_track_id"] = self.binding_combo.currentData()
         return result

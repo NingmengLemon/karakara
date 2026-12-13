@@ -45,8 +45,8 @@ LRC、SRT 和 WebVTT，LRC 导出走与 CLI 相同的 `lemony-lrc-parser` 方言
 - `Track -> Separate Audio...` 对根音频轨显式跑 Demucs，生成 group 和多条 stem 参考轨；
   分离产物写到工程目录的 `stems/<源轨 id>/`。子音轨不能再次分离，`Ungroup Audio` 会把
   group 拆掉、子轨提升为根轨。Align 现在直接使用当前选中的叶子音频轨，不再隐式分离。
-- `Timing -> Align All...` 和 `Align Selected...`：对当前活动歌词轨使用选中的叶子音频轨，
-  给出词级结果；`Align Selected` 只重对齐当前未锁定行，其余行原样保留。结果进撤销栈，
+- `Timing -> Align All...` 和 `Align Selected...`：对当前活动歌词轨使用它绑定的叶子音频轨，
+  未绑定时先选择并记住绑定；`Align Selected` 只重对齐当前未锁定行，其余行原样保留。结果进撤销栈，
   锁定行保留，状态栏显示逐行计数摘要。真实 HFA + Demucs 已在
   `samples/whisper_a_secret_to_me` 上跑通 28 行，见
   [端到端记录](../docs/records/2026-12-12-app-e2e-align.md)。
@@ -68,10 +68,11 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
   只能等它返回或超时。
 - 对齐报告有逐行表格，双击可定位到时间轴；失败时只有错误弹窗，没有把失败报告保存下来。
 - 还没有行/词多选批量编辑、吸附与循环播放；拆行暂不支持已有词级时间的行。
-- 多歌手还没有专门工作流；现在能增删/排序多条歌词轨、绑定歌手/语言、混音多条音频轨和
+- 多歌手还没有专门工作流；现在能增删/排序多条歌词轨、绑定歌手/语言/对齐音频、混音多条音频轨和
   加参考音频，但还没有按歌手分离 stem。
-- Demucs 分离已能通过 `Separate Audio...` 生成参考轨；歌词轨绑定、TextDraft 和 Tap Workspace
-  还没做。engine HTTP 模式仍由 engine 内部处理分离/对齐，直接选 stem 的透传还没接。
+- Demucs 分离已能通过 `Separate Audio...` 生成参考轨；歌词轨绑定和分离后的重新绑定已经可用，
+  TextDraft 和 Tap Workspace 还没做。engine HTTP 模式仍由 engine 内部处理分离/对齐，
+  直接选 stem 的透传还没接。
 - 打包、安装器、IME/DPI 回归、崩溃恢复。
 
 ## 结构

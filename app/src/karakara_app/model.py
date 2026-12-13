@@ -124,6 +124,7 @@ class LyricTrack:
     solo: bool = False
     height: float = 180.0
     color: str = ""
+    align_audio_track_id: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -135,11 +136,13 @@ class LyricTrack:
             "solo": self.solo,
             "height": self.height,
             "color": self.color,
+            "align_audio_track_id": self.align_audio_track_id,
             "lines": [line.to_dict() for line in self.lines],
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
+        raw_binding = data.get("align_audio_track_id")
         track = cls(
             id=str(data.get("id") or new_id("track")),
             name=str(data.get("name", "Lyrics")),
@@ -150,6 +153,7 @@ class LyricTrack:
             solo=bool(data.get("solo", False)),
             height=float(data.get("height", 180.0)),
             color=str(data.get("color", "")),
+            align_audio_track_id=str(raw_binding) if raw_binding else None,
         )
         sort_track_lines(track)
         return track
@@ -321,6 +325,17 @@ class Project:
                 if parent.parent_id is not None:
                     raise ValueError(f"音频树超过两层: {track.id}")
 
+    def validate_audio_references(self) -> None:
+        for lyric in self.lyric_tracks:
+            binding = lyric.align_audio_track_id
+            if binding is None:
+                continue
+            audio = self.find_audio_track(binding)
+            if audio is None:
+                raise ValueError(f"歌词轨 {lyric.id} 绑定不存在的音频轨: {binding}")
+            if audio.is_group:
+                raise ValueError(f"歌词轨不能绑定音频 group: {binding}")
+
     def find_track_any(
         self, kind: TrackKind, track_id: str
     ) -> AudioTrack | LyricTrack | None:
@@ -397,6 +412,7 @@ class Project:
 
     def _validated(self) -> Self:
         self.validate_audio_tree()
+        self.validate_audio_references()
         return self
 
     def save(self, path: str | Path | None = None, *, backup: bool = True) -> Path:
@@ -404,6 +420,7 @@ class Project:
         if target is None:
             raise ValueError("保存工程需要路径")
         self.validate_audio_tree()
+        self.validate_audio_references()
         target = target.resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(self.to_dict(), ensure_ascii=False, indent=2) + "\n"
@@ -702,6 +719,33 @@ class RemoveLyricTrackCommand:
 
 
 @dataclass
+class SetLyricAudioBindingCommand:
+    lyric_track_id: str
+    old_audio_track_id: str | None
+    new_audio_track_id: str | None
+    label: str = "command.bind_lyric_audio"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_audio_track_id == self.new_audio_track_id
+
+    def apply(self, project: Project) -> None:
+        lyric = project.find_track(self.lyric_track_id)
+        if lyric is None:
+            return
+        if self.new_audio_track_id is not None:
+            audio = project.find_audio_track(self.new_audio_track_id)
+            if audio is None or audio.is_group:
+                raise ValueError("歌词轨只能绑定叶子音频轨")
+        lyric.align_audio_track_id = self.new_audio_track_id
+
+    def undo(self, project: Project) -> None:
+        lyric = project.find_track(self.lyric_track_id)
+        if lyric is not None:
+            lyric.align_audio_track_id = self.old_audio_track_id
+
+
+@dataclass
 class AddAudioTrackCommand:
     track: AudioTrack
     index: int
@@ -720,6 +764,7 @@ class RemoveAudioTrackCommand:
     track: AudioTrack
     index: int
     removed: list[tuple[int, AudioTrack]] = field(default_factory=list)
+    bindings: dict[str, str | None] = field(default_factory=dict)
     label: str = "command.remove_audio_track"
 
     def apply(self, project: Project) -> None:
@@ -734,12 +779,25 @@ class RemoveAudioTrackCommand:
                 found = parent
         index = project.audio_tracks.index(found)
         subtree = project.audio_subtree(found)
+        removed_ids = {item.id for item in subtree}
         self.removed = [(index + offset, item) for offset, item in enumerate(subtree)]
+        self.bindings = {
+            lyric.id: lyric.align_audio_track_id
+            for lyric in project.lyric_tracks
+            if lyric.align_audio_track_id in removed_ids
+        }
+        for lyric in project.lyric_tracks:
+            if lyric.id in self.bindings:
+                lyric.align_audio_track_id = None
         del project.audio_tracks[index : index + len(subtree)]
 
     def undo(self, project: Project) -> None:
         for index, track in sorted(self.removed, key=lambda item: item[0]):
             project.audio_tracks.insert(index, track)
+        for lyric_id, binding in self.bindings.items():
+            lyric = project.find_track(lyric_id)
+            if lyric is not None:
+                lyric.align_audio_track_id = binding
 
 
 @dataclass
@@ -751,6 +809,7 @@ class SeparateAudioCommand:
     _old_duration: float = 0.0
     _old_sample_rate: int = 0
     _old_stem_type: StemType | None = None
+    _bindings: dict[str, str | None] = field(default_factory=dict)
 
     def _source(self, project: Project) -> AudioTrack | None:
         track = project.find_audio_track(self.source_id)
@@ -786,6 +845,14 @@ class SeparateAudioCommand:
         source.duration_ms = 0.0
         source.sample_rate = 0
         source.stem_type = None
+        self._bindings = {
+            lyric.id: lyric.align_audio_track_id
+            for lyric in project.lyric_tracks
+            if lyric.align_audio_track_id == source.id
+        }
+        for lyric in project.lyric_tracks:
+            if lyric.id in self._bindings:
+                lyric.align_audio_track_id = None
 
     def undo(self, project: Project) -> None:
         source = project.find_audio_track(self.source_id)
@@ -800,6 +867,10 @@ class SeparateAudioCommand:
         source.duration_ms = self._old_duration
         source.sample_rate = self._old_sample_rate
         source.stem_type = self._old_stem_type
+        for lyric_id, binding in self._bindings.items():
+            lyric = project.find_track(lyric_id)
+            if lyric is not None:
+                lyric.align_audio_track_id = binding
 
 
 @dataclass
