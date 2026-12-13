@@ -921,6 +921,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, tr("dialog.open_project"), str(exc))
             return
+        self._close_tap_workspace()
         self.project = project
         self.project_path = project.path
         self.history = History()
@@ -1388,6 +1389,8 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr("status.keep_one_lyric_track"))
             return
         index, track = self._active_lyric_track()
+        if self._tap_workspace is not None and self._tap_workspace.track is track:
+            self._close_tap_workspace()
         command = RemoveLyricTrackCommand(track, index)
         if self.history.execute(command, self.project):
             self.timeline.clear_selection()
@@ -1450,11 +1453,11 @@ class MainWindow(QMainWindow):
         target = Path(path)
         _index, active_track = self._active_lyric_track()
         if target.suffix.lower() == ".txt":
-            active_track.draft = load_text_draft(target)
-            self._draft_dirty = True
-            self._update_title()
+            draft = load_text_draft(target)
+            if not self._replace_draft(active_track, draft):
+                return
             self.statusBar().showMessage(
-                tr("status.loaded_draft", count=len(active_track.draft.lines))
+                tr("status.loaded_draft", count=len(draft.lines))
             )
             self.open_text_draft()
             return
@@ -1554,6 +1557,8 @@ class MainWindow(QMainWindow):
         if not self._save_to(self.project_path):
             return False
         self.history.mark_saved()
+        if self._tap_workspace is not None:
+            self._tap_workspace.mark_saved()
         self._lyrics_dirty = False
         self._draft_dirty = False
         self._update_title()
@@ -1576,6 +1581,8 @@ class MainWindow(QMainWindow):
             return False
         self.project_path = target
         self.history.mark_saved()
+        if self._tap_workspace is not None:
+            self._tap_workspace.mark_saved()
         self._lyrics_dirty = False
         self._draft_dirty = False
         self._update_title()
@@ -1967,12 +1974,10 @@ class MainWindow(QMainWindow):
         if not ok or not text.strip():
             return
         _index, track = self._active_lyric_track()
-        track.draft = text_to_draft(text)
-        self._draft_dirty = True
-        self._update_title()
-        self.statusBar().showMessage(
-            tr("status.loaded_draft", count=len(track.draft.lines))
-        )
+        draft = text_to_draft(text)
+        if not self._replace_draft(track, draft):
+            return
+        self.statusBar().showMessage(tr("status.loaded_draft", count=len(draft.lines)))
         self.open_text_draft()
 
     def add_line(self) -> None:
@@ -2137,26 +2142,53 @@ class MainWindow(QMainWindow):
         new_lines[index] = updated
         self._commit_line_change(track, new_lines, updated.id, "status.edited_line")
 
+    def _close_tap_workspace(self) -> None:
+        if self._tap_workspace is not None:
+            workspace = self._tap_workspace
+            self._tap_workspace = None
+            workspace.close()
+
+    def _on_tap_workspace_destroyed(self, workspace: object) -> None:
+        if self._tap_workspace is workspace:
+            self._tap_workspace = None
+
+    def _replace_draft(self, track: LyricTrack, draft: TextDraft) -> bool:
+        if track.draft is not None and track.draft.lines:
+            answer = QMessageBox.question(
+                self,
+                tr("tap.paste"),
+                tr("tap.replace_draft_confirm"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return False
+        if self._tap_workspace is not None and self._tap_workspace.track is track:
+            self._close_tap_workspace()
+        track.draft = draft
+        self._draft_dirty = True
+        self._update_title()
+        return True
+
     def open_text_draft(self) -> None:
         _index, track = self._active_lyric_track()
         if self._tap_workspace is not None:
-            if self._tap_workspace.track is track:
+            if (
+                self._tap_workspace.track is track
+                and self._tap_workspace.draft is track.draft
+            ):
+                self._tap_workspace.show()
                 self._tap_workspace.raise_()
                 self._tap_workspace.activateWindow()
                 return
-            self._tap_workspace.close()
-            self._tap_workspace = None
+            self._close_tap_workspace()
         if track.draft is None:
             track.draft = TextDraft()
-            self._draft_dirty = True
-            self._update_title()
         workspace = TapWorkspace(self, track)
-        workspace.destroyed.connect(self._on_tap_workspace_destroyed)
+        workspace.destroyed.connect(
+            lambda _=None, value=workspace: self._on_tap_workspace_destroyed(value)
+        )
         self._tap_workspace = workspace
         workspace.show()
-
-    def _on_tap_workspace_destroyed(self) -> None:
-        self._tap_workspace = None
 
     def set_boundary(self, field: Literal["start_ms", "end_ms"]) -> None:
         target = self._selected_target()

@@ -10,7 +10,7 @@ from karakara_app.model import (
     AddLyricTrackCommand,
     AudioTrack,
     DraftLine,
-    FillDraftCommand,
+    FillNewLyricTrackCommand,
     History,
     LyricLine,
     LyricTrack,
@@ -18,6 +18,7 @@ from karakara_app.model import (
     Project,
     RemoveAudioTrackCommand,
     RemoveLyricTrackCommand,
+    ReplaceLinesCommand,
     ReplaceWordsCommand,
     SeparateAudioCommand,
     SetAudioEnabledCommand,
@@ -378,11 +379,19 @@ def test_text_draft_roundtrip_and_fill() -> None:
     ]
     lines = draft_to_lyric_lines(draft, audio_end_ms=5_000.0)
     history = History()
-    command = FillDraftCommand(lyric.id, [], lines)
+    command = ReplaceLinesCommand(lyric.id, [], lines)
     assert history.execute(command, project)
     assert [line.start_ms for line in lyric.lines] == [1_000.0, 3_000.0]
+    assert len({line.id for line in lyric.lines}) == 2
     history.undo(project)
     assert lyric.lines == []
+
+    new_track = LyricTrack(id=new_id("track"), name="new")
+    fill_new = FillNewLyricTrackCommand(new_track, 1, lines)
+    assert history.execute(fill_new, project)
+    assert new_track in project.lyric_tracks
+    history.undo(project)
+    assert new_track not in project.lyric_tracks
 
 
 def test_text_draft_rejects_missing_or_duplicate_anchors() -> None:

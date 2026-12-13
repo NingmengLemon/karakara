@@ -1246,23 +1246,23 @@ class ShiftWordCommand:
 
 
 @dataclass
-class FillDraftCommand:
-    track_id: str
-    old_lines: list[LyricLine]
+class FillNewLyricTrackCommand:
+    track: LyricTrack
+    index: int
     new_lines: list[LyricLine]
+    old_lines: list[LyricLine] = field(default_factory=list)
     label: str = "command.fill_draft"
 
     def apply(self, project: Project) -> None:
-        track = project.find_track(self.track_id)
-        if track is not None:
-            track.lines = copy.deepcopy(self.new_lines)
-            sort_track_lines(track)
+        self.old_lines = copy.deepcopy(self.track.lines)
+        self.track.lines = copy.deepcopy(self.new_lines)
+        sort_track_lines(self.track)
+        project.lyric_tracks.insert(self.index, self.track)
 
     def undo(self, project: Project) -> None:
-        track = project.find_track(self.track_id)
-        if track is not None:
-            track.lines = copy.deepcopy(self.old_lines)
-            sort_track_lines(track)
+        if self.track in project.lyric_tracks:
+            project.lyric_tracks.remove(self.track)
+        self.track.lines = copy.deepcopy(self.old_lines)
 
 
 @dataclass
@@ -1349,7 +1349,7 @@ def draft_to_lyric_lines(draft: TextDraft, *, audio_end_ms: float) -> list[Lyric
         )
         result.append(
             LyricLine(
-                id=line.id,
+                id=new_id("line"),
                 text=line.text,
                 start_ms=start,
                 end_ms=max(start + 1.0, end),
@@ -1391,6 +1391,7 @@ def touches_lyrics(command: object) -> bool:
             SetLockedCommand,
             ReplaceWordsCommand,
             ReplaceLinesCommand,
+            FillNewLyricTrackCommand,
         ),
     )
 

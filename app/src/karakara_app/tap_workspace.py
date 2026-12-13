@@ -22,12 +22,12 @@ from PySide6.QtWidgets import (
 
 from karakara_app.i18n import tr
 from karakara_app.model import (
-    AddLyricTrackCommand,
     Command,
     DraftLine,
-    FillDraftCommand,
+    FillNewLyricTrackCommand,
     History,
     LyricTrack,
+    ReplaceLinesCommand,
     SetDraftAnchorCommand,
     SetDraftTextCommand,
     TextDraft,
@@ -48,7 +48,9 @@ class TapWorkspace(QDialog):
             track.draft = TextDraft()
         self.draft = track.draft
         self.history = History()
+        self._local_dirty = False
         self._current_row = 0
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(tr("tap.title", name=track.name))
         self.setModal(False)
         self.resize(760, 520)
@@ -122,6 +124,8 @@ class TapWorkspace(QDialog):
             (prefs.tap_back_key, self.previous_line),
             (prefs.tap_fill_key, self.fill_track),
             (prefs.tap_exit_key, self.close),
+            ("Ctrl+Z", self.undo_draft),
+            ("Ctrl+Shift+Z", self.redo_draft),
         )
         for text, callback in bindings:
             shortcut = QShortcut(QKeySequence(text), self)
@@ -162,9 +166,15 @@ class TapWorkspace(QDialog):
         return None
 
     def _mark_dirty(self) -> None:
-        self.main_window._draft_dirty = True
+        self.main_window._draft_dirty = self.history.dirty or self._local_dirty
         self.main_window._update_title()
         self._reload()
+
+    def mark_saved(self) -> None:
+        self.history.mark_saved()
+        self._local_dirty = False
+        self.main_window._draft_dirty = False
+        self.main_window._update_title()
 
     def _execute(self, command: Command) -> bool:
         if self.history.execute(command, self.main_window.project):
@@ -205,6 +215,15 @@ class TapWorkspace(QDialog):
             self._execute(SetDraftTextCommand(self.track.id, line.id, line.text, text))
 
     def paste_text(self) -> None:
+        if self.draft.lines:
+            answer = QMessageBox.question(
+                self,
+                tr("tap.paste"),
+                tr("tap.replace_draft_confirm"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
         text, accepted = QInputDialog.getMultiLineText(
             self, tr("tap.paste"), tr("tap.paste_prompt")
         )
@@ -218,6 +237,7 @@ class TapWorkspace(QDialog):
         self.draft.lines = lines
         self.draft.detached = False
         self.history = History()
+        self._local_dirty = True
         self._current_row = 0
         self._mark_dirty()
 
@@ -238,6 +258,10 @@ class TapWorkspace(QDialog):
         return self.main_window.project.duration_ms()
 
     def fill_track(self) -> None:
+        if self.track not in self.main_window.project.lyric_tracks:
+            QMessageBox.warning(self, tr("tap.fill"), tr("status.draft_track_missing"))
+            self.close()
+            return
         try:
             new_lines = draft_to_lyric_lines(
                 self.draft, audio_end_ms=self._audio_end_ms()
@@ -268,7 +292,7 @@ class TapWorkspace(QDialog):
                 return
         index = self.main_window.project.lyric_tracks.index(self.track)
         if mode == "new":
-            new_track = LyricTrack(
+            target = LyricTrack(
                 id=new_id("track"),
                 name=f"{self.track.name} ({tr('tap.new_track_suffix')})",
                 language=self.track.language,
@@ -277,17 +301,19 @@ class TapWorkspace(QDialog):
                 color=self.track.color,
                 align_audio_track_id=self.track.align_audio_track_id,
             )
-            if not self.main_window.history.execute(
-                AddLyricTrackCommand(new_track, index + 1), self.main_window.project
-            ):
-                return
-            target = new_track
+            command = FillNewLyricTrackCommand(target, index + 1, new_lines)
         else:
             target = self.track
-        command = FillDraftCommand(target.id, copy.deepcopy(target.lines), new_lines)
+            command = ReplaceLinesCommand(
+                target.id,
+                copy.deepcopy(target.lines),
+                new_lines,
+                "command.fill_draft",
+            )
         if not self.main_window.history.execute(command, self.main_window.project):
             return
         self.draft.detached = True
+        self._local_dirty = True
         self.main_window._draft_dirty = True
         self.main_window.timeline.refresh()
         self.main_window.timeline.select_track(
@@ -320,6 +346,10 @@ class TapWorkspace(QDialog):
             if self.main_window.player.is_playing
             else tr("action.play")
         )
+
+    def closeEvent(self, event) -> None:  # noqa: ANN001
+        self._timer.stop()
+        super().closeEvent(event)
 
 
 def _format_ms(value: float) -> str:
