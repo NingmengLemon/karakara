@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import numpy as np
 import pytest
+from karakara_app.audio import AudioData
 from karakara_app.model import AudioTrack, History, LyricLine, Project, Word, new_id
 from karakara_app.preferences import Preferences
 from karakara_app.timeline import HEADER_W, TimelineWidget
@@ -170,6 +172,52 @@ def test_last_line_end_can_be_extended(qapp: QApplication) -> None:
 
     assert line.end_ms > 2_000
     assert history.can_undo
+
+
+def test_group_waveform_and_audio_flags(qapp: QApplication) -> None:
+    project = Project.empty("group")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)
+    vocals = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
+        color="#cc3344",
+    )
+    instrumental = AudioTrack(
+        id=new_id("audio"),
+        name="instrumental",
+        path="instrumental.wav",
+        parent_id=group.id,
+        stem_type="other",
+        color="#aa7744",
+    )
+    project.audio_tracks = [group, vocals, instrumental]
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    samples = np.zeros((48_000, 2), dtype=np.float32)
+    for child in (vocals, instrumental):
+        timeline.audios[child.id] = AudioData(
+            path=Path(child.path),
+            samples=samples,
+            sample_rate=48_000,
+            peaks=np.zeros(100, dtype=np.float32),
+            duration_ms=1_000.0,
+        )
+    timeline.show()
+    timeline.fit_to_project()
+    qapp.processEvents()
+
+    group_view = next(view for view in timeline.tracks if view.data is group)
+    timeline._toggle_audio_enabled(group_view)
+    assert not group.enabled
+    assert timeline.history.can_undo
+    timeline.history.undo(project)
+    assert group.enabled
+
+    image = timeline.grab()
+    assert image.width() == timeline.width()
 
 
 def test_track_height_and_mute_controls(qapp: QApplication) -> None:

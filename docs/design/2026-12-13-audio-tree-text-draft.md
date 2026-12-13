@@ -1,6 +1,6 @@
 # 音频树、分离/对齐与文本暂存区
 
-- 状态：设计稿，代码未实现
+- 状态：设计稿；音频树 v2 基础已实现，Separator、绑定和 TextDraft 未实现
 - 日期：2026-12-13
 - 关联：[产品目标](2026-12-12-product-goal.md)
 - 一句话：把主音轨变成可编组的音频树，把分离和对齐拆成显式动作，并用独立的文本暂存区承接未打点的纯文本。
@@ -323,3 +323,23 @@ dirty = ProjectHistory.dirty or any(DraftHistory.dirty)
 4. TextDraft、Tap Workspace、粗打和预览。
 5. 整首对齐与 gap 对齐。
 6. 填入轨道、素材 GC 和剩余 UI 细化。
+
+## 10. 实现进度
+
+已完成：
+
+- `AudioTrack` v2 字段：`parent_id`、`is_group`、`stem_type`、`enabled`。
+- v2 schema，仅支持 v2 工程。
+- group/子轨校验和扁平树顺序校验。
+- Separate/Ungroup/删除子树/启用/Solo 命令。
+- 播放层按祖先 enabled 过滤，只混叶子轨。
+- group 组件包络波形。
+- 时间轴 group/子轨缩进、group 启用和 solo 按钮、子轨颜色。
+
+未完成：
+
+- 显式 Separator 对话框和分离 worker。
+- 歌词轨绑定、TextDraft、Tap Workspace、Fill。
+- 素材复制和 GC。
+- group 拖动排序、折叠展开。
+- 对齐流程从当前主音轨切换到选中叶子轨。

@@ -17,6 +17,8 @@ from karakara_app.model import (
     RemoveAudioTrackCommand,
     RemoveLyricTrackCommand,
     ReplaceWordsCommand,
+    SeparateAudioCommand,
+    SetAudioEnabledCommand,
     SetLineBoundaryCommand,
     SetLockedCommand,
     SetTrackFlagCommand,
@@ -25,6 +27,8 @@ from karakara_app.model import (
     SetWordBoundaryCommand,
     ShiftLineCommand,
     ShiftWordCommand,
+    SoloAudioCommand,
+    UngroupAudioCommand,
     Word,
     merge_words,
     new_id,
@@ -107,6 +111,162 @@ def test_track_add_and_remove_commands_roundtrip() -> None:
     assert project.audio_tracks[1] is audio
 
 
+def test_group_and_ungroup_are_undoable() -> None:
+    project = Project.empty("tree")
+    source = AudioTrack(
+        id=new_id("audio"),
+        name="Song",
+        path="song.flac",
+        duration_ms=60_000,
+        sample_rate=48_000,
+    )
+    project.audio_tracks.append(source)
+    children = [
+        AudioTrack(
+            id=new_id("audio"),
+            name="vocals",
+            path="vocals.wav",
+            duration_ms=60_000,
+            sample_rate=48_000,
+            stem_type="vocals",
+        ),
+        AudioTrack(
+            id=new_id("audio"),
+            name="instrumental",
+            path="instrumental.wav",
+            duration_ms=60_000,
+            sample_rate=48_000,
+            stem_type="other",
+        ),
+    ]
+    history = History()
+    separate = SeparateAudioCommand(source.id, children)
+
+    assert history.execute(separate, project)
+    assert source.is_group
+    assert source.path == ""
+    assert [child.parent_id for child in children] == [source.id, source.id]
+    assert project.audio_effective_enabled(children[0])
+
+    ungroup = UngroupAudioCommand(source.id)
+    assert history.execute(ungroup, project)
+    assert project.find_audio_track(source.id) is None
+    assert all(child.parent_id is None for child in children)
+    history.undo(project)
+    assert project.find_audio_track(source.id) is not None
+    assert all(child.parent_id == source.id for child in children)
+
+    history.undo(project)
+    restored = project.find_audio_track(source.id)
+    assert restored is not None
+    assert restored.is_group is False
+    assert restored.path == "song.flac"
+    assert not children[0].parent_id
+
+
+def test_removing_a_group_removes_its_subtree() -> None:
+    project = Project.empty("remove-tree")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)
+    vocals = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
+    )
+    other = AudioTrack(
+        id=new_id("audio"),
+        name="other",
+        path="other.wav",
+        parent_id=group.id,
+        stem_type="other",
+    )
+    project.audio_tracks = [group, vocals, other]
+    history = History()
+    command = RemoveAudioTrackCommand(group, 0)
+
+    assert history.execute(command, project)
+    assert project.audio_tracks == []
+    history.undo(project)
+    assert [track.id for track in project.audio_tracks] == [
+        group.id,
+        vocals.id,
+        other.id,
+    ]
+
+
+def test_audio_enabled_and_solo_commands() -> None:
+    project = Project.empty("enabled")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True, parent_id=None)
+    vocals = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
+    )
+    instrumental = AudioTrack(
+        id=new_id("audio"),
+        name="instrumental",
+        path="instrumental.wav",
+        parent_id=group.id,
+        stem_type="other",
+    )
+    project.audio_tracks = [group, vocals, instrumental]
+
+    disabled = SetAudioEnabledCommand(vocals.id, True, False)
+    disabled.apply(project)
+    assert not vocals.enabled
+    disabled.undo(project)
+    assert vocals.enabled
+
+    instrumental.enabled = False
+    solo = SoloAudioCommand.build(project, group)
+    solo.apply(project)
+    assert group.enabled and vocals.enabled and instrumental.enabled
+    solo.undo(project)
+    assert group.enabled and vocals.enabled and not instrumental.enabled
+
+
+def test_audio_tree_validation_and_group_roundtrip(tmp_path: Path) -> None:
+    project = Project.empty("tree")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)
+    child = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
+    )
+    project.audio_tracks = [group, child]
+    project.validate_audio_tree()
+
+    target = project.save(tmp_path / "tree.json")
+    loaded = Project.load(target)
+
+    assert loaded.audio_tracks[0].is_group
+    assert loaded.audio_tracks[1].parent_id == group.id
+    assert loaded.audio_effective_enabled(loaded.audio_tracks[1])
+
+
+def test_audio_tree_rejects_orphan_and_nested_group() -> None:
+    project = Project.empty("bad")
+    project.audio_tracks = [
+        AudioTrack(id="group", name="g", is_group=True),
+        AudioTrack(id="valid", name="ok", parent_id="group"),
+        AudioTrack(id="child", name="c", parent_id="missing"),
+    ]
+    with pytest.raises(ValueError, match="找不到父轨"):
+        project.validate_audio_tree()
+
+    project.audio_tracks = [
+        AudioTrack(id="group", name="g", is_group=True),
+        AudioTrack(id="nested", name="n", parent_id="group", is_group=True),
+    ]
+    with pytest.raises(ValueError, match="嵌套"):
+        project.validate_audio_tree()
+
+
 def test_project_save_load_roundtrip(tmp_path: Path) -> None:
     project, line = _project()
     target = project.save(tmp_path / "project.json")
@@ -151,7 +311,7 @@ def test_project_from_dict_rejects_non_project_json() -> None:
         Project.from_dict({})
 
     payload = _project()[0].to_dict()
-    payload["schema_version"] = 2
+    payload["schema_version"] = 3
     with pytest.raises(ValueError, match="不受支持"):
         Project.from_dict(payload)
 

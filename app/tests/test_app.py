@@ -6,6 +6,7 @@ from typing import Any, cast
 import numpy as np
 import pytest
 import soundfile as sf
+from karakara_app.audio import AudioData
 from karakara_app.lrc import serialize_lrc
 from karakara_app.main_window import MainWindow, apply_dark_theme
 from karakara_app.model import (
@@ -92,7 +93,6 @@ def test_load_project_keeps_track_name(qapp: QApplication, tmp_path: Path) -> No
         path=str(sample_audio),
         duration_ms=207_000,
         sample_rate=44_100,
-        role="reference",
     )
     project.audio_tracks = [track, reference]
     target = project.save(tmp_path / "project.json")
@@ -421,12 +421,55 @@ def test_manual_line_add_split_merge_edit_delete(
     window.close()
 
 
-def test_primary_audio_prefers_the_mix_role(qapp: QApplication) -> None:
-    project, _line = _project()
-    reference = AudioTrack(
-        id=new_id("audio"), name="reference", role="reference", duration_ms=30_000
+def test_playback_uses_effective_audio_enabled(qapp: QApplication) -> None:
+    project = Project.empty("group-playback")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)
+    vocals = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
     )
-    mix = AudioTrack(id=new_id("audio"), name="mix", role="mix", duration_ms=30_000)
+    instrumental = AudioTrack(
+        id=new_id("audio"),
+        name="instrumental",
+        path="instrumental.wav",
+        parent_id=group.id,
+        stem_type="other",
+    )
+    project.audio_tracks = [group, vocals, instrumental]
+    window = MainWindow(project)
+    for child in (vocals, instrumental):
+        window.audios[child.id] = AudioData(
+            path=Path(child.path),
+            samples=np.zeros((4_800, 2), dtype=np.float32),
+            sample_rate=48_000,
+            peaks=np.zeros(10, dtype=np.float32),
+            duration_ms=100.0,
+        )
+
+    window._sync_audio_mix()
+    assert [track.track_id for track in window.player.tracks] == [
+        vocals.id,
+        instrumental.id,
+    ]
+
+    group.enabled = False
+    window._sync_audio_mix()
+    assert window.player.tracks == []
+    group.enabled = True
+    instrumental.enabled = False
+    window._sync_audio_mix()
+    assert [track.track_id for track in window.player.tracks] == [vocals.id]
+    window.history.mark_saved()
+    window.close()
+
+
+def test_primary_audio_is_the_first_playable_leaf(qapp: QApplication) -> None:
+    project, _line = _project()
+    reference = AudioTrack(id=new_id("audio"), name="reference", duration_ms=30_000)
+    mix = AudioTrack(id=new_id("audio"), name="mix", path="mix.wav", duration_ms=30_000)
     project.audio_tracks.extend([reference, mix])
 
     window = MainWindow(project)

@@ -54,7 +54,7 @@ class TrackPropertiesDialog(QDialog):
         self.offset_spin: QDoubleSpinBox | None = None
         self.singer_edit: QLineEdit | None = None
         self.language_combo: QComboBox | None = None
-        if kind == "audio" and isinstance(track, AudioTrack):
+        if kind == "audio" and isinstance(track, AudioTrack) and not track.is_group:
             self.gain_spin = QDoubleSpinBox()
             self.gain_spin.setRange(0.0, 2.0)
             self.gain_spin.setSingleStep(0.1)

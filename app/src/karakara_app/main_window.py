@@ -179,10 +179,7 @@ class MainWindow(QMainWindow):
         self._timer.start()
 
     def _primary_audio_track(self) -> AudioTrack | None:
-        for track in self.project.audio_tracks:
-            if track.role == "mix":
-                return track
-        return self.project.audio_tracks[0] if self.project.audio_tracks else None
+        return self.project.primary_audio_track()
 
     @property
     def audio(self) -> AudioData | None:
@@ -772,17 +769,15 @@ class MainWindow(QMainWindow):
 
     def _sync_audio_mix(self) -> None:
         playback: list[PlaybackTrack] = []
-        for track in self.project.audio_tracks:
+        for track in self.project.iter_audio_leaves():
             audio = self.audios.get(track.id)
-            if audio is None:
+            if audio is None or not self.project.audio_effective_enabled(track):
                 continue
             playback.append(
                 PlaybackTrack(
                     track_id=track.id,
                     audio=audio,
                     gain=track.gain,
-                    mute=track.mute,
-                    solo=track.solo,
                     offset_ms=track.offset_ms,
                 )
             )
@@ -795,7 +790,7 @@ class MainWindow(QMainWindow):
             for track_id, audio in self.audios.items()
             if track_id in valid_ids
         }
-        for track in self.project.audio_tracks:
+        for track in self.project.iter_audio_leaves():
             if track.id in self.audios or not track.path:
                 continue
             try:
@@ -963,7 +958,6 @@ class MainWindow(QMainWindow):
         track = AudioTrack(
             id=new_id("audio"),
             name=Path(path).stem,
-            role="reference",
             height=110.0,
         )
         command = AddAudioTrackCommand(track, len(self.project.audio_tracks))
@@ -1120,9 +1114,11 @@ class MainWindow(QMainWindow):
             if not 0 <= index < len(self.project.audio_tracks):
                 return
             track = self.project.audio_tracks[index]
+            subtree = self.project.audio_subtree(track)
             command = RemoveAudioTrackCommand(track, index)
             if self.history.execute(command, self.project):
-                self.audios.pop(track.id, None)
+                for item in subtree:
+                    self.audios.pop(item.id, None)
                 self.timeline.audio = self.audio
                 self.timeline.audios = self.audios
                 self._sync_audio_mix()

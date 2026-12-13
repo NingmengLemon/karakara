@@ -33,10 +33,12 @@ from karakara_app.model import (
     LyricTrack,
     Project,
     ReplaceLinesCommand,
+    SetAudioEnabledCommand,
     SetLineBoundaryCommand,
     SetTrackFlagCommand,
     SetTrackHeightCommand,
     SetWordBoundaryCommand,
+    SoloAudioCommand,
     TrackFlag,
     TrackKind,
     Word,
@@ -370,7 +372,13 @@ class TimelineWidget(QWidget):
                 action, track = header
                 self.select_track(track.kind, track.index)
                 if action in ("mute", "solo"):
-                    self._toggle_track_flag(track, action)
+                    if track.kind == "audio":
+                        if action == "solo":
+                            self._solo_audio_track(track)
+                        else:
+                            self._toggle_audio_enabled(track)
+                    else:
+                        self._toggle_track_flag(track, action)
                 elif action == "resize":
                     self._track_resize = _TrackResize(
                         kind=track.kind,
@@ -681,20 +689,36 @@ class TimelineWidget(QWidget):
             return
         super().mouseReleaseEvent(event)
 
+    def _toggle_audio_enabled(self, track: TrackView) -> None:
+        data = track.data
+        if not isinstance(data, AudioTrack):
+            return
+        command = SetAudioEnabledCommand(data.id, data.enabled, not data.enabled)
+        if self.history.execute(command, self.project):
+            self.update()
+            self.project_edited.emit()
+            self.status_message.emit(tr(command.label))
+
+    def _solo_audio_track(self, track: TrackView) -> None:
+        data = track.data
+        if not isinstance(data, AudioTrack):
+            return
+        command = SoloAudioCommand.build(self.project, data)
+        if self.history.execute(command, self.project):
+            self.update()
+            self.project_edited.emit()
+            self.status_message.emit(tr(command.label))
+
     def _toggle_track_flag(self, track: TrackView, field: TrackFlag) -> None:
         data = track.data
+        if not isinstance(data, LyricTrack):
+            return
         old_value = bool(getattr(data, field))
-        if field == "mute" and track.kind == "lyric":
+        if field == "mute":
             label = (
                 "command.hide_lyric_track"
                 if not old_value
                 else "command.show_lyric_track"
-            )
-        elif field == "mute":
-            label = (
-                "command.mute_audio_track"
-                if not old_value
-                else "command.unmute_audio_track"
             )
         else:
             label = "command.solo_track" if not old_value else "command.unsolo_track"
@@ -936,7 +960,16 @@ class TimelineWidget(QWidget):
 
     def _track_flags(self, track: TrackView) -> tuple[bool, bool]:
         data = track.data
-        return bool(getattr(data, "mute", False)), bool(getattr(data, "solo", False))
+        if isinstance(data, AudioTrack):
+            subtree_ids = {item.id for item in self.project.audio_subtree(data)}
+            others = [
+                item for item in self.project.audio_tracks if item.id not in subtree_ids
+            ]
+            soloed = all(
+                item.enabled for item in self.project.audio_subtree(data)
+            ) and not any(item.enabled for item in others)
+            return data.enabled, soloed
+        return bool(data.mute), bool(data.solo)
 
     def _track_button_rects(self, track: TrackView) -> dict[str, QRectF]:
         y = track.y + track.height - TRACK_BUTTON_H - 6
@@ -998,27 +1031,38 @@ class TimelineWidget(QWidget):
             painter.drawRect(QRectF(1, track.y + 1, HEADER_W - 2, track.height - 2))
         painter.setPen(QPen(QColor(TEXT), 1))
         painter.setFont(QFont("Segoe UI", 10))
+        indent = (
+            12 if isinstance(track.data, AudioTrack) and track.data.parent_id else 0
+        )
         painter.drawText(
-            QRectF(14, track.y + 8, HEADER_W - 24, 22),
+            QRectF(14 + indent, track.y + 8, HEADER_W - 24 - indent, 22),
             Qt.AlignmentFlag.AlignVCenter,
             track.name,
         )
         painter.setPen(QPen(QColor(MUTED), 1))
         painter.setFont(QFont("Segoe UI", 8))
-        if track.kind == "audio":
-            subtitle = tr("ui.audio")
+        if isinstance(track.data, AudioTrack):
+            if track.data.is_group:
+                count = len(self.project.audio_children(track.data.id))
+                subtitle = tr("ui.audio_group", count=count)
+            elif track.data.stem_type:
+                subtitle = f"{track.data.stem_type} · {tr('ui.audio')}"
+            else:
+                subtitle = tr("ui.audio")
         else:
             lyric_track = self.project.lyric_tracks[track.index]
             count = f"{len(lyric_track.lines)} {tr('lines')}"
             subtitle = (
                 f"{lyric_track.singer} · {count}" if lyric_track.singer else count
             )
-        painter.drawText(QRectF(14, track.y + 30, HEADER_W - 24, 18), subtitle)
+        painter.drawText(
+            QRectF(14 + indent, track.y + 30, HEADER_W - 24 - indent, 18), subtitle
+        )
 
-        mute, solo = self._track_flags(track)
-        mute_label = "H" if track.kind == "lyric" else "M"
+        enabled, solo = self._track_flags(track)
+        enabled_label = "E" if track.kind == "audio" else "H"
         for name, rect, active in (
-            (mute_label, self._track_button_rects(track)["mute"], mute),
+            (enabled_label, self._track_button_rects(track)["mute"], enabled),
             ("S", self._track_button_rects(track)["solo"], solo),
         ):
             painter.setPen(QPen(QColor(SELECTED if active else LINE_COLOR), 1))
@@ -1027,44 +1071,23 @@ class TimelineWidget(QWidget):
             painter.setPen(QPen(QColor(TEXT if active else MUTED), 1))
             painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, name)
 
-    def _paint_audio_track(self, painter: QPainter, track: TrackView) -> None:
-        self._paint_track_header(painter, track)
-        rect = QRectF(HEADER_W, track.y, self.width() - HEADER_W, track.height)
-        painter.fillRect(rect, QColor(PANEL_ALT))
-        painter.setPen(QPen(QColor(GRID), 1))
-        painter.drawLine(
-            QLineF(
-                HEADER_W, track.y + track.height, self.width(), track.y + track.height
-            )
-        )
-        audio = self.audios.get(str(track.data.id))
-        if audio is None and track.index == 0:
-            audio = self.audio
-        if audio is None:
-            painter.setPen(QPen(QColor(MUTED), 1))
-            painter.setFont(QFont("Segoe UI", 9))
-            painter.drawText(
-                rect, Qt.AlignmentFlag.AlignCenter, tr("ui.no_audio_loaded")
-            )
-            return
-        any_solo = any(item.solo for item in self.project.audio_tracks)
-        muted = getattr(track.data, "mute", False) or (
-            any_solo and not getattr(track.data, "solo", False)
-        )
-        painter.save()
-        if muted:
-            painter.setOpacity(0.35)
-        center = track.y + track.height / 2
-        amplitude = track.height / 2 - 12
-        width = int(self.width() - HEADER_W)
+    def _waveform_lines(
+        self,
+        audio: AudioData,
+        *,
+        center: float,
+        amplitude: float,
+        width: int,
+        offset_ms: float,
+        gain: float = 1.0,
+    ) -> list[QLineF]:
         span = self._span()
         ms_per_px = span / max(width, 1)
         step = 2 if ms_per_px > WAVEFORM_MIN_STEP_MS_PER_PX else 1
-        offset_ms = float(getattr(track.data, "offset_ms", 0.0))
         if ms_per_px <= audio.bucket_ms:
             # 放大到峰值桶以下时直接读原始采样，画出每个像素内的真实 min/max。
             offsets = np.arange(0, width, dtype=np.float64)
-            lines = []
+            lines: list[QLineF] = []
             for offset in offsets:
                 start_ms = self.view_start_ms - offset_ms + offset * ms_per_px
                 first = max(0, int(start_ms / 1000.0 * audio.sample_rate))
@@ -1077,42 +1100,77 @@ class TimelineWidget(QWidget):
                 chunk = audio.samples[first : min(last, len(audio.samples))]
                 if chunk.size == 0:
                     continue
-                low = float(chunk.min())
-                high = float(chunk.max())
+                low = float(chunk.min()) * gain
+                high = float(chunk.max()) * gain
                 x = HEADER_W + offset
                 lines.append(
-                    QLineF(
-                        x,
-                        center - high * amplitude,
-                        x,
-                        center - low * amplitude,
-                    )
+                    QLineF(x, center - high * amplitude, x, center - low * amplitude)
                 )
-        else:
-            offsets = np.arange(0, width, step, dtype=np.float64)
-            times = self.view_start_ms - offset_ms + offsets / max(width, 1) * span
-            # 不要按最近的 peak 直接取样：放大后每个像素会落进同一个 10ms 桶，
-            # 慢慢平移时波形就会一格一格跳。按峰值桶中心线性插值，位移才是连续的。
-            peak_times = (
-                np.arange(len(audio.peaks), dtype=np.float64) + 0.5
-            ) * audio.bucket_ms
-            values = np.interp(
-                times,
-                peak_times,
-                audio.peaks,
-                left=0.0,
-                right=0.0,
-            ).astype(np.float64)
-            xs = HEADER_W + offsets
-            lines = [
-                QLineF(
-                    float(x),
-                    center - value * amplitude,
-                    float(x),
-                    center + value * amplitude,
-                )
-                for x, value in zip(xs, values, strict=True)
-            ]
+            return lines
+        offsets = np.arange(0, width, step, dtype=np.float64)
+        times = self.view_start_ms - offset_ms + offsets / max(width, 1) * span
+        # 不要按最近的 peak 直接取样：放大后每个像素会落进同一个 10ms 桶，
+        # 慢慢平移时波形就会一格一格跳。按峰值桶中心线性插值，位移才是连续的。
+        peak_times = (
+            np.arange(len(audio.peaks), dtype=np.float64) + 0.5
+        ) * audio.bucket_ms
+        values = np.interp(
+            times,
+            peak_times,
+            audio.peaks,
+            left=0.0,
+            right=0.0,
+        ).astype(np.float64)
+        xs = HEADER_W + offsets
+        return [
+            QLineF(
+                float(x),
+                center - value * gain * amplitude,
+                float(x),
+                center + value * gain * amplitude,
+            )
+            for x, value in zip(xs, values, strict=True)
+        ]
+
+    def _paint_audio_track(self, painter: QPainter, track: TrackView) -> None:
+        self._paint_track_header(painter, track)
+        rect = QRectF(HEADER_W, track.y, self.width() - HEADER_W, track.height)
+        painter.fillRect(rect, QColor(PANEL_ALT))
+        painter.setPen(QPen(QColor(GRID), 1))
+        painter.drawLine(
+            QLineF(
+                HEADER_W, track.y + track.height, self.width(), track.y + track.height
+            )
+        )
+        if not isinstance(track.data, AudioTrack):
+            return
+        if track.data.is_group:
+            self._paint_group_waveform(painter, track, rect)
+            return
+        audio = self.audios.get(track.data.id)
+        if audio is None and track.index == 0:
+            audio = self.audio
+        if audio is None:
+            painter.setPen(QPen(QColor(MUTED), 1))
+            painter.setFont(QFont("Segoe UI", 9))
+            painter.drawText(
+                rect, Qt.AlignmentFlag.AlignCenter, tr("ui.no_audio_loaded")
+            )
+            return
+        muted = not self.project.audio_effective_enabled(track.data)
+        painter.save()
+        if muted:
+            painter.setOpacity(0.35)
+        center = track.y + track.height / 2
+        amplitude = track.height / 2 - 12
+        lines = self._waveform_lines(
+            audio,
+            center=center,
+            amplitude=amplitude,
+            width=int(self.width() - HEADER_W),
+            offset_ms=track.data.offset_ms,
+            gain=track.data.gain,
+        )
         painter.setPen(
             QPen(
                 QColor(
@@ -1126,6 +1184,49 @@ class TimelineWidget(QWidget):
         painter.drawLines(lines)
         painter.setPen(QPen(QColor(GRID), 1))
         painter.drawLine(QLineF(HEADER_W, center, self.width(), center))
+        painter.restore()
+
+    def _paint_group_waveform(
+        self, painter: QPainter, track: TrackView, rect: QRectF
+    ) -> None:
+        if not isinstance(track.data, AudioTrack):
+            return
+        children = self.project.audio_children(track.data.id)
+        center = track.y + track.height / 2
+        amplitude = track.height / 2 - 12
+        width = int(self.width() - HEADER_W)
+        loaded = 0
+        painter.save()
+        if not track.data.enabled:
+            painter.setOpacity(0.35)
+        for child in children:
+            if not child.enabled:
+                continue
+            audio = self.audios.get(child.id)
+            if audio is None:
+                continue
+            lines = self._waveform_lines(
+                audio,
+                center=center,
+                amplitude=amplitude,
+                width=width,
+                offset_ms=child.offset_ms,
+                gain=child.gain,
+            )
+            index = self.project.audio_tracks.index(child)
+            color = child.color or default_track_color("audio", index)
+            painter.setPen(QPen(QColor(color), 1))
+            painter.drawLines(lines)
+            loaded += 1
+        if loaded == 0:
+            painter.setPen(QPen(QColor(MUTED), 1))
+            painter.setFont(QFont("Segoe UI", 9))
+            painter.drawText(
+                rect, Qt.AlignmentFlag.AlignCenter, tr("ui.no_audio_loaded")
+            )
+        else:
+            painter.setPen(QPen(QColor(GRID), 1))
+            painter.drawLine(QLineF(HEADER_W, center, self.width(), center))
         painter.restore()
 
     def _paint_lyric_track(self, painter: QPainter, track: TrackView) -> None:

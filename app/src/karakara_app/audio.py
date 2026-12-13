@@ -86,8 +86,6 @@ class PlaybackTrack:
     track_id: str
     audio: AudioData
     gain: float = 1.0
-    mute: bool = False
-    solo: bool = False
     offset_ms: float = 0.0
 
 
@@ -182,7 +180,7 @@ class MultiAudioPlayer:
     """把多条音频轨混成一个输出流。
 
     轨道可以有不同的原生采样率；在加入播放器时统一重采样到主轨采样率。
-    offset/gain/mute/solo 都按轨道在回调里逐块应用。
+    offset/gain 都按轨道在回调里逐块应用。
     """
 
     def __init__(self, device: int | None = None) -> None:
@@ -331,10 +329,7 @@ class MultiAudioPlayer:
             start = self._frame
             end = start + frames
             outdata.fill(0)
-            any_solo = any(track.solo for track in self._tracks.values())
             for track_id, track in self._tracks.items():
-                if track.mute or (any_solo and not track.solo):
-                    continue
                 prepared = self._prepared.get(track_id)
                 if prepared is None:
                     continue

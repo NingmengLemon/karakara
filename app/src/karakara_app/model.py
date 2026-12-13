@@ -17,10 +17,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, Protocol, Self
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 Source = Literal["manual", "aligner", "import"]
 LineField = Literal["start_ms", "end_ms"]
 TrackKind = Literal["audio", "lyric"]
+StemType = Literal["vocals", "drums", "bass", "other"]
 TrackFlag = Literal["mute", "solo"]
 MIN_SPLIT_DURATION_MS = 2.0
 MIN_SPLIT_TEXT_LENGTH = 2
@@ -168,11 +169,16 @@ class AudioTrack:
     sample_rate: int = 0
     offset_ms: float = 0.0
     gain: float = 1.0
-    mute: bool = False
-    solo: bool = False
-    role: str = "mix"
+    enabled: bool = True
+    parent_id: str | None = None
+    is_group: bool = False
+    stem_type: StemType | None = None
     height: float = 110.0
     color: str = ""
+
+    @property
+    def is_leaf(self) -> bool:
+        return not self.is_group
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -183,15 +189,20 @@ class AudioTrack:
             "sample_rate": self.sample_rate,
             "offset_ms": self.offset_ms,
             "gain": self.gain,
-            "mute": self.mute,
-            "solo": self.solo,
-            "role": self.role,
+            "enabled": self.enabled,
+            "parent_id": self.parent_id,
+            "is_group": self.is_group,
+            "stem_type": self.stem_type,
             "height": self.height,
             "color": self.color,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
+        stem_type = data.get("stem_type")
+        if stem_type not in (None, "vocals", "drums", "bass", "other"):
+            stem_type = None
+        parent_id = data.get("parent_id")
         return cls(
             id=str(data.get("id") or new_id("audio")),
             name=str(data.get("name", "Audio")),
@@ -200,9 +211,10 @@ class AudioTrack:
             sample_rate=int(data.get("sample_rate", 0)),
             offset_ms=float(data.get("offset_ms", 0.0)),
             gain=float(data.get("gain", 1.0)),
-            mute=bool(data.get("mute", False)),
-            solo=bool(data.get("solo", False)),
-            role=str(data.get("role", "mix")),
+            enabled=bool(data.get("enabled", True)),
+            parent_id=str(parent_id) if parent_id else None,
+            is_group=bool(data.get("is_group", False)),
+            stem_type=stem_type,
             height=float(data.get("height", 110.0)),
             color=str(data.get("color", "")),
         )
@@ -244,6 +256,70 @@ class Project:
             if track.id == track_id:
                 return track
         return None
+
+    def audio_children(self, track_id: str) -> list[AudioTrack]:
+        return [track for track in self.audio_tracks if track.parent_id == track_id]
+
+    def audio_subtree(self, track: AudioTrack) -> list[AudioTrack]:
+        if not track.is_group:
+            return [track]
+        return [track, *self.audio_children(track.id)]
+
+    def iter_audio_leaves(self) -> list[AudioTrack]:
+        return [track for track in self.audio_tracks if track.is_leaf]
+
+    def audio_effective_enabled(self, track: AudioTrack) -> bool:
+        current = track
+        while True:
+            if not current.enabled:
+                return False
+            if current.parent_id is None:
+                return True
+            parent = self.find_audio_track(current.parent_id)
+            if parent is None:
+                return False
+            current = parent
+
+    def primary_audio_track(self) -> AudioTrack | None:
+        for track in self.audio_tracks:
+            if track.is_leaf and track.path:
+                return track
+        return None
+
+    def validate_audio_tree(self) -> None:
+        """校验 group/子树关系；保存和载入时都不允许悬空或嵌套非法。"""
+        ids = [track.id for track in self.audio_tracks]
+        if len(ids) != len(set(ids)):
+            raise ValueError("音频轨 id 重复")
+        by_id = {track.id: track for track in self.audio_tracks}
+        for track in self.audio_tracks:
+            if track.is_group:
+                if track.parent_id is not None:
+                    raise ValueError(f"group 不能有父轨: {track.id}")
+                if track.path:
+                    raise ValueError(f"group 不能拥有播放文件: {track.id}")
+                if track.stem_type is not None:
+                    raise ValueError(f"group 不能标记 stem 类型: {track.id}")
+                children = self.audio_children(track.id)
+                if not children:
+                    raise ValueError(f"group 没有子轨: {track.id}")
+                group_index = self.audio_tracks.index(track)
+                if (
+                    self.audio_tracks[group_index + 1 : group_index + 1 + len(children)]
+                    != children
+                ):
+                    raise ValueError(f"group 子轨必须紧跟 group: {track.id}")
+                for child in children:
+                    if child.is_group:
+                        raise ValueError(f"group 下不能嵌套 group: {child.id}")
+            elif track.parent_id is not None:
+                parent = by_id.get(track.parent_id)
+                if parent is None:
+                    raise ValueError(f"子轨找不到父轨: {track.id}")
+                if not parent.is_group:
+                    raise ValueError(f"子轨的父轨不是 group: {track.id}")
+                if parent.parent_id is not None:
+                    raise ValueError(f"音频树超过两层: {track.id}")
 
     def find_track_any(
         self, kind: TrackKind, track_id: str
@@ -317,12 +393,17 @@ class Project:
             lyric_tracks=[
                 LyricTrack.from_dict(track) for track in data["lyric_tracks"]
             ],
-        )
+        )._validated()
+
+    def _validated(self) -> Self:
+        self.validate_audio_tree()
+        return self
 
     def save(self, path: str | Path | None = None, *, backup: bool = True) -> Path:
         target = Path(path) if path is not None else self.path
         if target is None:
             raise ValueError("保存工程需要路径")
+        self.validate_audio_tree()
         target = target.resolve()
         target.parent.mkdir(parents=True, exist_ok=True)
         text = json.dumps(self.to_dict(), ensure_ascii=False, indent=2) + "\n"
@@ -638,14 +719,152 @@ class AddAudioTrackCommand:
 class RemoveAudioTrackCommand:
     track: AudioTrack
     index: int
+    removed: list[tuple[int, AudioTrack]] = field(default_factory=list)
     label: str = "command.remove_audio_track"
 
     def apply(self, project: Project) -> None:
-        if self.track in project.audio_tracks:
-            project.audio_tracks.remove(self.track)
+        found = project.find_audio_track(self.track.id)
+        if found is None:
+            return
+        index = project.audio_tracks.index(found)
+        subtree = project.audio_subtree(found)
+        self.removed = [(index + offset, item) for offset, item in enumerate(subtree)]
+        del project.audio_tracks[index : index + len(subtree)]
 
     def undo(self, project: Project) -> None:
-        project.audio_tracks.insert(self.index, self.track)
+        for index, track in sorted(self.removed, key=lambda item: item[0]):
+            project.audio_tracks.insert(index, track)
+
+
+@dataclass
+class SeparateAudioCommand:
+    source_id: str
+    children: list[AudioTrack]
+    label: str = "command.separate_audio"
+    _old_path: str = ""
+    _old_duration: float = 0.0
+    _old_sample_rate: int = 0
+    _old_stem_type: StemType | None = None
+
+    def _source(self, project: Project) -> AudioTrack | None:
+        track = project.find_audio_track(self.source_id)
+        return track if track is not None and track.is_leaf else None
+
+    def apply(self, project: Project) -> None:
+        source = self._source(project)
+        if source is None:
+            return
+        self._old_path = source.path
+        self._old_duration = source.duration_ms
+        self._old_sample_rate = source.sample_rate
+        self._old_stem_type = source.stem_type
+        index = project.audio_tracks.index(source) + 1
+        for offset, child in enumerate(self.children):
+            child.parent_id = source.id
+            child.is_group = False
+            project.audio_tracks.insert(index + offset, child)
+        source.is_group = True
+        source.path = ""
+        source.duration_ms = 0.0
+        source.sample_rate = 0
+        source.stem_type = None
+
+    def undo(self, project: Project) -> None:
+        source = project.find_audio_track(self.source_id)
+        if source is None:
+            return
+        for child in self.children:
+            if child in project.audio_tracks:
+                project.audio_tracks.remove(child)
+            child.parent_id = None
+        source.is_group = False
+        source.path = self._old_path
+        source.duration_ms = self._old_duration
+        source.sample_rate = self._old_sample_rate
+        source.stem_type = self._old_stem_type
+
+
+@dataclass
+class UngroupAudioCommand:
+    group_id: str
+    label: str = "command.ungroup_audio"
+    _group: AudioTrack | None = None
+    _index: int = 0
+    _children: list[AudioTrack] = field(default_factory=list)
+
+    def _group_track(self, project: Project) -> AudioTrack | None:
+        track = project.find_audio_track(self.group_id)
+        return track if track is not None and track.is_group else None
+
+    def apply(self, project: Project) -> None:
+        group = self._group_track(project)
+        if group is None:
+            return
+        self._group = copy.deepcopy(group)
+        self._index = project.audio_tracks.index(group)
+        self._children = copy.deepcopy(project.audio_children(group.id))
+        for child in project.audio_children(group.id):
+            child.parent_id = None
+        project.audio_tracks.pop(self._index)
+
+    def undo(self, project: Project) -> None:
+        if self._group is None:
+            return
+        project.audio_tracks.insert(self._index, self._group)
+        for child in self._children:
+            found = project.find_audio_track(child.id)
+            if found is not None:
+                found.parent_id = self._group.id
+
+
+@dataclass
+class SetAudioEnabledCommand:
+    track_id: str
+    old_value: bool
+    new_value: bool
+    label: str = "command.toggle_audio_enabled"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_value == self.new_value
+
+    def apply(self, project: Project) -> None:
+        track = project.find_audio_track(self.track_id)
+        if track is not None:
+            track.enabled = self.new_value
+
+    def undo(self, project: Project) -> None:
+        track = project.find_audio_track(self.track_id)
+        if track is not None:
+            track.enabled = self.old_value
+
+
+@dataclass
+class SoloAudioCommand:
+    target_id: str
+    old_values: dict[str, bool]
+    new_values: dict[str, bool]
+    label: str = "command.solo_audio_track"
+
+    @classmethod
+    def build(cls, project: Project, target: AudioTrack) -> SoloAudioCommand:
+        old_values = {track.id: track.enabled for track in project.audio_tracks}
+        new_values = dict.fromkeys(old_values, False)
+        for track in project.audio_subtree(target):
+            new_values[track.id] = True
+        return cls(target.id, old_values, new_values)
+
+    def apply(self, project: Project) -> None:
+        for track_id, enabled in self.new_values.items():
+            track = project.find_audio_track(track_id)
+            if track is not None:
+                track.enabled = enabled
+
+    def undo(self, project: Project) -> None:
+        for track_id, enabled in self.old_values.items():
+            track = project.find_audio_track(track_id)
+            if track is not None:
+                track.enabled = enabled
 
 
 @dataclass

@@ -66,7 +66,7 @@ def test_load_audio_can_be_cancelled(tmp_path: Path) -> None:
         load_audio(path, progress=lambda _fraction: False)
 
 
-def test_multi_audio_mixes_gain_mute_and_solo() -> None:
+def test_multi_audio_mixes_gain() -> None:
     left = PlaybackTrack("a", _audio([[0.1, 0.1], [0.2, 0.2]]), gain=1.0)
     right = PlaybackTrack("b", _audio([[0.3, 0.3], [0.4, 0.4]]), gain=0.5)
     player = _ready_player([left, right])
@@ -74,20 +74,6 @@ def test_multi_audio_mixes_gain_mute_and_solo() -> None:
     out = np.zeros((2, 2), dtype=np.float32)
     player._callback(out, 2, None, None)
     assert np.allclose(out, [[0.25, 0.25], [0.4, 0.4]])
-
-    player._frame = 0
-    player._playing = True
-    player._tracks["b"] = PlaybackTrack("b", right.audio, gain=0.5, solo=True)
-    out.fill(0)
-    player._callback(out, 2, None, None)
-    assert np.allclose(out, [[0.15, 0.15], [0.2, 0.2]])
-
-    player._frame = 0
-    player._playing = True
-    player._tracks["b"] = PlaybackTrack("b", right.audio, gain=0.5, mute=True)
-    out.fill(0)
-    player._callback(out, 2, None, None)
-    assert np.allclose(out, [[0.1, 0.1], [0.2, 0.2]])
 
 
 def test_output_device_key_uses_name_and_hostapi() -> None:
