@@ -121,6 +121,8 @@
   "tap.align_needs_unanchored_audio": "整首对齐需要草稿尚未打点，并绑定一条音频轨。",
   "tap.align_no_audio": "请先给歌词轨绑定一条可播放音频轨。",
   "tap.align_line_count_mismatch": "对齐器返回的行数不一致。",
+  "tap.align_line_missing": "对齐器没有为每一行草稿返回起点。",
+  "tap.align_invalid_timing": "对齐器返回了无效的草稿时间。",
   "tap.align_no_changes": "对齐器没有产生新的锚点。",
   "tap.aligning": "正在对齐草稿...",
   "tap.aligned": "草稿已对齐，填入前请检查锚点。",

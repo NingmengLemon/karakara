@@ -278,6 +278,7 @@ def test_draft_to_alignment_lyrics_creates_provisional_lines() -> None:
         duration_ms=4_000.0,
     )
     parsed = list(lyrics)
-    assert [line.text for line in parsed] == ["first", "second"]
-    assert [line.start for line in parsed] == [0, 2_000]
-    assert [line.end for line in parsed] == [2_000, 4_000]
+    assert len(parsed) == 1
+    assert parsed[0].text == "first\nsecond"
+    assert parsed[0].start == 0
+    assert parsed[0].end == 4_000

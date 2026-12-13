@@ -1341,23 +1341,34 @@ class SetDraftAnchorsCommand:
     anchors: list[tuple[str, float | None, float | None]]
     label: str = "command.set_draft_anchors"
 
+    @property
+    def is_noop(self) -> bool:
+        return all(old == new for _line_id, old, new in self.anchors)
+
     def _lines(self, project: Project) -> dict[str, DraftLine]:
         track = project.find_track(self.track_id)
         if track is None or track.draft is None:
             return {}
         return {line.id: line for line in track.draft.lines}
 
-    def apply(self, project: Project) -> None:
+    def _require_lines(self, project: Project) -> dict[str, DraftLine]:
         lines = self._lines(project)
+        missing = [
+            line_id for line_id, _old, _new in self.anchors if line_id not in lines
+        ]
+        if missing:
+            raise ValueError(f"draft line 不存在: {missing}")
+        return lines
+
+    def apply(self, project: Project) -> None:
+        lines = self._require_lines(project)
         for line_id, _old, new in self.anchors:
-            if line_id in lines:
-                lines[line_id].anchor_ms = new
+            lines[line_id].anchor_ms = new
 
     def undo(self, project: Project) -> None:
-        lines = self._lines(project)
+        lines = self._require_lines(project)
         for line_id, old, _new in self.anchors:
-            if line_id in lines:
-                lines[line_id].anchor_ms = old
+            lines[line_id].anchor_ms = old
 
 
 def draft_to_lyric_lines(draft: TextDraft, *, audio_end_ms: float) -> list[LyricLine]:

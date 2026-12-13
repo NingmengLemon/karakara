@@ -927,7 +927,8 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, tr("dialog.open_project"), str(exc))
             return
-        self._close_tap_workspace()
+        if not self._close_tap_workspace():
+            return
         self.project = project
         self.project_path = project.path
         self.history = History()
@@ -1395,8 +1396,12 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr("status.keep_one_lyric_track"))
             return
         index, track = self._active_lyric_track()
-        if self._tap_workspace is not None and self._tap_workspace.track is track:
-            self._close_tap_workspace()
+        if (
+            self._tap_workspace is not None
+            and self._tap_workspace.track is track
+            and not self._close_tap_workspace()
+        ):
+            return
         command = RemoveLyricTrackCommand(track, index)
         if self.history.execute(command, self.project):
             self.timeline.clear_selection()
@@ -2148,11 +2153,15 @@ class MainWindow(QMainWindow):
         new_lines[index] = updated
         self._commit_line_change(track, new_lines, updated.id, "status.edited_line")
 
-    def _close_tap_workspace(self) -> None:
-        if self._tap_workspace is not None:
-            workspace = self._tap_workspace
-            self._tap_workspace = None
-            workspace.close()
+    def _close_tap_workspace(self) -> bool:
+        if self._tap_workspace is None:
+            return True
+        workspace = self._tap_workspace
+        workspace.close()
+        if workspace.isVisible():
+            return False
+        self._tap_workspace = None
+        return True
 
     def _on_tap_workspace_destroyed(self, workspace: object) -> None:
         if self._tap_workspace is workspace:
@@ -2168,8 +2177,12 @@ class MainWindow(QMainWindow):
             )
             if answer != QMessageBox.StandardButton.Yes:
                 return False
-        if self._tap_workspace is not None and self._tap_workspace.track is track:
-            self._close_tap_workspace()
+        if (
+            self._tap_workspace is not None
+            and self._tap_workspace.track is track
+            and not self._close_tap_workspace()
+        ):
+            return False
         track.draft = draft
         self._draft_dirty = True
         self._update_title()
@@ -2186,7 +2199,8 @@ class MainWindow(QMainWindow):
                 self._tap_workspace.raise_()
                 self._tap_workspace.activateWindow()
                 return
-            self._close_tap_workspace()
+            if not self._close_tap_workspace():
+                return
         if track.draft is None:
             track.draft = TextDraft()
         workspace = TapWorkspace(self, track)
@@ -2443,6 +2457,14 @@ class MainWindow(QMainWindow):
                 self,
                 tr("dialog.separation_running"),
                 tr("status.separation_running_close"),
+            )
+            event.ignore()
+            return
+        if self._tap_workspace is not None and self._tap_workspace.has_running_align():
+            QMessageBox.information(
+                self,
+                tr("tap.align"),
+                tr("status.wait_for_alignment"),
             )
             event.ignore()
             return

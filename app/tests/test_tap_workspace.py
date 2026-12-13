@@ -108,19 +108,13 @@ def test_whole_draft_alignment_applies_anchors(qapp: QApplication) -> None:
     result_lyrics = Lyrics()
     result_lyrics.add_line(
         LyricLine(
-            start=1_000,
-            end=2_000,
-            content=BasicLyricLine(
-                [LyricToken(content="first", start=None, end=2_000)]
-            ),
-        )
-    )
-    result_lyrics.add_line(
-        LyricLine(
-            start=2_000,
+            start=0,
             end=3_000,
             content=BasicLyricLine(
-                [LyricToken(content="second", start=None, end=3_000)]
+                [
+                    LyricToken(content="first\n", start=1_000, end=1_000),
+                    LyricToken(content="second", start=2_000, end=3_000),
+                ]
             ),
         )
     )

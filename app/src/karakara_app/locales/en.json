@@ -121,6 +121,8 @@
   "tap.align_needs_unanchored_audio": "Whole-draft alignment needs unanchored lines and a bound audio track.",
   "tap.align_no_audio": "Bind a playable audio track before aligning the draft.",
   "tap.align_line_count_mismatch": "The aligner returned a different number of lines.",
+  "tap.align_line_missing": "The aligner did not return a start time for every draft line.",
+  "tap.align_invalid_timing": "The aligner returned invalid draft timing.",
   "tap.align_no_changes": "The aligner did not produce new anchors.",
   "tap.aligning": "Aligning draft...",
   "tap.aligned": "Draft aligned. Review the anchors before filling.",

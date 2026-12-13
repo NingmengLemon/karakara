@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import math
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
@@ -183,10 +184,14 @@ class TapWorkspace(QDialog):
             hint = ""
         self.fill_hint.setText(hint)
         self.btn_fill.setToolTip(hint)
+        audio = self._audio_track()
         can_align = (
             bool(self.draft.lines)
             and all(line.anchor_ms is None for line in self.draft.lines)
-            and self._audio_track() is not None
+            and audio is not None
+            and audio.is_leaf
+            and bool(audio.path)
+            and audio.duration_ms > 0
         )
         self.btn_align.setEnabled(can_align)
         self.btn_align.setToolTip(
@@ -294,10 +299,16 @@ class TapWorkspace(QDialog):
             return track.duration_ms + track.offset_ms
         return 0.0
 
+    def has_running_align(self) -> bool:
+        return self._align_thread is not None
+
     def _audio_track(self) -> AudioTrack | None:
-        return self.main_window.project.find_audio_track(
+        audio = self.main_window.project.find_audio_track(
             self.track.align_audio_track_id or ""
         )
+        if audio is None or audio.is_group:
+            return None
+        return audio
 
     def align_draft(self) -> None:
         if self._align_thread is not None:
@@ -308,12 +319,14 @@ class TapWorkspace(QDialog):
             )
             return
         audio = self._audio_track()
-        if audio is None or not audio.path:
+        if audio is None or not audio.path or audio.duration_ms <= 0:
             QMessageBox.warning(self, tr("tap.align"), tr("tap.align_no_audio"))
+            return
+        if not self.main_window._confirm_non_vocal_alignment(audio):
             return
         try:
             lyrics = draft_to_alignment_lyrics(
-                self.draft, duration_ms=max(1.0, audio.duration_ms + audio.offset_ms)
+                self.draft, duration_ms=max(1.0, audio.duration_ms)
             )
         except ValueError as exc:
             QMessageBox.warning(self, tr("tap.align"), str(exc))
@@ -321,7 +334,11 @@ class TapWorkspace(QDialog):
         worker = AlignWorker(
             self.main_window._audio_file_path(audio.path),
             lyrics,
-            replace(self.main_window.last_align_settings, only_lines=None),
+            replace(
+                self.main_window.last_align_settings,
+                only_lines=None,
+                trim_line_tail=False,
+            ),
         )
         thread = QThread(self)
         worker.moveToThread(thread)
@@ -335,6 +352,8 @@ class TapWorkspace(QDialog):
         progress.setWindowTitle(tr("tap.align"))
         progress.setWindowModality(Qt.WindowModality.WindowModal)
         progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
         progress.canceled.connect(worker.request_cancel)
         progress.show()
         self._align_worker = worker
@@ -360,21 +379,66 @@ class TapWorkspace(QDialog):
         self._align_progress.setMaximum(total)
         self._align_progress.setValue(int(getattr(event, "current", 0) or 0))
 
+    def _anchors_from_result(self, result) -> list[float]:  # noqa: ANN001
+        parsed = list(result.lyrics)
+        if len(parsed) != 1:
+            raise ValueError(tr("tap.align_line_count_mismatch"))
+        full_text = "\n".join(line.text for line in self.draft.lines)
+        tokens = list(parsed[0].content)
+        joined = "".join(str(token.content) for token in tokens)
+        if joined != full_text:
+            raise ValueError(tr("tap.align_line_count_mismatch"))
+        ranges: list[tuple[int, int, float | None]] = []
+        cursor = 0
+        for token in tokens:
+            content = str(token.content)
+            ranges.append((cursor, cursor + len(content), token.start))
+            cursor += len(content)
+        line_offsets: list[int] = []
+        offset = 0
+        for index, line in enumerate(self.draft.lines):
+            line_offsets.append(offset)
+            offset += len(line.text) + (1 if index + 1 < len(self.draft.lines) else 0)
+        anchors: list[float] = []
+        for offset in line_offsets:
+            found: float | None = None
+            for _start, end, token_start in ranges:
+                if token_start is not None and end > offset:
+                    found = float(token_start)
+                    break
+            if found is None:
+                raise ValueError(tr("tap.align_line_missing"))
+            anchors.append(float(round(found)))
+        if any(not math.isfinite(value) or value < 0 for value in anchors):
+            raise ValueError(tr("tap.align_invalid_timing"))
+        audio = self._audio_track()
+        if (
+            audio is not None
+            and audio.duration_ms > 0
+            and anchors[-1] > audio.duration_ms + 1
+        ):
+            raise ValueError(tr("tap.align_invalid_timing"))
+        if anchors != sorted(set(anchors)):
+            raise ValueError(tr("tap.align_invalid_timing"))
+        return anchors
+
     def _on_align_finished(self, result) -> None:  # noqa: ANN001
-        lines = list(result.lyrics)
-        if len(lines) != len(self.draft.lines):
-            self._on_align_failed(AlignFailure(tr("tap.align_line_count_mismatch")))
+        try:
+            starts = self._anchors_from_result(result)
+        except ValueError as exc:
+            self._on_align_failed(AlignFailure(str(exc)))
             return
         anchors: list[tuple[str, float | None, float | None]] = [
-            (
-                line.id,
-                line.anchor_ms,
-                float(round(float(parsed.start))),
-            )
-            for line, parsed in zip(self.draft.lines, lines, strict=True)
+            (line.id, line.anchor_ms, start)
+            for line, start in zip(self.draft.lines, starts, strict=True)
         ]
-        command = SetDraftAnchorsCommand(self.track.id, anchors)
-        if not self.history.execute(command, self.main_window.project):
+        try:
+            command = SetDraftAnchorsCommand(self.track.id, anchors)
+            changed = self.history.execute(command, self.main_window.project)
+        except ValueError as exc:
+            self._on_align_failed(AlignFailure(str(exc)))
+            return
+        if not changed:
             self._on_align_failed(AlignFailure(tr("tap.align_no_changes")))
             return
         self._mark_dirty()

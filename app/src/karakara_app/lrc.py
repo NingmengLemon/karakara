@@ -404,21 +404,25 @@ def project_to_lyrics(project: Project, *, track_id: str | None = None) -> Lyric
 
 
 def draft_to_alignment_lyrics(draft: TextDraft, *, duration_ms: float) -> Lyrics:
-    """Build provisional timed lines for whole-draft alignment."""
+    """Build one timed line containing the whole draft for alignment.
+
+    The core service aligns one line at a time. Sending the draft as one line makes
+    the aligner see the complete audio and complete text; ``TapWorkspace`` then
+    maps the returned tokens back to draft line boundaries.
+    """
     if not draft.lines:
         return Lyrics()
-    span = max(1.0, duration_ms)
-    step = span / len(draft.lines)
+    end = max(1, round(duration_ms))
+    text = "\n".join(line.text for line in draft.lines)
     lyrics = Lyrics()
-    for index, draft_line in enumerate(draft.lines):
-        start = round(index * step)
-        end = round((index + 1) * step)
-        content = BasicLyricLine(
-            [LyricToken(content=draft_line.text, start=None, end=end)]
+    lyrics.add_line(
+        LyricLine(
+            start=0,
+            end=end,
+            content=BasicLyricLine([LyricToken(content=text, start=None, end=end)]),
+            reference_lines=[],
         )
-        lyrics.add_line(
-            LyricLine(start=start, end=end, content=content, reference_lines=[])
-        )
+    )
     return lyrics
 
 
