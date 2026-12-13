@@ -53,8 +53,9 @@ from karakara_app.lrc import (
     export_lyric_tracks,
     import_into_project,
     lines_from_lyrics,
+    load_text_draft,
     project_to_lyrics,
-    text_to_lines,
+    text_to_draft,
     write_lrc,
 )
 from karakara_app.model import (
@@ -78,6 +79,7 @@ from karakara_app.model import (
     SetWordBoundaryCommand,
     ShiftLineCommand,
     ShiftWordCommand,
+    TextDraft,
     TrackKind,
     UngroupAudioCommand,
     Word,
@@ -93,6 +95,7 @@ from karakara_app.preview import LyricsPreview
 from karakara_app.report_dialog import ReportDialog
 from karakara_app.separate_dialog import SeparateDialog, SeparateSettings
 from karakara_app.separate_worker import SeparateWorker
+from karakara_app.tap_workspace import TapWorkspace
 from karakara_app.theme import (
     ACCENT,
     BG,
@@ -177,6 +180,8 @@ class MainWindow(QMainWindow):
         self._last_separate_settings = SeparateSettings()
         self.last_report: RunReport | None = None
         self._lyrics_dirty = False
+        self._draft_dirty = False
+        self._tap_workspace: TapWorkspace | None = None
         self._action_keys: list[tuple[QAction, str]] = []
         self._language_actions: dict[str, QAction] = {}
         # audio 是派生值，唯一 owner 是 audios + project.audio_tracks。
@@ -316,6 +321,9 @@ class MainWindow(QMainWindow):
         self.action_edit_line = self._action(
             "action.edit_line", shortcut="F3", slot=self.edit_selected_line_text
         )
+        self.action_text_draft = self._action(
+            "action.text_draft", slot=self.open_text_draft
+        )
         self.action_split_line_words = self._action(
             "action.split_line_words",
             shortcut="Ctrl+Alt+W",
@@ -401,6 +409,8 @@ class MainWindow(QMainWindow):
         timing_menu.addAction(self.action_merge_line)
         timing_menu.addAction(self.action_delete_line)
         timing_menu.addAction(self.action_edit_line)
+        timing_menu.addSeparator()
+        timing_menu.addAction(self.action_text_draft)
         word_menu = self.word_menu = timing_menu.addMenu(tr("menu.word"))
         word_menu.addAction(self.action_split_line_words)
         word_menu.addAction(self.action_split_word)
@@ -688,7 +698,7 @@ class MainWindow(QMainWindow):
         self._update_preview()
 
     def _update_title(self) -> None:
-        mask = " *" if self.history.dirty else ""
+        mask = " *" if (self.history.dirty or self._draft_dirty) else ""
         name = self.project_path.name if self.project_path else self.project.title
         self.setWindowTitle(f"{name}{mask} - {APP_NAME}")
 
@@ -882,7 +892,11 @@ class MainWindow(QMainWindow):
         return answer == QMessageBox.StandardButton.Discard
 
     def _confirm_discard(self) -> bool:
-        return True if not self.history.dirty else self._ask_discard()
+        return (
+            True
+            if not (self.history.dirty or self._draft_dirty)
+            else self._ask_discard()
+        )
 
     def _confirm_lyrics_discard(self) -> bool:
         # 加载 LRC 只替换歌词，不丢 audio；只有歌词本身有未保存修改时才值得打断。
@@ -911,6 +925,7 @@ class MainWindow(QMainWindow):
         self.project_path = project.path
         self.history = History()
         self._lyrics_dirty = False
+        self._draft_dirty = False
         self.last_report = None
         self._align_track_id = None
         self.action_report.setEnabled(False)
@@ -1434,6 +1449,15 @@ class MainWindow(QMainWindow):
     def load_lyrics_path(self, path: str | Path) -> None:
         target = Path(path)
         _index, active_track = self._active_lyric_track()
+        if target.suffix.lower() == ".txt":
+            active_track.draft = load_text_draft(target)
+            self._draft_dirty = True
+            self._update_title()
+            self.statusBar().showMessage(
+                tr("status.loaded_draft", count=len(active_track.draft.lines))
+            )
+            self.open_text_draft()
+            return
         track, imported = import_into_project(
             self.project,
             target,
@@ -1531,6 +1555,7 @@ class MainWindow(QMainWindow):
             return False
         self.history.mark_saved()
         self._lyrics_dirty = False
+        self._draft_dirty = False
         self._update_title()
         self.statusBar().showMessage(
             tr("status.saved_file", name=self.project_path.name)
@@ -1552,6 +1577,7 @@ class MainWindow(QMainWindow):
         self.project_path = target
         self.history.mark_saved()
         self._lyrics_dirty = False
+        self._draft_dirty = False
         self._update_title()
         self.statusBar().showMessage(tr("status.saved_file", name=target.name))
         return True
@@ -1941,19 +1967,13 @@ class MainWindow(QMainWindow):
         if not ok or not text.strip():
             return
         _index, track = self._active_lyric_track()
-        start = max(
-            self.timeline.playhead_ms,
-            max((line.end_ms for line in track.lines), default=0.0),
+        track.draft = text_to_draft(text)
+        self._draft_dirty = True
+        self._update_title()
+        self.statusBar().showMessage(
+            tr("status.loaded_draft", count=len(track.draft.lines))
         )
-        added = text_to_lines(text, start_ms=start, source="manual")
-        if not added:
-            return
-        self._commit_line_change(
-            track,
-            [*copy.deepcopy(track.lines), *added],
-            added[0].id,
-            "status.pasted_lyrics",
-        )
+        self.open_text_draft()
 
     def add_line(self) -> None:
         text, ok = QInputDialog.getText(
@@ -2116,6 +2136,27 @@ class MainWindow(QMainWindow):
         updated.source = "manual"
         new_lines[index] = updated
         self._commit_line_change(track, new_lines, updated.id, "status.edited_line")
+
+    def open_text_draft(self) -> None:
+        _index, track = self._active_lyric_track()
+        if self._tap_workspace is not None:
+            if self._tap_workspace.track is track:
+                self._tap_workspace.raise_()
+                self._tap_workspace.activateWindow()
+                return
+            self._tap_workspace.close()
+            self._tap_workspace = None
+        if track.draft is None:
+            track.draft = TextDraft()
+            self._draft_dirty = True
+            self._update_title()
+        workspace = TapWorkspace(self, track)
+        workspace.destroyed.connect(self._on_tap_workspace_destroyed)
+        self._tap_workspace = workspace
+        workspace.show()
+
+    def _on_tap_workspace_destroyed(self) -> None:
+        self._tap_workspace = None
 
     def set_boundary(self, field: Literal["start_ms", "end_ms"]) -> None:
         target = self._selected_target()
@@ -2367,9 +2408,12 @@ class MainWindow(QMainWindow):
             )
             event.ignore()
             return
-        if not self.history.dirty or (
+        if not (self.history.dirty or self._draft_dirty) or (
             not self.project.audio_tracks
-            and not any(track.lines for track in self.project.lyric_tracks)
+            and not any(
+                track.lines or (track.draft and track.draft.lines)
+                for track in self.project.lyric_tracks
+            )
         ):
             self.player.close()
             event.accept()

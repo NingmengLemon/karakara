@@ -31,8 +31,11 @@ LRC、SRT 和 WebVTT，LRC 导出走与 CLI 相同的 `lemony-lrc-parser` 方言
   `Track -> Track Properties...` 可改名称、颜色，歌词轨可改歌手/语言，音频轨可调 gain。
   多条音频轨会在回调里按有效启用状态混成一个输出流；歌词轨的静音/独奏控制显示。
   音频分组可通过 `Track -> Separate Audio...` 创建，子音轨缩进显示在 group 下。
+- `Timing -> Text Draft...` 打开独立粗打窗口：粘贴纯文本、逐行打点、跳转、撤销/重做，
+  全部行有 anchor 后手动填入当前歌词轨或新建歌词轨。纯文本 `.txt` 导入和“粘贴歌词”
+  现在进入 TextDraft，不再生成一秒占位行。
 - `Edit -> Preferences...`（`Ctrl+,`）可调自动翻页锚点、检查器微调步长、右侧编辑余量、
-  最大缩放视窗、词块显示阈值和对齐非已知人声轨前的确认；参数存进 `QSettings`，应用后立即生效。
+  最大缩放视窗、词块显示阈值、对齐非已知人声轨前的确认和粗打快捷键；参数存进 `QSettings`，应用后立即生效。
 - `--lang en|zh`、`KARAKARA_APP_LANG` 或菜单里的 `Language` 选择界面语言；切换立即
   重译菜单、工具栏和检查器，字符串资源在 `app/src/karakara_app/locales/*.json`，缺翻译时回退英文。
 - 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调；无歌词
@@ -71,8 +74,8 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 - 多歌手还没有专门工作流；现在能增删/排序多条歌词轨、绑定歌手/语言/对齐音频、混音多条音频轨和
   加参考音频，但还没有按歌手分离 stem。
 - Demucs 分离已能通过 `Separate Audio...` 生成参考轨；歌词轨绑定和分离后的重新绑定已经可用，
-  TextDraft 和 Tap Workspace 还没做。engine HTTP 模式仍由 engine 内部处理分离/对齐，
-  直接选 stem 的透传还没接。
+  TextDraft 粗打和手动 Fill 已基础可用；整首/缺口对齐和 ghost 预览还没做。engine HTTP 模式
+  仍由 engine 内部处理分离/对齐，直接选 stem 的透传还没接。
 - 打包、安装器、IME/DPI 回归、崩溃恢复。
 
 ## 结构

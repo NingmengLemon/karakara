@@ -21,6 +21,10 @@ class Preferences:
     min_span_ms: float = DEFAULT_MIN_SPAN_MS
     word_lod_ms_per_px: float = DEFAULT_WORD_LOD_MS_PER_PX
     confirm_non_vocal_alignment: bool = True
+    tap_key: str = "Return"
+    tap_back_key: str = "Backspace"
+    tap_fill_key: str = "Ctrl+Return"
+    tap_exit_key: str = "Escape"
 
     @classmethod
     def load(cls, settings: QSettings) -> Preferences:
@@ -65,6 +69,10 @@ class Preferences:
                 "preferences/confirm_non_vocal_alignment",
                 True,
             ),
+            tap_key=_read_str(settings, "preferences/tap_key", "Return"),
+            tap_back_key=_read_str(settings, "preferences/tap_back_key", "Backspace"),
+            tap_fill_key=_read_str(settings, "preferences/tap_fill_key", "Ctrl+Return"),
+            tap_exit_key=_read_str(settings, "preferences/tap_exit_key", "Escape"),
         )
 
     def save(self, settings: QSettings) -> None:
@@ -77,6 +85,10 @@ class Preferences:
             "preferences/confirm_non_vocal_alignment",
             self.confirm_non_vocal_alignment,
         )
+        settings.setValue("preferences/tap_key", self.tap_key)
+        settings.setValue("preferences/tap_back_key", self.tap_back_key)
+        settings.setValue("preferences/tap_fill_key", self.tap_fill_key)
+        settings.setValue("preferences/tap_exit_key", self.tap_exit_key)
 
 
 def _read_float(
@@ -100,4 +112,11 @@ def _read_bool(settings: QSettings, key: str, default: bool) -> bool:
         return value.strip().lower() not in ("0", "false", "no", "off", "")
     if isinstance(value, int):
         return value != 0
+    return default
+
+
+def _read_str(settings: QSettings, key: str, default: str) -> str:
+    value = settings.value(key, default)
+    if isinstance(value, str) and value.strip():
+        return value.strip()
     return default

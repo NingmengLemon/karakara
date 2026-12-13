@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QKeySequenceEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -53,6 +55,14 @@ class PreferencesDialog(QDialog):
         self.confirm_non_vocal = QCheckBox(tr("preferences.confirm_non_vocal"))
         self.confirm_non_vocal.setChecked(current.confirm_non_vocal_alignment)
         layout.addWidget(self.confirm_non_vocal)
+        self.tap_key = QKeySequenceEdit(QKeySequence(current.tap_key))
+        form.addRow(tr("preferences.tap_key"), self.tap_key)
+        self.tap_back_key = QKeySequenceEdit(QKeySequence(current.tap_back_key))
+        form.addRow(tr("preferences.tap_back_key"), self.tap_back_key)
+        self.tap_fill_key = QKeySequenceEdit(QKeySequence(current.tap_fill_key))
+        form.addRow(tr("preferences.tap_fill_key"), self.tap_fill_key)
+        self.tap_exit_key = QKeySequenceEdit(QKeySequence(current.tap_exit_key))
+        form.addRow(tr("preferences.tap_exit_key"), self.tap_exit_key)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -68,6 +78,18 @@ class PreferencesDialog(QDialog):
             min_span_ms=self.min_span.value(),
             word_lod_ms_per_px=self.word_lod.value(),
             confirm_non_vocal_alignment=self.confirm_non_vocal.isChecked(),
+            tap_key=self.tap_key.keySequence().toString(
+                QKeySequence.SequenceFormat.PortableText
+            ),
+            tap_back_key=self.tap_back_key.keySequence().toString(
+                QKeySequence.SequenceFormat.PortableText
+            ),
+            tap_fill_key=self.tap_fill_key.keySequence().toString(
+                QKeySequence.SequenceFormat.PortableText
+            ),
+            tap_exit_key=self.tap_exit_key.keySequence().toString(
+                QKeySequence.SequenceFormat.PortableText
+            ),
         )
 
 

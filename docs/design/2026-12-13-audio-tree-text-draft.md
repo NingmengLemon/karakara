@@ -1,6 +1,6 @@
 # 音频树、分离/对齐与文本暂存区
 
-- 状态：设计稿；音频树 v2、显式 Separator、歌词轨绑定已实现，TextDraft 未实现
+- 状态：设计稿；音频树 v2、显式 Separator、歌词轨绑定、TextDraft 基础已实现
 - 日期：2026-12-13
 - 关联：[产品目标](2026-12-12-product-goal.md)
 - 一句话：把主音轨变成可编组的音频树，把分离和对齐拆成显式动作，并用独立的文本暂存区承接未打点的纯文本。
@@ -340,10 +340,13 @@ dirty = ProjectHistory.dirty or any(DraftHistory.dirty)
 - `Ungroup Audio` 入口。
 - 歌词轨绑定、未绑定时选择音频、分离后的重新绑定和删除音频时的绑定清理。
 - Align 改为直接使用歌词轨绑定的叶子轨，不再隐式分离。
+- TextDraft 持久化、纯文本导入、Tap Workspace、逐行打点、独立 DraftHistory、手动 Fill。
+- 粗打快捷键可在首选项里编辑，且只在 Tap Workspace 聚焦时生效。
 
 未完成：
 
-- TextDraft、Tap Workspace、Fill。
+- 整首/缺口对齐及其预览；ghost 预览。
 - 素材 GC。
 - group 的树感知拖动排序、折叠展开。
 - engine 模式直接使用已分离音频的 API。
+- 分离任务取消和临时目录原子替换。

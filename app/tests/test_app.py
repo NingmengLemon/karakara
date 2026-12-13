@@ -373,7 +373,7 @@ def test_double_click_block_edits_line_text(
     window.close()
 
 
-def test_paste_lyrics_creates_placeholder_lines(
+def test_paste_lyrics_creates_a_draft(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     project = Project.empty("paste")
@@ -387,10 +387,11 @@ def test_paste_lyrics_creates_placeholder_lines(
     window.paste_lyrics()
 
     track = project.lyric_tracks[0]
-    assert [line.text for line in track.lines] == ["first", "second"]
-    assert [line.start_ms for line in track.lines] == [0.0, 1_000.0]
-    assert window.history.can_undo
-    window.history.mark_saved()
+    assert track.lines == []
+    assert track.draft is not None
+    assert [line.text for line in track.draft.lines] == ["first", "second"]
+    assert window._draft_dirty
+    window._draft_dirty = False
     window.close()
 
 

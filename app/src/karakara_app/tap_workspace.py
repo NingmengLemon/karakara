@@ -1,0 +1,328 @@
+"""粗打工作区：TextDraft 的独立、非模态窗口。"""
+
+from __future__ import annotations
+
+import copy
+from typing import TYPE_CHECKING
+
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (
+    QDialog,
+    QHBoxLayout,
+    QInputDialog,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QPushButton,
+    QSlider,
+    QVBoxLayout,
+)
+
+from karakara_app.i18n import tr
+from karakara_app.model import (
+    AddLyricTrackCommand,
+    Command,
+    DraftLine,
+    FillDraftCommand,
+    History,
+    LyricTrack,
+    SetDraftAnchorCommand,
+    SetDraftTextCommand,
+    TextDraft,
+    draft_to_lyric_lines,
+    new_id,
+)
+
+if TYPE_CHECKING:
+    from karakara_app.main_window import MainWindow
+
+
+class TapWorkspace(QDialog):
+    def __init__(self, main_window: MainWindow, track: LyricTrack) -> None:
+        super().__init__(main_window)
+        self.main_window = main_window
+        self.track = track
+        if track.draft is None:
+            track.draft = TextDraft()
+        self.draft = track.draft
+        self.history = History()
+        self._current_row = 0
+        self.setWindowTitle(tr("tap.title", name=track.name))
+        self.setModal(False)
+        self.resize(760, 520)
+        layout = QVBoxLayout(self)
+
+        self.header = QLabel(tr("tap.track", name=track.name))
+        layout.addWidget(self.header)
+        self.lines = QListWidget()
+        self.lines.currentRowChanged.connect(self._row_changed)
+        layout.addWidget(self.lines, 1)
+
+        transport = QHBoxLayout()
+        self.btn_play = QPushButton(tr("action.play"))
+        self.btn_play.clicked.connect(self._toggle_play)
+        self.btn_jump = QPushButton(tr("tap.jump"))
+        self.btn_jump.clicked.connect(self._jump_to_line)
+        transport.addWidget(self.btn_play)
+        transport.addWidget(self.btn_jump)
+        transport.addStretch(1)
+        layout.addLayout(transport)
+
+        self.time_label = QLabel("00:00.000 / 00:00.000")
+        layout.addWidget(self.time_label)
+        self.progress = QSlider(Qt.Orientation.Horizontal)
+        self.progress.sliderReleased.connect(self._seek_from_slider)
+        layout.addWidget(self.progress)
+
+        edit_row = QHBoxLayout()
+        self.btn_tap = QPushButton(tr("tap.tap"))
+        self.btn_tap.clicked.connect(self.tap_current)
+        self.btn_prev = QPushButton(tr("tap.previous"))
+        self.btn_prev.clicked.connect(self.previous_line)
+        self.btn_clear = QPushButton(tr("tap.clear_anchor"))
+        self.btn_clear.clicked.connect(self.clear_anchor)
+        self.btn_text = QPushButton(tr("tap.edit_text"))
+        self.btn_text.clicked.connect(self.edit_text)
+        edit_row.addWidget(self.btn_tap)
+        edit_row.addWidget(self.btn_prev)
+        edit_row.addWidget(self.btn_clear)
+        edit_row.addWidget(self.btn_text)
+        layout.addLayout(edit_row)
+
+        action_row = QHBoxLayout()
+        self.btn_paste = QPushButton(tr("tap.paste"))
+        self.btn_paste.clicked.connect(self.paste_text)
+        self.btn_undo = QPushButton(tr("action.undo"))
+        self.btn_undo.clicked.connect(self.undo_draft)
+        self.btn_redo = QPushButton(tr("action.redo"))
+        self.btn_redo.clicked.connect(self.redo_draft)
+        self.btn_fill = QPushButton(tr("tap.fill"))
+        self.btn_fill.clicked.connect(self.fill_track)
+        action_row.addWidget(self.btn_paste)
+        action_row.addWidget(self.btn_undo)
+        action_row.addWidget(self.btn_redo)
+        action_row.addStretch(1)
+        action_row.addWidget(self.btn_fill)
+        layout.addLayout(action_row)
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(50)
+        self._timer.timeout.connect(self._tick)
+        self._timer.start()
+        self._shortcuts: list[QShortcut] = []
+        self._install_shortcuts()
+        self._reload()
+
+    def _install_shortcuts(self) -> None:
+        prefs = self.main_window.preferences
+        bindings = (
+            (prefs.tap_key, self.tap_current),
+            (prefs.tap_back_key, self.previous_line),
+            (prefs.tap_fill_key, self.fill_track),
+            (prefs.tap_exit_key, self.close),
+        )
+        for text, callback in bindings:
+            shortcut = QShortcut(QKeySequence(text), self)
+            shortcut.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(callback)
+            self._shortcuts.append(shortcut)
+
+    def _reload(self) -> None:
+        self.lines.blockSignals(True)
+        self.lines.clear()
+        for line in self.draft.lines:
+            anchor = (
+                f"[{line.anchor_ms / 1000:.3f}]"
+                if line.anchor_ms is not None
+                else "[    ]"
+            )
+            item = QListWidgetItem(f"{anchor} {line.text}")
+            item.setData(Qt.ItemDataRole.UserRole, line.id)
+            self.lines.addItem(item)
+        self.lines.blockSignals(False)
+        if self.draft.lines:
+            self._current_row = max(
+                0, min(self._current_row, len(self.draft.lines) - 1)
+            )
+            self.lines.setCurrentRow(self._current_row)
+        self.btn_fill.setEnabled(
+            bool(self.draft.lines)
+            and all(line.anchor_ms is not None for line in self.draft.lines)
+        )
+
+    def _row_changed(self, row: int) -> None:
+        if row >= 0:
+            self._current_row = row
+
+    def _current_line(self) -> DraftLine | None:
+        if 0 <= self._current_row < len(self.draft.lines):
+            return self.draft.lines[self._current_row]
+        return None
+
+    def _mark_dirty(self) -> None:
+        self.main_window._draft_dirty = True
+        self.main_window._update_title()
+        self._reload()
+
+    def _execute(self, command: Command) -> bool:
+        if self.history.execute(command, self.main_window.project):
+            self._mark_dirty()
+            return True
+        return False
+
+    def tap_current(self) -> None:
+        line = self._current_line()
+        if line is None:
+            return
+        anchor = self.main_window.timeline.playhead_ms
+        self._execute(
+            SetDraftAnchorCommand(self.track.id, line.id, line.anchor_ms, anchor)
+        )
+        if self._current_row + 1 < len(self.draft.lines):
+            self.lines.setCurrentRow(self._current_row + 1)
+
+    def previous_line(self) -> None:
+        if self._current_row > 0:
+            self.lines.setCurrentRow(self._current_row - 1)
+
+    def clear_anchor(self) -> None:
+        line = self._current_line()
+        if line is not None:
+            self._execute(
+                SetDraftAnchorCommand(self.track.id, line.id, line.anchor_ms, None)
+            )
+
+    def edit_text(self) -> None:
+        line = self._current_line()
+        if line is None:
+            return
+        text, accepted = QInputDialog.getText(
+            self, tr("tap.edit_text"), tr("tap.text_prompt"), text=line.text
+        )
+        if accepted and text != line.text:
+            self._execute(SetDraftTextCommand(self.track.id, line.id, line.text, text))
+
+    def paste_text(self) -> None:
+        text, accepted = QInputDialog.getMultiLineText(
+            self, tr("tap.paste"), tr("tap.paste_prompt")
+        )
+        if not accepted:
+            return
+        lines = [
+            DraftLine(new_id("draft"), value.strip())
+            for value in text.splitlines()
+            if value.strip()
+        ]
+        self.draft.lines = lines
+        self.draft.detached = False
+        self.history = History()
+        self._current_row = 0
+        self._mark_dirty()
+
+    def undo_draft(self) -> None:
+        if self.history.undo(self.main_window.project):
+            self._mark_dirty()
+
+    def redo_draft(self) -> None:
+        if self.history.redo(self.main_window.project):
+            self._mark_dirty()
+
+    def _audio_end_ms(self) -> float:
+        track = self.main_window.project.find_audio_track(
+            self.track.align_audio_track_id or ""
+        )
+        if track is not None and track.duration_ms > 0:
+            return track.duration_ms + track.offset_ms
+        return self.main_window.project.duration_ms()
+
+    def fill_track(self) -> None:
+        try:
+            new_lines = draft_to_lyric_lines(
+                self.draft, audio_end_ms=self._audio_end_ms()
+            )
+        except ValueError as exc:
+            QMessageBox.warning(self, tr("tap.fill"), str(exc))
+            return
+        if not new_lines:
+            return
+        mode = "replace"
+        if self.track.lines:
+            box = QMessageBox(self)
+            box.setWindowTitle(tr("tap.fill"))
+            box.setText(tr("tap.fill_existing"))
+            replace_button = box.addButton(
+                tr("tap.replace"), QMessageBox.ButtonRole.AcceptRole
+            )
+            new_button = box.addButton(
+                tr("tap.new_track"), QMessageBox.ButtonRole.ActionRole
+            )
+            box.addButton(QMessageBox.StandardButton.Cancel)
+            box.exec()
+            if box.clickedButton() is replace_button:
+                mode = "replace"
+            elif box.clickedButton() is new_button:
+                mode = "new"
+            else:
+                return
+        index = self.main_window.project.lyric_tracks.index(self.track)
+        if mode == "new":
+            new_track = LyricTrack(
+                id=new_id("track"),
+                name=f"{self.track.name} ({tr('tap.new_track_suffix')})",
+                language=self.track.language,
+                singer=self.track.singer,
+                height=self.track.height,
+                color=self.track.color,
+                align_audio_track_id=self.track.align_audio_track_id,
+            )
+            if not self.main_window.history.execute(
+                AddLyricTrackCommand(new_track, index + 1), self.main_window.project
+            ):
+                return
+            target = new_track
+        else:
+            target = self.track
+        command = FillDraftCommand(target.id, copy.deepcopy(target.lines), new_lines)
+        if not self.main_window.history.execute(command, self.main_window.project):
+            return
+        self.draft.detached = True
+        self.main_window._draft_dirty = True
+        self.main_window.timeline.refresh()
+        self.main_window.timeline.select_track(
+            "lyric", self.main_window.project.lyric_tracks.index(target)
+        )
+        self.main_window._project_edited()
+        self.main_window.statusBar().showMessage(tr("tap.filled", name=target.name))
+        self._reload()
+
+    def _toggle_play(self) -> None:
+        self.main_window.toggle_play()
+
+    def _jump_to_line(self) -> None:
+        line = self._current_line()
+        if line is not None and line.anchor_ms is not None:
+            self.main_window.seek(line.anchor_ms)
+
+    def _seek_from_slider(self) -> None:
+        self.main_window.seek(float(self.progress.value()))
+
+    def _tick(self) -> None:
+        duration = max(1, int(self.main_window.project.duration_ms()))
+        position = int(self.main_window.player.position_ms())
+        self.progress.setRange(0, duration)
+        if not self.progress.isSliderDown():
+            self.progress.setValue(position)
+        self.time_label.setText(f"{_format_ms(position)} / {_format_ms(duration)}")
+        self.btn_play.setText(
+            tr("action.pause")
+            if self.main_window.player.is_playing
+            else tr("action.play")
+        )
+
+
+def _format_ms(value: float) -> str:
+    minutes = int(value // 60_000)
+    seconds = (value % 60_000) / 1000.0
+    return f"{minutes:02d}:{seconds:06.3f}"

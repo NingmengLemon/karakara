@@ -114,6 +114,48 @@ class LyricLine:
 
 
 @dataclass
+class DraftLine:
+    id: str
+    text: str
+    anchor_ms: float | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "text": self.text,
+            "anchor_ms": self.anchor_ms,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        anchor = data.get("anchor_ms")
+        return cls(
+            id=str(data.get("id") or new_id("draft")),
+            text=str(data.get("text", "")),
+            anchor_ms=float(anchor) if anchor is not None else None,
+        )
+
+
+@dataclass
+class TextDraft:
+    lines: list[DraftLine] = field(default_factory=list)
+    detached: bool = False
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "lines": [line.to_dict() for line in self.lines],
+            "detached": self.detached,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Self:
+        return cls(
+            lines=[DraftLine.from_dict(line) for line in data.get("lines", [])],
+            detached=bool(data.get("detached", False)),
+        )
+
+
+@dataclass
 class LyricTrack:
     id: str
     name: str
@@ -125,6 +167,7 @@ class LyricTrack:
     height: float = 180.0
     color: str = ""
     align_audio_track_id: str | None = None
+    draft: TextDraft | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -137,12 +180,14 @@ class LyricTrack:
             "height": self.height,
             "color": self.color,
             "align_audio_track_id": self.align_audio_track_id,
+            "draft": self.draft.to_dict() if self.draft is not None else None,
             "lines": [line.to_dict() for line in self.lines],
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> Self:
         raw_binding = data.get("align_audio_track_id")
+        raw_draft = data.get("draft")
         track = cls(
             id=str(data.get("id") or new_id("track")),
             name=str(data.get("name", "Lyrics")),
@@ -154,6 +199,9 @@ class LyricTrack:
             height=float(data.get("height", 180.0)),
             color=str(data.get("color", "")),
             align_audio_track_id=str(raw_binding) if raw_binding else None,
+            draft=TextDraft.from_dict(raw_draft)
+            if isinstance(raw_draft, dict)
+            else None,
         )
         sort_track_lines(track)
         return track
@@ -328,13 +376,19 @@ class Project:
     def validate_audio_references(self) -> None:
         for lyric in self.lyric_tracks:
             binding = lyric.align_audio_track_id
-            if binding is None:
-                continue
-            audio = self.find_audio_track(binding)
-            if audio is None:
-                raise ValueError(f"歌词轨 {lyric.id} 绑定不存在的音频轨: {binding}")
-            if audio.is_group:
-                raise ValueError(f"歌词轨不能绑定音频 group: {binding}")
+            if binding is not None:
+                audio = self.find_audio_track(binding)
+                if audio is None:
+                    raise ValueError(f"歌词轨 {lyric.id} 绑定不存在的音频轨: {binding}")
+                if audio.is_group:
+                    raise ValueError(f"歌词轨不能绑定音频 group: {binding}")
+            if lyric.draft is not None:
+                ids = [line.id for line in lyric.draft.lines]
+                if len(ids) != len(set(ids)):
+                    raise ValueError(f"歌词轨 {lyric.id} 的 draft line id 重复")
+                for line in lyric.draft.lines:
+                    if line.anchor_ms is not None and line.anchor_ms < 0:
+                        raise ValueError(f"draft line anchor 不能为负数: {line.id}")
 
     def find_track_any(
         self, kind: TrackKind, track_id: str
@@ -1189,6 +1243,120 @@ class ShiftWordCommand:
         if found is not None:
             found[1].start_ms = self.old_start_ms
             found[1].end_ms = self.old_end_ms
+
+
+@dataclass
+class FillDraftCommand:
+    track_id: str
+    old_lines: list[LyricLine]
+    new_lines: list[LyricLine]
+    label: str = "command.fill_draft"
+
+    def apply(self, project: Project) -> None:
+        track = project.find_track(self.track_id)
+        if track is not None:
+            track.lines = copy.deepcopy(self.new_lines)
+            sort_track_lines(track)
+
+    def undo(self, project: Project) -> None:
+        track = project.find_track(self.track_id)
+        if track is not None:
+            track.lines = copy.deepcopy(self.old_lines)
+            sort_track_lines(track)
+
+
+@dataclass
+class SetDraftTextCommand:
+    track_id: str
+    line_id: str
+    old_text: str
+    new_text: str
+    label: str = "command.edit_draft_text"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_text == self.new_text
+
+    def _line(self, project: Project) -> DraftLine | None:
+        track = project.find_track(self.track_id)
+        if track is None or track.draft is None:
+            return None
+        return next(
+            (line for line in track.draft.lines if line.id == self.line_id), None
+        )
+
+    def apply(self, project: Project) -> None:
+        line = self._line(project)
+        if line is not None:
+            line.text = self.new_text
+
+    def undo(self, project: Project) -> None:
+        line = self._line(project)
+        if line is not None:
+            line.text = self.old_text
+
+
+@dataclass
+class SetDraftAnchorCommand:
+    track_id: str
+    line_id: str
+    old_anchor_ms: float | None
+    new_anchor_ms: float | None
+    label: str = "command.set_draft_anchor"
+
+    @property
+    def is_noop(self) -> bool:
+        return self.old_anchor_ms == self.new_anchor_ms
+
+    def _line(self, project: Project) -> DraftLine | None:
+        track = project.find_track(self.track_id)
+        if track is None or track.draft is None:
+            return None
+        return next(
+            (line for line in track.draft.lines if line.id == self.line_id), None
+        )
+
+    def apply(self, project: Project) -> None:
+        line = self._line(project)
+        if line is not None:
+            line.anchor_ms = self.new_anchor_ms
+
+    def undo(self, project: Project) -> None:
+        line = self._line(project)
+        if line is not None:
+            line.anchor_ms = self.old_anchor_ms
+
+
+def draft_to_lyric_lines(draft: TextDraft, *, audio_end_ms: float) -> list[LyricLine]:
+    if not draft.lines:
+        return []
+    anchors: list[float] = []
+    for line in draft.lines:
+        if line.anchor_ms is None:
+            raise ValueError("draft 还有未打点的行")
+        anchors.append(line.anchor_ms)
+    if len(set(anchors)) != len(anchors):
+        raise ValueError("draft 有两个相同的 anchor")
+    if anchors != sorted(anchors):
+        raise ValueError("draft anchor 顺序与文本行顺序不一致")
+    result: list[LyricLine] = []
+    for index, line in enumerate(draft.lines):
+        start = float(line.anchor_ms or 0.0)
+        end = (
+            float(draft.lines[index + 1].anchor_ms or 0.0)
+            if index + 1 < len(draft.lines)
+            else max(start + 1.0, audio_end_ms)
+        )
+        result.append(
+            LyricLine(
+                id=line.id,
+                text=line.text,
+                start_ms=start,
+                end_ms=max(start + 1.0, end),
+                source="manual",
+            )
+        )
+    return result
 
 
 @dataclass

@@ -9,6 +9,8 @@ from karakara_app.model import (
     AddAudioTrackCommand,
     AddLyricTrackCommand,
     AudioTrack,
+    DraftLine,
+    FillDraftCommand,
     History,
     LyricLine,
     LyricTrack,
@@ -29,8 +31,10 @@ from karakara_app.model import (
     ShiftLineCommand,
     ShiftWordCommand,
     SoloAudioCommand,
+    TextDraft,
     UngroupAudioCommand,
     Word,
+    draft_to_lyric_lines,
     merge_words,
     new_id,
     split_line_into_words,
@@ -354,6 +358,46 @@ def test_audio_tree_rejects_orphan_and_nested_group() -> None:
     ]
     with pytest.raises(ValueError, match="嵌套"):
         project.validate_audio_tree()
+
+
+def test_text_draft_roundtrip_and_fill() -> None:
+    project = Project.empty("draft")
+    lyric = project.ensure_lyric_track()
+    draft = TextDraft(
+        lines=[
+            DraftLine("a", "first", 1_000.0),
+            DraftLine("b", "second", 3_000.0),
+        ]
+    )
+    lyric.draft = draft
+    loaded = Project.from_dict(project.to_dict())
+    assert loaded.lyric_tracks[0].draft is not None
+    assert [line.anchor_ms for line in loaded.lyric_tracks[0].draft.lines] == [
+        1_000.0,
+        3_000.0,
+    ]
+    lines = draft_to_lyric_lines(draft, audio_end_ms=5_000.0)
+    history = History()
+    command = FillDraftCommand(lyric.id, [], lines)
+    assert history.execute(command, project)
+    assert [line.start_ms for line in lyric.lines] == [1_000.0, 3_000.0]
+    history.undo(project)
+    assert lyric.lines == []
+
+
+def test_text_draft_rejects_missing_or_duplicate_anchors() -> None:
+    draft = TextDraft(
+        lines=[
+            DraftLine("a", "first", None),
+            DraftLine("b", "second", 3_000.0),
+        ]
+    )
+    with pytest.raises(ValueError, match="未打点"):
+        draft_to_lyric_lines(draft, audio_end_ms=5_000.0)
+
+    draft.lines[0].anchor_ms = 3_000.0
+    with pytest.raises(ValueError, match="相同"):
+        draft_to_lyric_lines(draft, audio_end_ms=5_000.0)
 
 
 def test_lyric_audio_binding_roundtrip_and_validation(tmp_path: Path) -> None:

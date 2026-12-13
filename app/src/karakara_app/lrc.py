@@ -23,15 +23,17 @@ from lemony_lrc_parser import (
     parse_webvtt,
 )
 
-from karakara_app.model import LyricLine as AppLine
 from karakara_app.model import (
+    DraftLine,
     LyricTrack,
     Project,
     Source,
+    TextDraft,
     Word,
     new_id,
     sort_track_lines,
 )
+from karakara_app.model import LyricLine as AppLine
 
 _ENCODINGS = ("utf-8-sig", "gb18030", "cp932")
 _CANDIDATE_ENCODINGS = ["utf_8", "gb18030", "cp932"]
@@ -147,32 +149,23 @@ def _normalise_imported_words(
     return merged, effective_end
 
 
-def text_to_lines(
-    text: str,
-    *,
-    start_ms: float = 0.0,
-    source: Source = "import",
-) -> list[AppLine]:
-    """把纯文本按非空行建成带占位时间的歌词行。
+def text_to_draft(text: str) -> TextDraft:
+    """把纯文本按非空行建成 TextDraft，不创建任何时间。"""
+    return TextDraft(
+        lines=[
+            DraftLine(id=new_id("draft"), text=line)
+            for line in (value.strip() for value in text.splitlines())
+            if line
+        ]
+    )
 
-    纯文本没有时间信息；先用连续的一秒占位，后续由用户在时间轴上重打。
-    """
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    return [
-        AppLine(
-            id=new_id("line"),
-            text=line,
-            start_ms=start_ms + index * PLACEHOLDER_LINE_MS,
-            end_ms=start_ms + (index + 1) * PLACEHOLDER_LINE_MS,
-            end_explicit=True,
-            source=source,
-        )
-        for index, line in enumerate(lines)
-    ]
+
+def load_text_draft(path: str | Path) -> TextDraft:
+    return text_to_draft(_read_text(Path(path)))
 
 
 def import_lyrics(path: str | Path) -> LyricsImport:
-    """按扩展名导入 LRC、SRT、WebVTT 或纯文本。"""
+    """按扩展名导入 LRC、SRT 或 WebVTT；纯文本应走 TextDraft。"""
     source = Path(path)
     text = _read_text(source)
     suffix = source.suffix.lower()
@@ -181,9 +174,7 @@ def import_lyrics(path: str | Path) -> LyricsImport:
     elif suffix == ".vtt":
         lyrics = parse_webvtt(text)
     elif suffix == ".txt":
-        imported = LyricsImport(lines=text_to_lines(text))
-        imported.warnings.append("纯文本没有时间信息，已使用连续一秒的占位时间")
-        return imported
+        raise ValueError("纯文本没有时间标签，请使用 TextDraft 导入")
     else:
         lyrics = loads(text)
     parsed = list(lyrics)
