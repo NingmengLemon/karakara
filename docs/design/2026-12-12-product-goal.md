@@ -2,7 +2,7 @@
 
 - 状态：设计稿；app 骨架已落地，完整产品未实现
 - 日期：2026-12-12
-- 关联：结构拆分见 [2026-12-08-engine-app-refactor.md](2026-12-08-engine-app-refactor.md)；当前行为见 [../current/pipeline.md](../current/pipeline.md)、[../current/aligner.md](../current/aligner.md)、[../current/limits.md](../current/limits.md)
+- 关联：结构拆分见 [2026-12-08-engine-app-refactor.md](2026-12-08-engine-app-refactor.md)；音频树与文本暂存区见 [2026-12-13-audio-tree-text-draft.md](2026-12-13-audio-tree-text-draft.md)；当前行为见 [../current/pipeline.md](../current/pipeline.md)、[../current/aligner.md](../current/aligner.md)、[../current/limits.md](../current/limits.md)
 - 一句话：把 karakara 做成以多轨时间轴为核心的歌词打轴工作站，产出完善的逐字歌词；aligner 是可选加速器，手动打轴是一等路径。
 
 ## 1. 目标
@@ -289,18 +289,9 @@ CLI 只保留「音频 + 行级 LRC -> 逐字 LRC」：`align`（单文件）、
 - 实现前先调研 Python 生态里可用的 TTML/AMLL parser；没有合适依赖时再评估自己写的最小解析/序列化层。
 - 导出到 LRC 时必须提示有损，并提供“下次不再提示”的复选框；用户确认后仍然允许导出。
 
-### 16.4 Demucs 参考轨与 aligner 输入
+### 16.4 音频树与文本暂存区
 
-当前参考音频轨只用于显示和播放，不参与对齐；aligner 每次都在内部临时分离人声，用户无法复用已经分离好的结果。
+分离后的主音轨、stem 参考轨、歌词轨绑定、Separator 与 aligner 的分工、未打点纯文本
+的暂存和缺口对齐，已经单独整理成设计稿：[音频树、分离/对齐与文本暂存区](2026-12-13-audio-tree-text-draft.md)。
 
-后续要做成两段能力：
-
-- 提供“分离人声为参考轨”的入口，把 Demucs 输出保存成真正的音频轨，而不是临时文件。
-- Align 对话框允许选择一条参考音频轨作为 vocals 输入，跳过本次分离；core 的
-  `KaraokeService.align(..., vocals=...)` 已经支持这个能力，缺的是 app 侧的轨选择和
-  AlignWorker 透传。
-
-### 16.5 首选项
-
-时间轴的可调参数不应散落成常量。自动翻页锚点、微调步长、右侧编辑余量、最大缩放视窗和
-词块显示阈值统一放进 `Edit -> Preferences...`，持久化到 `QSettings`。
+代码尚未实现。产品目标里保留这一条作为入口，具体约束以设计稿为准。
