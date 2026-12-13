@@ -30,6 +30,10 @@ def test_tap_workspace_tap_and_fill(
     workspace.tap_current()
 
     assert [line.anchor_ms for line in workspace.draft.lines] == [100, 500]
+    assert window.timeline.draft_preview_lines == [
+        (100.0, 500.0, "one"),
+        (500.0, 1000.0, "two"),
+    ]
     workspace.fill_track()
 
     track = project.lyric_tracks[0]

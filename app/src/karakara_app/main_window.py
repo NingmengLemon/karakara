@@ -2155,6 +2155,14 @@ class MainWindow(QMainWindow):
         new_lines[index] = updated
         self._commit_line_change(track, new_lines, updated.id, "status.edited_line")
 
+    def set_draft_preview(
+        self, track_id: str | None, lines: list[tuple[float, float, str]]
+    ) -> None:
+        self.timeline.set_draft_preview(track_id, lines)
+
+    def clear_draft_preview(self) -> None:
+        self.timeline.set_draft_preview(None, [])
+
     def _close_tap_workspace(self) -> bool:
         if self._tap_workspace is None:
             return True

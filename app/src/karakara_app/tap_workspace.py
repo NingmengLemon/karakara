@@ -190,6 +190,7 @@ class TapWorkspace(QDialog):
             hint = ""
         self.fill_hint.setText(hint)
         self.btn_fill.setToolTip(hint)
+        self._update_preview()
         audio = self._audio_track()
         all_unanchored = all(line.anchor_ms is None for line in self.draft.lines)
         can_align = (
@@ -208,6 +209,25 @@ class TapWorkspace(QDialog):
     def _row_changed(self, row: int) -> None:
         if row >= 0:
             self._current_row = row
+
+    def _update_preview(self) -> None:
+        preview: list[tuple[float, float, str]] = []
+        end_audio = self._audio_end_ms() or self.main_window.project.duration_ms()
+        for index, line in enumerate(self.draft.lines):
+            if line.anchor_ms is None:
+                continue
+            start = float(line.anchor_ms)
+            next_anchor = next(
+                (
+                    candidate.anchor_ms
+                    for candidate in self.draft.lines[index + 1 :]
+                    if candidate.anchor_ms is not None
+                ),
+                None,
+            )
+            end = max(start + 1.0, float(next_anchor or end_audio or start + 1.0))
+            preview.append((start, end, line.text))
+        self.main_window.set_draft_preview(self.track.id, preview)
 
     def _current_line(self) -> DraftLine | None:
         if 0 <= self._current_row < len(self.draft.lines):
@@ -772,6 +792,7 @@ class TapWorkspace(QDialog):
             event.ignore()
             return
         self._timer.stop()
+        self.main_window.clear_draft_preview()
         super().closeEvent(event)
 
 

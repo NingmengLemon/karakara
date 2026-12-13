@@ -171,6 +171,8 @@ class TimelineWidget(QWidget):
         self._track_resize: _TrackResize | None = None
         self._playhead_drag = False
         self._solo_audio_id: str | None = None
+        self.draft_preview_track_id: str | None = None
+        self.draft_preview_lines: list[tuple[float, float, str]] = []
         self.active_track: tuple[TrackKind, int] | None = None
         self.active_track_id: str | None = None
         self.setMinimumHeight(360)
@@ -205,6 +207,13 @@ class TimelineWidget(QWidget):
     @property
     def tracks(self) -> list[TrackView]:
         return list(self._tracks)
+
+    def set_draft_preview(
+        self, track_id: str | None, lines: list[tuple[float, float, str]]
+    ) -> None:
+        self.draft_preview_track_id = track_id
+        self.draft_preview_lines = list(lines)
+        self.update()
 
     def set_project(self, project: Project) -> None:
         self.project = project
@@ -1300,6 +1309,26 @@ class TimelineWidget(QWidget):
                             Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                             word.text,
                         )
+        if lyric_track.id == self.draft_preview_track_id:
+            painter.setBrush(QColor(track.color))
+            painter.setOpacity(0.18)
+            painter.setPen(QPen(QColor(track.color), 1, Qt.PenStyle.DashLine))
+            for start_ms, end_ms, text in self.draft_preview_lines:
+                if end_ms < self.view_start_ms or start_ms > self.view_end_ms:
+                    continue
+                x1 = self.ms_to_x(start_ms)
+                x2 = max(self.ms_to_x(end_ms), x1 + 1)
+                block = QRectF(x1, track.y + 12, x2 - x1, track.height - 24)
+                painter.drawRoundedRect(block, 3, 3)
+                if x2 - x1 > LINE_LABEL_MIN_WIDTH_PX:
+                    painter.setPen(QPen(QColor(TEXT), 1))
+                    painter.setFont(QFont("Segoe UI", 9))
+                    painter.drawText(
+                        block.adjusted(5, 0, -5, 0),
+                        int(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft),
+                        text,
+                    )
+                    painter.setPen(QPen(QColor(track.color), 1, Qt.PenStyle.DashLine))
         painter.restore()
 
     def _paint_playhead(self, painter: QPainter) -> None:
