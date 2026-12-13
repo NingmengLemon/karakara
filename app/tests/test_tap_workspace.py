@@ -236,7 +236,7 @@ def test_gap_alignment_applies_only_target_lines(qapp: QApplication) -> None:
         result.add_line(LyricLine(start=0, end=10_000, content=content))
         return result
 
-    opening = DraftGapSpec((lines[0],), ("a",), 0.0, 3_000.0)
+    opening = DraftGapSpec((lines[0],), ("a",), 0.0, 3_000.0, clamp_first=True)
     ending = DraftGapSpec(tuple(lines[1:]), ("c", "d"), 3_000.0, 10_000.0)
     workspace._on_gap_finished(
         [
@@ -248,11 +248,30 @@ def test_gap_alignment_applies_only_target_lines(qapp: QApplication) -> None:
         ]
     )
 
-    assert lines[0].anchor_ms == 500.0
+    assert lines[0].anchor_ms == 0.0
     assert lines[1].anchor_ms == 3_000.0
     assert lines[2].anchor_ms == 5_000.0
     assert lines[3].anchor_ms == 7_000.0
     workspace.history.undo(project)
     assert [line.anchor_ms for line in lines] == [None, 3_000.0, None, None]
+    window._draft_dirty = False
+    window.close()
+
+
+def test_rejecting_workspace_clears_ghost_preview(qapp: QApplication) -> None:
+    project = Project.empty("tap-preview-close")
+    window = MainWindow(project)
+    window.open_text_draft()
+    workspace = window._tap_workspace
+    assert isinstance(workspace, TapWorkspace)
+    workspace.draft.lines = [DraftLine("a", "one", 100)]
+    workspace._reload()
+    assert window.timeline.draft_preview_lines
+
+    workspace.reject()
+    qapp.processEvents()
+
+    assert window.timeline.draft_preview_track_id is None
+    assert window.timeline.draft_preview_lines == []
     window._draft_dirty = False
     window.close()

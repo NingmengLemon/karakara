@@ -345,6 +345,7 @@ dirty = ProjectHistory.dirty or any(DraftHistory.dirty)
 - 有 anchor 时的开头/中间/结尾缺口对齐；所有缺口成功后才一次性写 DraftHistory。
 - draft anchor 在主时间轴上的非持久 ghost 预览。
 - 整首草稿对齐目前只在进程内模式下开放；配置了 Engine URL 时会明确拒绝。
+- 缺口对齐同样只在进程内模式下开放。
 - 粗打快捷键可在首选项里编辑，且只在 Tap Workspace 聚焦时生效。
 
 未完成：

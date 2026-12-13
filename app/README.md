@@ -75,7 +75,7 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 - 多歌手还没有专门工作流；现在能增删/排序多条歌词轨、绑定歌手/语言/对齐音频、混音多条音频轨和
   加参考音频，但还没有按歌手分离 stem。
 - Demucs 分离已能通过 `Separate Audio...` 生成参考轨；歌词轨绑定和分离后的重新绑定已经可用，
-  TextDraft 粗打、整首/缺口对齐、ghost 预览和手动 Fill 已基础可用；整首草稿对齐目前只走
+  TextDraft 粗打、整首/缺口对齐、ghost 预览和手动 Fill 已基础可用；草稿对齐（整首/缺口）目前只走
   进程内对齐。engine HTTP 模式仍由 engine 内部处理分离/对齐，直接选 stem 的透传还没接。
 - 打包、安装器、IME/DPI 回归、崩溃恢复。
 

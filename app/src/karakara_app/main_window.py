@@ -182,6 +182,7 @@ class MainWindow(QMainWindow):
         self._lyrics_dirty = False
         self._draft_dirty = False
         self._tap_workspace: TapWorkspace | None = None
+        self._shutting_down = False
         self._action_keys: list[tuple[QAction, str]] = []
         self._language_actions: dict[str, QAction] = {}
         # audio 是派生值，唯一 owner 是 audios + project.audio_tracks。
@@ -2171,11 +2172,16 @@ class MainWindow(QMainWindow):
         if workspace.isVisible():
             return False
         self._tap_workspace = None
+        self.clear_draft_preview()
         return True
 
     def _on_tap_workspace_destroyed(self, workspace: object) -> None:
+        if self._shutting_down:
+            return
         if self._tap_workspace is workspace:
             self._tap_workspace = None
+            if self.isVisible():
+                self.clear_draft_preview()
 
     def _replace_draft(self, track: LyricTrack, draft: TextDraft) -> bool:
         if track.draft is not None and track.draft.lines:
@@ -2485,6 +2491,7 @@ class MainWindow(QMainWindow):
                 for track in self.project.lyric_tracks
             )
         ):
+            self._shutting_down = True
             self.player.close()
             event.accept()
             return
@@ -2498,11 +2505,13 @@ class MainWindow(QMainWindow):
         )
         if answer == QMessageBox.StandardButton.Save:
             if self.save_project():
+                self._shutting_down = True
                 self.player.close()
                 event.accept()
             else:
                 event.ignore()
         elif answer == QMessageBox.StandardButton.Discard:
+            self._shutting_down = True
             self.player.close()
             event.accept()
         else:

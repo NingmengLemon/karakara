@@ -25,6 +25,7 @@ class DraftGapSpec:
     target_ids: tuple[str, ...]
     left_ms: float
     right_ms: float
+    clamp_first: bool = False
 
 
 @dataclass(frozen=True)

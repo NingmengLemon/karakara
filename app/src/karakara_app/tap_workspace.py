@@ -67,6 +67,7 @@ class TapWorkspace(QDialog):
         self._gap_progress: QProgressDialog | None = None
         self._current_row = 0
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.finished.connect(self._clear_preview)
         self.setWindowTitle(tr("tap.title", name=track.name))
         self.setModal(False)
         self.resize(760, 520)
@@ -326,6 +327,9 @@ class TapWorkspace(QDialog):
             return track.duration_ms + track.offset_ms
         return 0.0
 
+    def _clear_preview(self, _result: int = 0) -> None:
+        self.main_window.clear_draft_preview()
+
     def refresh_binding(self) -> None:
         self._reload()
 
@@ -361,6 +365,7 @@ class TapWorkspace(QDialog):
                     tuple(line.id for line in lines[:first]),
                     timeline_start,
                     float(lines[first].anchor_ms or 0.0),
+                    clamp_first=True,
                 )
             )
         for left_index, right_index in pairwise(anchored):
@@ -534,6 +539,8 @@ class TapWorkspace(QDialog):
                     line.id: start
                     for line, start in zip(aligned.spec.lines, starts, strict=True)
                 }
+                if aligned.spec.clamp_first and aligned.spec.target_ids:
+                    by_id[aligned.spec.target_ids[0]] = aligned.spec.left_ms
                 for target_id in aligned.spec.target_ids:
                     line = next(
                         (item for item in self.draft.lines if item.id == target_id),
@@ -549,6 +556,20 @@ class TapWorkspace(QDialog):
             self._on_gap_failed(AlignFailure(str(exc)))
             return
         try:
+            candidate = {line.id: line.anchor_ms for line in self.draft.lines}
+            for line_id, _old, new in changes:
+                candidate[line_id] = new
+            values = [value for value in candidate.values() if value is not None]
+            if len(values) != len(set(values)) or values != sorted(values):
+                raise ValueError(tr("tap.align_invalid_timing"))
+            audio = self._audio_track()
+            if (
+                audio is not None
+                and audio.duration_ms > 0
+                and values
+                and values[-1] > audio.duration_ms + audio.offset_ms + 1
+            ):
+                raise ValueError(tr("tap.align_invalid_timing"))
             command = SetDraftAnchorsCommand(self.track.id, changes)
             changed = self.history.execute(command, self.main_window.project)
         except ValueError as exc:
