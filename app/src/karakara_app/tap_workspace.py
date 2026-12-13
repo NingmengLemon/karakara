@@ -5,8 +5,10 @@ from __future__ import annotations
 import copy
 import math
 from dataclasses import replace
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
+from lemony_lrc_parser import Lyrics
 from PySide6.QtCore import Qt, QThread, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
@@ -24,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from karakara_app.align_worker import AlignFailure, AlignWorker
+from karakara_app.draft_gap_worker import DraftGapAligned, DraftGapSpec, DraftGapWorker
 from karakara_app.i18n import tr
 from karakara_app.lrc import draft_to_alignment_lyrics
 from karakara_app.model import (
@@ -57,8 +60,11 @@ class TapWorkspace(QDialog):
         self.history = History()
         self._local_dirty = False
         self._align_thread: QThread | None = None
-        self._align_worker: AlignWorker | None = None
+        self._align_worker: AlignWorker | DraftGapWorker | None = None
         self._align_progress: QProgressDialog | None = None
+        self._gap_thread: QThread | None = None
+        self._gap_worker: DraftGapWorker | None = None
+        self._gap_progress: QProgressDialog | None = None
         self._current_row = 0
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(tr("tap.title", name=track.name))
@@ -185,9 +191,10 @@ class TapWorkspace(QDialog):
         self.fill_hint.setText(hint)
         self.btn_fill.setToolTip(hint)
         audio = self._audio_track()
+        all_unanchored = all(line.anchor_ms is None for line in self.draft.lines)
         can_align = (
             bool(self.draft.lines)
-            and all(line.anchor_ms is None for line in self.draft.lines)
+            and (all_unanchored or bool(self._gap_specs()))
             and audio is not None
             and audio.is_leaf
             and bool(audio.path)
@@ -303,7 +310,7 @@ class TapWorkspace(QDialog):
         self._reload()
 
     def has_running_align(self) -> bool:
-        return self._align_thread is not None
+        return self._align_thread is not None or self._gap_thread is not None
 
     def _audio_track(self) -> AudioTrack | None:
         audio = self.main_window.project.find_audio_track(
@@ -313,8 +320,55 @@ class TapWorkspace(QDialog):
             return None
         return audio
 
+    def _gap_specs(self) -> list[DraftGapSpec]:
+        audio = self._audio_track()
+        if audio is None or audio.duration_ms <= 0:
+            return []
+        timeline_start = max(0.0, audio.offset_ms)
+        timeline_end = audio.offset_ms + audio.duration_ms
+        lines = self.draft.lines
+        anchored = [
+            index for index, line in enumerate(lines) if line.anchor_ms is not None
+        ]
+        if not anchored:
+            return []
+        specs: list[DraftGapSpec] = []
+        first = anchored[0]
+        if first > 0:
+            specs.append(
+                DraftGapSpec(
+                    tuple(lines[:first]),
+                    tuple(line.id for line in lines[:first]),
+                    timeline_start,
+                    float(lines[first].anchor_ms or 0.0),
+                )
+            )
+        for left_index, right_index in pairwise(anchored):
+            if right_index > left_index + 1:
+                chunk = lines[left_index:right_index]
+                specs.append(
+                    DraftGapSpec(
+                        tuple(chunk),
+                        tuple(line.id for line in chunk[1:]),
+                        float(lines[left_index].anchor_ms or 0.0),
+                        float(lines[right_index].anchor_ms or 0.0),
+                    )
+                )
+        last = anchored[-1]
+        if last + 1 < len(lines):
+            chunk = lines[last:]
+            specs.append(
+                DraftGapSpec(
+                    tuple(chunk),
+                    tuple(line.id for line in chunk[1:]),
+                    float(lines[last].anchor_ms or 0.0),
+                    timeline_end,
+                )
+            )
+        return specs
+
     def align_draft(self) -> None:
-        if self._align_thread is not None:
+        if self._align_thread is not None or self._gap_thread is not None:
             return
         if not self.btn_align.isEnabled():
             QMessageBox.information(
@@ -332,6 +386,16 @@ class TapWorkspace(QDialog):
             return
         if not self.main_window._confirm_non_vocal_alignment(audio):
             return
+        if all(line.anchor_ms is None for line in self.draft.lines):
+            self._start_whole_align(audio)
+            return
+        specs = self._gap_specs()
+        if not specs:
+            QMessageBox.information(self, tr("tap.align"), tr("tap.align_no_gaps"))
+            return
+        self._start_gap_align(audio, specs)
+
+    def _start_whole_align(self, audio: AudioTrack) -> None:
         try:
             lyrics = draft_to_alignment_lyrics(
                 self.draft, duration_ms=max(1.0, audio.duration_ms)
@@ -381,6 +445,121 @@ class TapWorkspace(QDialog):
         thread.finished.connect(thread.deleteLater)
         thread.start()
 
+    def _start_gap_align(self, audio: AudioTrack, specs: list[DraftGapSpec]) -> None:
+        worker = DraftGapWorker(
+            self.main_window._audio_file_path(audio.path),
+            specs,
+            audio.offset_ms,
+            replace(
+                self.main_window.last_align_settings,
+                only_lines=None,
+                trim_line_tail=False,
+                offset_ms=0.0,
+            ),
+        )
+        thread = QThread(self)
+        worker.moveToThread(thread)
+        progress = QProgressDialog(
+            tr("tap.gap_aligning"),
+            tr("action.cancel"),
+            0,
+            len(specs),
+            self,
+        )
+        progress.setWindowTitle(tr("tap.align"))
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(0)
+        progress.setAutoClose(False)
+        progress.setAutoReset(False)
+        progress.canceled.connect(worker.request_cancel)
+        progress.show()
+        self._gap_worker = worker
+        self._gap_thread = thread
+        self._gap_progress = progress
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_gap_progress)
+        worker.finished.connect(self._on_gap_finished)
+        worker.failed.connect(self._on_gap_failed)
+        worker.cancelled.connect(self._on_gap_cancelled)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        worker.cancelled.connect(thread.quit)
+        thread.finished.connect(self._on_gap_thread_finished)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.start()
+
+    def _on_gap_progress(self, event) -> None:  # noqa: ANN001
+        if self._gap_progress is None:
+            return
+        total = max(1, int(getattr(event, "total", 0)))
+        self._gap_progress.setMaximum(total)
+        self._gap_progress.setValue(int(getattr(event, "current", 0) or 0))
+
+    def _on_gap_finished(self, results: object) -> None:
+        if not isinstance(results, list):
+            self._on_gap_failed(AlignFailure(tr("tap.align_line_count_mismatch")))
+            return
+        audio = self._audio_track()
+        offset_ms = audio.offset_ms if audio is not None else 0.0
+        changes: list[tuple[str, float | None, float | None]] = []
+        try:
+            for aligned in results:
+                if not isinstance(aligned, DraftGapAligned):
+                    raise ValueError(tr("tap.align_line_count_mismatch"))
+                starts = self._anchors_for_lines(
+                    aligned.lyrics, list(aligned.spec.lines), offset_ms
+                )
+                by_id = {
+                    line.id: start
+                    for line, start in zip(aligned.spec.lines, starts, strict=True)
+                }
+                for target_id in aligned.spec.target_ids:
+                    line = next(
+                        (item for item in self.draft.lines if item.id == target_id),
+                        None,
+                    )
+                    if line is None:
+                        raise ValueError(tr("tap.align_line_missing"))
+                    start = by_id.get(target_id)
+                    if start is None:
+                        raise ValueError(tr("tap.align_line_missing"))
+                    changes.append((line.id, line.anchor_ms, start))
+        except ValueError as exc:
+            self._on_gap_failed(AlignFailure(str(exc)))
+            return
+        try:
+            command = SetDraftAnchorsCommand(self.track.id, changes)
+            changed = self.history.execute(command, self.main_window.project)
+        except ValueError as exc:
+            self._on_gap_failed(AlignFailure(str(exc)))
+            return
+        if not changed:
+            self._on_gap_failed(AlignFailure(tr("tap.align_no_changes")))
+            return
+        self._mark_dirty()
+        self.main_window.statusBar().showMessage(tr("tap.gap_aligned"))
+
+    def _on_gap_failed(self, failure: AlignFailure) -> None:
+        self._close_gap_progress()
+        QMessageBox.warning(self, tr("tap.align"), failure.message)
+
+    def _on_gap_cancelled(self, message: str) -> None:
+        self._close_gap_progress()
+        self.main_window.statusBar().showMessage(
+            tr("status.alignment_cancelled", message=message)
+        )
+
+    def _close_gap_progress(self) -> None:
+        if self._gap_progress is not None:
+            self._gap_progress.close()
+            self._gap_progress = None
+
+    def _on_gap_thread_finished(self) -> None:
+        self._close_gap_progress()
+        self._gap_worker = None
+        self._gap_thread = None
+
     def _on_align_progress(self, event) -> None:  # noqa: ANN001
         if self._align_progress is None:
             return
@@ -388,35 +567,31 @@ class TapWorkspace(QDialog):
         self._align_progress.setMaximum(total)
         self._align_progress.setValue(int(getattr(event, "current", 0) or 0))
 
-    def _anchors_from_result(self, result) -> list[float]:  # noqa: ANN001
-        parsed = list(result.lyrics)
+    def _anchors_for_lines(
+        self, lyrics: Lyrics, lines: list, offset_ms: float
+    ) -> list[float]:
+        parsed = list(lyrics)
         if len(parsed) != 1:
             raise ValueError(tr("tap.align_line_count_mismatch"))
-        full_text = "\n".join(line.text for line in self.draft.lines)
+        full_text = "\n".join(line.text for line in lines)
         tokens = list(parsed[0].content)
         joined = "".join(str(token.content) for token in tokens)
         if joined != full_text:
             raise ValueError(tr("tap.align_line_count_mismatch"))
-        ranges: list[tuple[int, int, float | None]] = []
+        token_starts: list[tuple[int, float]] = []
         cursor = 0
         for token in tokens:
             content = str(token.content)
-            ranges.append((cursor, cursor + len(content), token.start))
+            if token.start is not None:
+                token_starts.append((cursor, float(token.start)))
             cursor += len(content)
         line_offsets: list[int] = []
         offset = 0
-        for index, line in enumerate(self.draft.lines):
+        for index, line in enumerate(lines):
             line_offsets.append(offset)
-            offset += len(line.text) + (1 if index + 1 < len(self.draft.lines) else 0)
-        token_starts = [
-            (text_start, float(token_start))
-            for text_start, _end, token_start in ranges
-            if token_start is not None
-        ]
-        audio = self._audio_track()
-        offset_ms = audio.offset_ms if audio is not None else 0.0
+            offset += len(line.text) + (1 if index + 1 < len(lines) else 0)
         anchors: list[float] = []
-        for index, offset in enumerate(line_offsets):
+        for index, line_offset in enumerate(line_offsets):
             line_end = (
                 line_offsets[index + 1]
                 if index + 1 < len(line_offsets)
@@ -426,22 +601,29 @@ class TapWorkspace(QDialog):
                 (
                     start
                     for text_start, start in token_starts
-                    if offset <= text_start < line_end
+                    if line_offset <= text_start < line_end
                 ),
                 None,
             )
             if found is None:
                 raise ValueError(tr("tap.align_line_missing"))
-            anchors.append(float(round(found + offset_ms)))
-        if any(not math.isfinite(value) or value < 0 for value in anchors):
+            value = float(round(found + offset_ms))
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(tr("tap.align_invalid_timing"))
+            anchors.append(value)
+        if anchors != sorted(set(anchors)):
             raise ValueError(tr("tap.align_invalid_timing"))
+        return anchors
+
+    def _anchors_from_result(self, result) -> list[float]:  # noqa: ANN001
+        audio = self._audio_track()
+        offset_ms = audio.offset_ms if audio is not None else 0.0
+        anchors = self._anchors_for_lines(result.lyrics, self.draft.lines, offset_ms)
         if (
             audio is not None
             and audio.duration_ms > 0
             and anchors[-1] > audio.duration_ms + audio.offset_ms + 1
         ):
-            raise ValueError(tr("tap.align_invalid_timing"))
-        if anchors != sorted(set(anchors)):
             raise ValueError(tr("tap.align_invalid_timing"))
         return anchors
 
@@ -583,7 +765,7 @@ class TapWorkspace(QDialog):
         )
 
     def closeEvent(self, event) -> None:  # noqa: ANN001
-        if self._align_thread is not None:
+        if self._align_thread is not None or self._gap_thread is not None:
             QMessageBox.information(
                 self, tr("tap.align"), tr("status.wait_for_alignment")
             )

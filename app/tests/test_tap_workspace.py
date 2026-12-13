@@ -3,8 +3,9 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from karakara_app.draft_gap_worker import DraftGapAligned, DraftGapSpec
 from karakara_app.main_window import MainWindow
-from karakara_app.model import DraftLine, Project, TextDraft
+from karakara_app.model import AudioTrack, DraftLine, Project, TextDraft, new_id
 from karakara_app.tap_workspace import TapWorkspace
 from PySide6.QtWidgets import QApplication, QInputDialog
 
@@ -159,5 +160,95 @@ def test_partial_alignment_does_not_use_tail_gap_as_anchor(
     )
     with pytest.raises(ValueError, match=r"start time|每一行"):
         workspace._anchors_from_result(SimpleNamespace(lyrics=lyrics))
+    window._draft_dirty = False
+    window.close()
+
+
+def test_gap_specs_split_opening_middle_and_ending(qapp: QApplication) -> None:
+    project = Project.empty("tap-gaps")
+    audio = AudioTrack(
+        id=new_id("audio"), name="song", path="song.wav", duration_ms=10_000
+    )
+    project.audio_tracks = [audio]
+    track = project.ensure_lyric_track()
+    track.align_audio_track_id = audio.id
+    window = MainWindow(project)
+    window.open_text_draft()
+    workspace = window._tap_workspace
+    assert isinstance(workspace, TapWorkspace)
+    workspace.draft.lines = [
+        DraftLine("a", "opening"),
+        DraftLine("b", "anchor1", 3_000),
+        DraftLine("c", "middle"),
+        DraftLine("d", "ending"),
+    ]
+    workspace.draft.lines[1].anchor_ms = 3_000.0
+    workspace._reload()
+
+    specs = workspace._gap_specs()
+    assert [(spec.target_ids, spec.left_ms, spec.right_ms) for spec in specs] == [
+        (("a",), 0.0, 3_000.0),
+        (("c", "d"), 3_000.0, 10_000.0),
+    ]
+    window._draft_dirty = False
+    window.close()
+
+
+def test_gap_alignment_applies_only_target_lines(qapp: QApplication) -> None:
+    project = Project.empty("tap-gap-result")
+    audio = AudioTrack(
+        id=new_id("audio"), name="song", path="song.wav", duration_ms=10_000
+    )
+    project.audio_tracks = [audio]
+    track = project.ensure_lyric_track()
+    track.align_audio_track_id = audio.id
+    window = MainWindow(project)
+    window.open_text_draft()
+    workspace = window._tap_workspace
+    assert isinstance(workspace, TapWorkspace)
+    lines = [
+        DraftLine("a", "opening"),
+        DraftLine("b", "anchor", 3_000),
+        DraftLine("c", "middle"),
+        DraftLine("d", "ending"),
+    ]
+    lines[1].anchor_ms = 3_000.0
+    workspace.draft.lines = lines
+    workspace._reload()
+    from lemony_lrc_parser import BasicLyricLine, LyricLine, Lyrics, LyricToken
+
+    def lyrics(texts: list[tuple[str, int]]) -> Lyrics:
+        content = BasicLyricLine(
+            [
+                LyricToken(
+                    content=text + ("\n" if index + 1 < len(texts) else ""),
+                    start=start,
+                    end=None,
+                )
+                for index, (text, start) in enumerate(texts)
+            ]
+        )
+        result = Lyrics()
+        result.add_line(LyricLine(start=0, end=10_000, content=content))
+        return result
+
+    opening = DraftGapSpec((lines[0],), ("a",), 0.0, 3_000.0)
+    ending = DraftGapSpec(tuple(lines[1:]), ("c", "d"), 3_000.0, 10_000.0)
+    workspace._on_gap_finished(
+        [
+            DraftGapAligned(opening, lyrics([("opening", 500)])),
+            DraftGapAligned(
+                ending,
+                lyrics([("anchor", 3_000), ("middle", 5_000), ("ending", 7_000)]),
+            ),
+        ]
+    )
+
+    assert lines[0].anchor_ms == 500.0
+    assert lines[1].anchor_ms == 3_000.0
+    assert lines[2].anchor_ms == 5_000.0
+    assert lines[3].anchor_ms == 7_000.0
+    workspace.history.undo(project)
+    assert [line.anchor_ms for line in lines] == [None, 3_000.0, None, None]
     window._draft_dirty = False
     window.close()

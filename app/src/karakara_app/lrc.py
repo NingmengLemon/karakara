@@ -403,27 +403,35 @@ def project_to_lyrics(project: Project, *, track_id: str | None = None) -> Lyric
     return lyrics
 
 
-def draft_to_alignment_lyrics(draft: TextDraft, *, duration_ms: float) -> Lyrics:
-    """Build one timed line containing the whole draft for alignment.
-
-    The core service aligns one line at a time. Sending the draft as one line makes
-    the aligner see the complete audio and complete text; ``TapWorkspace`` then
-    maps the returned tokens back to draft line boundaries.
-    """
-    if not draft.lines:
+def draft_lines_to_alignment_lyrics(
+    lines: list[DraftLine],
+    *,
+    start_ms: float,
+    end_ms: float,
+) -> Lyrics:
+    """Build one timed line containing a draft segment for alignment."""
+    if not lines:
         return Lyrics()
-    end = max(1, round(duration_ms))
-    text = "\n".join(line.text for line in draft.lines)
+    start = max(0, round(start_ms))
+    end = max(start + 1, round(end_ms))
+    text = "\n".join(line.text for line in lines)
     lyrics = Lyrics()
     lyrics.add_line(
         LyricLine(
-            start=0,
+            start=start,
             end=end,
             content=BasicLyricLine([LyricToken(content=text, start=None, end=end)]),
             reference_lines=[],
         )
     )
     return lyrics
+
+
+def draft_to_alignment_lyrics(draft: TextDraft, *, duration_ms: float) -> Lyrics:
+    """Build one timed line containing the whole draft for alignment."""
+    return draft_lines_to_alignment_lyrics(
+        draft.lines, start_ms=0.0, end_ms=max(1.0, duration_ms)
+    )
 
 
 def serialize_lrc(project: Project, *, track_id: str | None = None) -> str:
