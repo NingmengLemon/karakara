@@ -2176,12 +2176,8 @@ class MainWindow(QMainWindow):
         return True
 
     def _on_tap_workspace_destroyed(self, workspace: object) -> None:
-        if self._shutting_down:
-            return
         if self._tap_workspace is workspace:
             self._tap_workspace = None
-            if self.isVisible():
-                self.clear_draft_preview()
 
     def _replace_draft(self, track: LyricTrack, draft: TextDraft) -> bool:
         if track.draft is not None and track.draft.lines:
