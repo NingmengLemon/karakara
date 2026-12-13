@@ -9,7 +9,6 @@ from karakara_core.backends import (
     ALIGNER_BACKENDS,
     DEFAULT_ALIGNER_BACKEND,
     DEFAULT_SEPARATOR_BACKEND,
-    SEPARATOR_BACKENDS,
     resolve_aligner_url,
     resolve_granularity,
 )
@@ -98,6 +97,8 @@ class AlignDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         initial = settings or AlignSettings()
+        self._initial_separator_backend = initial.separator_backend
+        self._initial_separator_model = initial.separator_model
         self.setWindowTitle(tr("align.title"))
         self.setMinimumWidth(420)
         layout = QVBoxLayout(self)
@@ -127,19 +128,6 @@ class AlignDialog(QDialog):
         self.language.addItems(LANGUAGES)
         self.language.setCurrentText(initial.aligner_language)
         form.addRow(tr("align.language"), self.language)
-
-        self.separator_backend = QComboBox()
-        for name, backend in SEPARATOR_BACKENDS.items():
-            self.separator_backend.addItem(name)
-            self.separator_backend.setItemData(
-                self.separator_backend.count() - 1, backend.description, 3
-            )
-        self.separator_backend.setCurrentText(initial.separator_backend)
-        form.addRow(tr("align.separator_backend"), self.separator_backend)
-
-        self.separator_model = QLineEdit(initial.separator_model)
-        self.separator_model.setPlaceholderText("UVR_Demucs_Model_1")
-        form.addRow(tr("align.separator_model"), self.separator_model)
 
         self.offset = QDoubleSpinBox()
         self.offset.setRange(-30_000, 30_000)
@@ -183,8 +171,8 @@ class AlignDialog(QDialog):
             aligner_backend=self.aligner_backend.currentText(),
             aligner_url=self.aligner_url.text(),
             aligner_language=self.language.currentText(),
-            separator_backend=self.separator_backend.currentText(),
-            separator_model=self.separator_model.text(),
+            separator_backend=self._initial_separator_backend,
+            separator_model=self._initial_separator_model,
             offset_ms=self.offset.value(),
             min_vocal_activity=self.min_activity.value(),
             existing_byword_policy=self.policy.currentText(),

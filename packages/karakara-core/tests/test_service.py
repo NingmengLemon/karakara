@@ -133,6 +133,24 @@ def _service(
 # --------------------------------------------------------------------------
 
 
+def test_service_can_use_supplied_vocals_without_a_separator(tmp_path: Path) -> None:
+    vocals = np.ones((2, 100), dtype=np.float32) * 0.1
+    vocals_path = tmp_path / "vocals.wav"
+    sf.write(str(vocals_path), vocals.T, TEST_SAMPLE_RATE, subtype="FLOAT")
+    aligner = FakeAligner(lambda text: _words((text, 0, 100)))
+    service = KaraokeService(aligner=aligner, separator=None)
+
+    result = service.align(
+        vocals_path,
+        Lyrics.loads("[00:00.00]A\n"),
+        options=_options(),
+        vocals=vocals_path,
+    )
+
+    assert result.report.counts.aligned == 1
+    assert aligner.received_texts == ["A"]
+
+
 def test_unsafe_separator_model_is_rejected_before_separation() -> None:
     audio = np.ones((2, 10), dtype=np.float32)
     service, aligner, separator = _service(audio, lambda _text: [])

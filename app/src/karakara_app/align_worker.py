@@ -7,11 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from karakara_core.aligner import HttpAligner
-from karakara_core.backends import build_separator
 from karakara_core.cancel import Cancellation
 from karakara_core.errors import Cancelled, NoWordTimingError
 from karakara_core.reports import ProgressEvent, RunReport
-from karakara_core.separator import SubprocessStemSeparator
 from karakara_core.service import KaraokeService
 from karakara_core.utils.lrc import SERIALIZE
 from lemony_lrc_parser import Lyrics
@@ -65,24 +63,19 @@ class AlignWorker(QObject):
 
     def _run_in_process(self) -> None:
         aligner: HttpAligner | None = None
-        separator: SubprocessStemSeparator | None = None
         try:
             aligner = HttpAligner(
                 base_url=self.settings.resolved_aligner_url(),
                 timeout=120.0,
             )
-            separator = build_separator(
-                self.settings.separator_backend,
-                model=self.settings.separator_model or None,
-                request_timeout=900.0,
-            )
-            service = KaraokeService(aligner=aligner, separator=separator)
+            service = KaraokeService(aligner=aligner, separator=None)
             result = service.align(
                 self.audio_path,
                 self.lyrics,
                 options=self.settings.to_options(),
                 progress=self.progress.emit,
                 cancel=self.cancel,
+                vocals=self.audio_path,
             )
             self.finished.emit(result)
         except Cancelled as exc:
@@ -96,8 +89,6 @@ class AlignWorker(QObject):
                 AlignFailure(f"{type(exc).__name__}: {exc}", detail=type(exc).__name__)
             )
         finally:
-            if separator is not None:
-                separator.close()
             if aligner is not None:
                 aligner.close()
 

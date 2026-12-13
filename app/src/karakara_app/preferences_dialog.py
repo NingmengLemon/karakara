@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
@@ -49,6 +50,9 @@ class PreferencesDialog(QDialog):
         form.addRow(tr("preferences.word_lod"), self.word_lod)
 
         layout.addLayout(form)
+        self.confirm_non_vocal = QCheckBox(tr("preferences.confirm_non_vocal"))
+        self.confirm_non_vocal.setChecked(current.confirm_non_vocal_alignment)
+        layout.addWidget(self.confirm_non_vocal)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
@@ -63,6 +67,7 @@ class PreferencesDialog(QDialog):
             view_tail_ms=self.view_tail.value() * 1000.0,
             min_span_ms=self.min_span.value(),
             word_lod_ms_per_px=self.word_lod.value(),
+            confirm_non_vocal_alignment=self.confirm_non_vocal.isChecked(),
         )
 
 

@@ -336,11 +336,13 @@ dirty = ProjectHistory.dirty or any(DraftHistory.dirty)
 - group 组件包络波形。
 - 时间轴 group/子轨缩进、group 启用和 solo 按钮、子轨颜色。
 - 音频轨移动在存在 group 时暂时禁用，避免破坏树顺序。
+- 显式 `Separate Audio...` 对话框、后台分离 worker、stem 落盘和保存时素材复制。
+- `Ungroup Audio` 入口。
+- Align 改为直接使用选中叶子轨，不再隐式分离。
 
 未完成：
 
-- 显式 Separator 对话框和分离 worker。
 - 歌词轨绑定、TextDraft、Tap Workspace、Fill。
-- 素材复制和 GC。
-- group 的树感知拖动排序、折叠展开和 Ungroup 入口。
-- 对齐流程从当前主音轨切换到选中叶子轨。
+- 素材 GC。
+- group 的树感知拖动排序、折叠展开。
+- engine 模式直接使用已分离音频的 API。

@@ -20,6 +20,7 @@ class Preferences:
     view_tail_ms: float = DEFAULT_VIEW_TAIL_MS
     min_span_ms: float = DEFAULT_MIN_SPAN_MS
     word_lod_ms_per_px: float = DEFAULT_WORD_LOD_MS_PER_PX
+    confirm_non_vocal_alignment: bool = True
 
     @classmethod
     def load(cls, settings: QSettings) -> Preferences:
@@ -59,6 +60,11 @@ class Preferences:
                 5.0,
                 200.0,
             ),
+            confirm_non_vocal_alignment=_read_bool(
+                settings,
+                "preferences/confirm_non_vocal_alignment",
+                True,
+            ),
         )
 
     def save(self, settings: QSettings) -> None:
@@ -67,6 +73,10 @@ class Preferences:
         settings.setValue("preferences/view_tail_ms", self.view_tail_ms)
         settings.setValue("preferences/min_span_ms", self.min_span_ms)
         settings.setValue("preferences/word_lod_ms_per_px", self.word_lod_ms_per_px)
+        settings.setValue(
+            "preferences/confirm_non_vocal_alignment",
+            self.confirm_non_vocal_alignment,
+        )
 
 
 def _read_float(
@@ -80,3 +90,14 @@ def _read_float(
     except (TypeError, ValueError):
         return default
     return max(minimum, min(maximum, number))
+
+
+def _read_bool(settings: QSettings, key: str, default: bool) -> bool:
+    value = settings.value(key, default)
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() not in ("0", "false", "no", "off", "")
+    if isinstance(value, int):
+        return value != 0
+    return default

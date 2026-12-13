@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import copy
+import shutil
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
+import soundfile as sf
 from karakara_core.reports import ProgressEvent, RunReport
 from karakara_core.service import AlignResult
 from lemony_lrc_parser import Lyrics
@@ -15,6 +17,7 @@ from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QThread, QTimer
 from PySide6.QtGui import QAction, QCloseEvent, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QHBoxLayout,
@@ -67,6 +70,7 @@ from karakara_app.model import (
     RemoveLyricTrackCommand,
     ReplaceLinesCommand,
     ReplaceWordsCommand,
+    SeparateAudioCommand,
     SetLineBoundaryCommand,
     SetLockedCommand,
     SetTrackPropertiesCommand,
@@ -74,6 +78,7 @@ from karakara_app.model import (
     ShiftLineCommand,
     ShiftWordCommand,
     TrackKind,
+    UngroupAudioCommand,
     Word,
     merge_words,
     new_id,
@@ -85,6 +90,8 @@ from karakara_app.preferences import Preferences
 from karakara_app.preferences_dialog import PreferencesDialog
 from karakara_app.preview import LyricsPreview
 from karakara_app.report_dialog import ReportDialog
+from karakara_app.separate_dialog import SeparateDialog, SeparateSettings
+from karakara_app.separate_worker import SeparateWorker
 from karakara_app.theme import (
     ACCENT,
     BG,
@@ -162,6 +169,11 @@ class MainWindow(QMainWindow):
         self._align_progress: QProgressDialog | None = None
         self._align_track_id: str | None = None
         self._last_align_settings = AlignSettings()
+        self._separate_thread: QThread | None = None
+        self._separate_worker: SeparateWorker | None = None
+        self._separate_progress: QProgressDialog | None = None
+        self._separate_source_id: str | None = None
+        self._last_separate_settings = SeparateSettings()
         self.last_report: RunReport | None = None
         self._lyrics_dirty = False
         self._action_keys: list[tuple[QAction, str]] = []
@@ -266,6 +278,12 @@ class MainWindow(QMainWindow):
             shortcut="Ctrl+Alt+P",
             slot=self.edit_track_properties,
         )
+        self.action_separate_audio = self._action(
+            "action.separate_audio", slot=self.open_separate_audio
+        )
+        self.action_ungroup_audio = self._action(
+            "action.ungroup_audio", slot=self.ungroup_active_audio
+        )
         self.action_play = self._action(
             "action.play", shortcut="Space", slot=self.toggle_play
         )
@@ -362,6 +380,9 @@ class MainWindow(QMainWindow):
         track_menu.addSeparator()
         track_menu.addAction(self.action_move_track_up)
         track_menu.addAction(self.action_move_track_down)
+        track_menu.addSeparator()
+        track_menu.addAction(self.action_separate_audio)
+        track_menu.addAction(self.action_ungroup_audio)
         track_menu.addSeparator()
         track_menu.addAction(self.action_track_properties)
 
@@ -938,6 +959,163 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, tr("dialog.import_audio"), str(exc))
 
+    def _active_audio_track(self) -> AudioTrack | None:
+        target = self.timeline.active_track
+        if target is None or target[0] != "audio":
+            return None
+        if not 0 <= target[1] < len(self.project.audio_tracks):
+            return None
+        return self.project.audio_tracks[target[1]]
+
+    def open_separate_audio(self) -> None:
+        if self._separate_thread is not None:
+            self.statusBar().showMessage(tr("status.separation_running"))
+            return
+        track = self._active_audio_track()
+        if track is None:
+            self.statusBar().showMessage(tr("status.select_audio_track"))
+            return
+        if track.is_group:
+            self.statusBar().showMessage(tr("status.select_leaf_audio"))
+            return
+        if track.parent_id is not None:
+            self.statusBar().showMessage(tr("status.cannot_separate_child"))
+            return
+        if self.project_path is None and not self.save_project_as():
+            return
+        if self.project_path is None:
+            return
+        dialog = SeparateDialog(self, self._last_separate_settings)
+        if not dialog.exec():
+            return
+        settings = dialog.settings()
+        self._last_separate_settings = settings
+        source = self._audio_file_path(track.path)
+        if not source.is_file():
+            QMessageBox.critical(
+                self, tr("dialog.separate_audio"), tr("status.audio_missing")
+            )
+            return
+        dest = self.project_path.parent / "stems" / track.id
+        if dest.exists() and any(dest.iterdir()):
+            answer = QMessageBox.question(
+                self,
+                tr("dialog.separate_audio"),
+                tr("status.overwrite_stems"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                return
+            shutil.rmtree(dest)
+        self._start_separation(source, dest, settings, track.id)
+
+    def _start_separation(
+        self,
+        source: Path,
+        dest: Path,
+        settings: SeparateSettings,
+        source_id: str,
+    ) -> None:
+        thread = QThread(self)
+        worker = SeparateWorker(source, dest, settings)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._on_separate_finished)
+        worker.failed.connect(self._on_separate_failed)
+        worker.finished.connect(thread.quit)
+        worker.failed.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._on_separate_thread_finished)
+        self._separate_thread = thread
+        self._separate_worker = worker
+        self._separate_source_id = source_id
+        progress = QProgressDialog(
+            tr("status.separating_audio", name=source.name),
+            "",
+            0,
+            0,
+            self,
+        )
+        progress.setWindowTitle(tr("dialog.separate_audio"))
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setCancelButton(None)
+        progress.setMinimumDuration(0)
+        progress.show()
+        self._separate_progress = progress
+        thread.start()
+
+    def _close_separate_progress(self) -> None:
+        if self._separate_progress is not None:
+            self._separate_progress.close()
+            self._separate_progress = None
+
+    def _on_separate_finished(self, stems: object) -> None:
+        self._close_separate_progress()
+        if not isinstance(stems, dict) or self._separate_source_id is None:
+            self._on_separate_failed("invalid separator result")
+            return
+        source = self.project.find_audio_track(self._separate_source_id)
+        if source is None or self.project_path is None:
+            return
+        project_dir = self.project_path.parent
+        children: list[AudioTrack] = []
+        order = {"vocals": 0, "drums": 1, "bass": 2, "other": 3}
+        for name, raw_path in sorted(
+            stems.items(), key=lambda item: order.get(str(item[0]), 99)
+        ):
+            path = Path(str(raw_path)).resolve()
+            try:
+                info = sf.info(path)
+            except Exception as exc:  # noqa: BLE001
+                self._on_separate_failed(str(exc))
+                return
+            try:
+                stored = path.relative_to(project_dir).as_posix()
+            except ValueError:
+                stored = str(path)
+            stem_name = str(name)
+            children.append(
+                AudioTrack(
+                    id=new_id("audio"),
+                    name=stem_name,
+                    path=stored,
+                    duration_ms=info.frames / info.samplerate * 1000.0,
+                    sample_rate=info.samplerate,
+                    parent_id=source.id,
+                    stem_type=stem_name
+                    if stem_name in ("vocals", "drums", "bass", "other")
+                    else None,
+                    height=90.0,
+                )
+            )
+        command = SeparateAudioCommand(source.id, children)
+        try:
+            if not self.history.execute(command, self.project):
+                return
+        except Exception as exc:  # noqa: BLE001
+            self._on_separate_failed(str(exc))
+            return
+        self._ensure_audios()
+        self.timeline.refresh()
+        index = self.project.audio_tracks.index(source)
+        self.timeline.select_track("audio", index)
+        self._project_edited()
+        self.statusBar().showMessage(
+            tr("status.separated_audio", name=source.name, count=len(children))
+        )
+
+    def _on_separate_failed(self, message: str) -> None:
+        self._close_separate_progress()
+        self._separate_source_id = None
+        QMessageBox.critical(self, tr("dialog.separate_audio"), message)
+
+    def _on_separate_thread_finished(self) -> None:
+        self._close_separate_progress()
+        self._separate_thread = None
+        self._separate_worker = None
+        self._separate_source_id = None
+
     def open_reference_audio(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -1144,6 +1322,31 @@ class MainWindow(QMainWindow):
             self._project_edited()
             self.statusBar().showMessage(tr("status.removed_track", name=track.name))
 
+    def ungroup_active_audio(self) -> None:
+        track = self._active_audio_track()
+        if track is None:
+            self.statusBar().showMessage(tr("status.select_audio_track"))
+            return
+        group = track
+        if track.parent_id is not None:
+            parent = self.project.find_audio_track(track.parent_id)
+            if parent is not None:
+                group = parent
+        if not group.is_group:
+            self.statusBar().showMessage(tr("status.select_audio_group"))
+            return
+        index = self.project.audio_tracks.index(group)
+        command = UngroupAudioCommand(group.id)
+        if self.history.execute(command, self.project):
+            self.timeline.refresh()
+            if self.project.audio_tracks:
+                self.timeline.select_track(
+                    "audio", min(index, len(self.project.audio_tracks) - 1)
+                )
+            self._sync_audio_mix()
+            self._project_edited()
+            self.statusBar().showMessage(tr("status.ungrouped_audio", name=group.name))
+
     def move_active_track(self, delta: int) -> None:
         target = self.timeline.active_track
         if target is None:
@@ -1199,13 +1402,38 @@ class MainWindow(QMainWindow):
                 tr("status.loaded_lines", count=len(track.lines))
             )
 
+    def _copy_audio_assets(self, target: Path) -> None:
+        project_dir = target.resolve().parent
+        for track in self.project.iter_audio_leaves():
+            if not track.path:
+                continue
+            source = self._audio_file_path(track.path)
+            if not source.is_file():
+                raise FileNotFoundError(f"音频文件不存在: {source}")
+            try:
+                relative = source.resolve().relative_to(project_dir)
+            except ValueError:
+                asset_dir = project_dir / "audio"
+                asset_dir.mkdir(parents=True, exist_ok=True)
+                destination = asset_dir / f"{track.id}{source.suffix.lower()}"
+                if source.resolve() != destination.resolve():
+                    shutil.copy2(source, destination)
+                relative = destination.relative_to(project_dir)
+            track.path = relative.as_posix()
+
+    def _save_to(self, target: Path) -> bool:
+        try:
+            self._copy_audio_assets(target)
+            self.project.save(target)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(self, "action.save_project", str(exc))
+            return False
+        return True
+
     def save_project(self) -> bool:
         if self.project_path is None:
             return self.save_project_as()
-        try:
-            self.project.save(self.project_path)
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "action.save_project", str(exc))
+        if not self._save_to(self.project_path):
             return False
         self.history.mark_saved()
         self._lyrics_dirty = False
@@ -1225,10 +1453,7 @@ class MainWindow(QMainWindow):
         if not path:
             return False
         target = Path(path)
-        try:
-            self.project.save(target)
-        except Exception as exc:  # noqa: BLE001
-            QMessageBox.critical(self, "action.save_project", str(exc))
+        if not self._save_to(target):
             return False
         self.project_path = target
         self.history.mark_saved()
@@ -1307,6 +1532,40 @@ class MainWindow(QMainWindow):
             if not cls._line_is_locked(line)
         )
 
+    def _confirm_non_vocal_alignment(self, track: AudioTrack) -> bool:
+        if (
+            track.stem_type == "vocals"
+            or not self.preferences.confirm_non_vocal_alignment
+        ):
+            return True
+        box = QMessageBox(self)
+        box.setWindowTitle(tr("align.confirm_non_vocal_title"))
+        box.setText(tr("align.confirm_non_vocal_text"))
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setStandardButtons(
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No
+        )
+        dont_ask = QCheckBox(tr("align.confirm_non_vocal_dont_ask"))
+        box.setCheckBox(dont_ask)
+        if box.exec() != QMessageBox.StandardButton.Yes:
+            return False
+        if dont_ask.isChecked():
+            self.preferences = replace(
+                self.preferences, confirm_non_vocal_alignment=False
+            )
+            self.preferences.save(self._settings)
+        return True
+
+    def _alignment_audio_track(self) -> AudioTrack | None:
+        target = self.timeline.active_track
+        if target is not None and target[0] == "audio":
+            if 0 <= target[1] < len(self.project.audio_tracks):
+                track = self.project.audio_tracks[target[1]]
+                if track.is_group or not track.path:
+                    return None
+                return track
+        return self.project.primary_audio_track()
+
     def align_selected(self) -> None:
         line = self.timeline.selected_line()
         if line is None:
@@ -1328,8 +1587,9 @@ class MainWindow(QMainWindow):
         if self._align_thread is not None:
             self.statusBar().showMessage(tr("status.alignment_running"))
             return
-        if self.audio is None or not self.project.audio_tracks:
-            self.statusBar().showMessage(tr("ui.import_audio_first"))
+        audio_track = self._alignment_audio_track()
+        if audio_track is None:
+            self.statusBar().showMessage(tr("status.select_leaf_audio"))
             return
         if not self.project.iter_lines():
             self.statusBar().showMessage(tr("status.import_lyrics_first"))
@@ -1340,6 +1600,8 @@ class MainWindow(QMainWindow):
             if not only_lines:
                 self.statusBar().showMessage(tr("status.all_lines_locked"))
                 return
+        if not self._confirm_non_vocal_alignment(audio_track):
+            return
         dialog = AlignDialog(self, self._last_align_settings)
         if not dialog.exec():
             return
@@ -1353,7 +1615,7 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, tr("dialog.align"), str(exc))
             return
-        self._start_align(self.audio.path, lyrics, settings)
+        self._start_align(self._audio_file_path(audio_track.path), lyrics, settings)
 
     def _start_align(
         self, audio_path: Path, lyrics: Lyrics, settings: AlignSettings
@@ -1959,6 +2221,12 @@ class MainWindow(QMainWindow):
         if self._align_thread is not None:
             QMessageBox.information(
                 self, "Alignment running", "Cancel the alignment before closing."
+            )
+            event.ignore()
+            return
+        if self._separate_thread is not None:
+            QMessageBox.information(
+                self, "Separation running", "Wait for separation before closing."
             )
             event.ignore()
             return

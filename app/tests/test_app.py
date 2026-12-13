@@ -514,6 +514,77 @@ def test_grouped_audio_tracks_cannot_be_moved(qapp: QApplication) -> None:
     window.close()
 
 
+def test_save_copies_external_audio_into_the_project(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    source = tmp_path / "external.wav"
+    sf.write(str(source), np.zeros(1_000, dtype=np.float32), 48_000)
+    project = Project.empty("assets")
+    track = AudioTrack(
+        id=new_id("audio"),
+        name="external",
+        path=str(source),
+        duration_ms=20.0,
+        sample_rate=48_000,
+    )
+    project.audio_tracks = [track]
+    target = tmp_path / "project" / "project.json"
+    window = MainWindow(project)
+
+    assert window._save_to(target)
+
+    assert track.path == f"audio/{track.id}.wav"
+    assert (target.parent / track.path).is_file()
+    assert Project.load(target).audio_tracks[0].path == track.path
+    window.history.mark_saved()
+    window.close()
+
+
+def test_separator_cannot_be_started_on_a_child_track(qapp: QApplication) -> None:
+    project = Project.empty("child-separator")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)
+    child = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
+    )
+    project.audio_tracks = [group, child]
+    window = MainWindow(project)
+    window.timeline.select_track("audio", 1)
+
+    window.open_separate_audio()
+
+    assert window.statusBar().currentMessage() == "Cannot separate a child audio track."
+    window.history.mark_saved()
+    window.close()
+
+
+def test_ungroup_promotes_children(qapp: QApplication) -> None:
+    project = Project.empty("ungroup")
+    group = AudioTrack(id=new_id("audio"), name="Song", is_group=True)
+    child = AudioTrack(
+        id=new_id("audio"),
+        name="vocals",
+        path="vocals.wav",
+        parent_id=group.id,
+        stem_type="vocals",
+    )
+    project.audio_tracks = [group, child]
+    window = MainWindow(project)
+    window.timeline.select_track("audio", 0)
+
+    window.ungroup_active_audio()
+
+    assert project.find_audio_track(group.id) is None
+    promoted = project.find_audio_track(child.id)
+    assert promoted is not None
+    assert promoted.parent_id is None
+    window.history.mark_saved()
+    window.close()
+
+
 def test_primary_audio_is_the_first_playable_leaf(qapp: QApplication) -> None:
     project, _line = _project()
     reference = AudioTrack(id=new_id("audio"), name="reference", duration_ms=30_000)

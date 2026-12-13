@@ -88,14 +88,13 @@ class _FakeAligner:
         pass
 
 
-class _FakeSeparator:
-    def close(self) -> None:
-        pass
-
-
 class _FakeService:
-    def __init__(self, *, aligner, separator) -> None:  # noqa: ANN001
-        del aligner, separator
+    last_separator: object = "unset"
+    last_vocals: object = "unset"
+
+    def __init__(self, *, aligner, separator=None) -> None:  # noqa: ANN001
+        del aligner
+        type(self).last_separator = separator
 
     def align(
         self,
@@ -105,7 +104,9 @@ class _FakeService:
         options: object,
         progress: Callable[[ProgressEvent], None],
         cancel: object,
+        vocals: object = None,
     ) -> AlignResult:
+        type(self).last_vocals = vocals
         del audio, options, cancel
         progress(ProgressEvent("aligning", 1, 1, "done", 0, "hello"))
         report = RunReport(
@@ -229,9 +230,6 @@ def test_align_worker_keeps_no_word_timing_report(monkeypatch) -> None:  # noqa:
 
     monkeypatch.setattr(_FakeService, "align", fail)
     monkeypatch.setattr(align_worker, "HttpAligner", lambda **kwargs: _FakeAligner())
-    monkeypatch.setattr(
-        align_worker, "build_separator", lambda *args, **kwargs: _FakeSeparator()
-    )
     monkeypatch.setattr(align_worker, "KaraokeService", _FakeService)
     failures: list[AlignFailure] = []
     worker = align_worker.AlignWorker(
@@ -247,9 +245,6 @@ def test_align_worker_keeps_no_word_timing_report(monkeypatch) -> None:  # noqa:
 
 def test_align_worker_emits_result(monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.setattr(align_worker, "HttpAligner", lambda **kwargs: _FakeAligner())
-    monkeypatch.setattr(
-        align_worker, "build_separator", lambda *args, **kwargs: _FakeSeparator()
-    )
     monkeypatch.setattr(align_worker, "KaraokeService", _FakeService)
     results: list[AlignResult] = []
     failures: list[str] = []
@@ -262,6 +257,8 @@ def test_align_worker_emits_result(monkeypatch) -> None:  # noqa: ANN001
     assert not failures
     assert len(results) == 1
     assert results[0].report.counts.aligned == 1
+    assert _FakeService.last_separator is None
+    assert _FakeService.last_vocals == Path("unused.flac")
 
 
 def test_report_dialog_lists_lines(qapp) -> None:  # noqa: ANN001

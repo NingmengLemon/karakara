@@ -257,7 +257,7 @@ class KaraokeService:
         self,
         *,
         aligner: AbstractAligner,
-        separator: AbstractStemSeparator,
+        separator: AbstractStemSeparator | None = None,
     ) -> None:
         self._aligner = aligner
         self._separator = separator

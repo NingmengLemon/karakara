@@ -52,7 +52,7 @@ ExistingBywordPolicy = Literal["realign", "preserve"]
 def _separate_vocals(
     audio: str | Path,
     *,
-    separator: AbstractStemSeparator,
+    separator: AbstractStemSeparator | None,
     dumper: AudioDumper,
     separate_work_dir: str | Path | None = None,
     vocals: str | Path | None = None,
@@ -70,6 +70,8 @@ def _separate_vocals(
     if vocals is not None:
         vocal_np, sample_rate = load_audio_native(vocals)
     else:
+        if separator is None:
+            raise ValueError("没有传入 vocals，也没有配置人声分离器")
         work_root = Path(separate_work_dir) if separate_work_dir is not None else None
         if work_root is not None:
             work_root.mkdir(parents=True, exist_ok=True)
