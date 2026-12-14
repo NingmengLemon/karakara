@@ -464,11 +464,8 @@ class TimelineWidget(QWidget):
                     old_lines=copy.deepcopy(found[0].lines),
                 )
             return None
-        if abs(x - self.ms_to_x(self.playhead_ms)) <= PLAYHEAD_HIT_PX:
-            self._playhead_drag = True
-            self.setCursor(Qt.CursorShape.SizeHorCursor)
-            self.seek_requested.emit(max(0.0, self.x_to_ms(x)))
-            return
+        # 播放头拖动只从标尺启动。轨道里的播放头线仍可点击定位，但不进入
+        # 拖动，避免以后和块拖动、框选抢左键。
         self.seek_requested.emit(max(0.0, self.x_to_ms(x)))
         return None
 
@@ -614,7 +611,8 @@ class TimelineWidget(QWidget):
                 self.setCursor(Qt.CursorShape.ArrowCursor)
             return
         if (
-            abs(event.position().x() - self.ms_to_x(self.playhead_ms))
+            event.position().y() <= RULER_H
+            and abs(event.position().x() - self.ms_to_x(self.playhead_ms))
             <= PLAYHEAD_HIT_PX
         ):
             self.setCursor(Qt.CursorShape.SizeHorCursor)

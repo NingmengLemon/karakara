@@ -281,6 +281,35 @@ def test_playhead_can_be_dragged(qapp: QApplication) -> None:
     assert seeked[-1] > 3_000
 
 
+def test_playhead_does_not_drag_from_track_body(qapp: QApplication) -> None:
+    project, _line = _project()
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    timeline.show()
+    timeline.fit_to_project()
+    timeline.set_playhead(3_000)
+    qapp.processEvents()
+    lyric = next(view for view in timeline.tracks if view.kind == "lyric")
+    x = int(timeline.ms_to_x(3_000))
+    y = int(lyric.y + lyric.height / 2)
+
+    QTest.mousePress(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(x, y),
+    )
+    QTest.mouseMove(timeline, QPoint(x + 80, y))
+
+    assert not timeline._playhead_drag
+    QTest.mouseRelease(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(x + 80, y),
+    )
+
+
 def _wheel_event(
     modifiers: Qt.KeyboardModifier,
     angle: QPoint | None = None,
