@@ -22,7 +22,7 @@
   → [design/2026-12-12-product-goal.md](design/2026-12-12-product-goal.md)
 - 想知道 engine/app 怎么拆、CLI 怎么从 core 出去、API 草案
   → [design/2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md)
-- 想改 worker 与对齐服务的抽象和生命周期、给 engine 加实例启停
+- 想改计算节点与资源池、engine 与 app/CLI 的资源边界、给 engine 加实例启停
   → [design/2026-12-14-compute-resource-abstraction.md](design/2026-12-14-compute-resource-abstraction.md)
 - 想知道一次运行里数据怎么流动、worker 协议、代码在哪 → [current/pipeline.md](current/pipeline.md)
 - 想知道输出分成了哪几条通道、日志怎么调详略、worker 的日志去哪了 → [current/logging.md](current/logging.md)
@@ -41,8 +41,8 @@
 | [2026-12-12-product-goal.md](design/2026-12-12-product-goal.md) | 产品目标、三条人工打轴路径与 CLI、多轨时间轴界面、工程模型、交付顺序 |
 | [2026-12-13-audio-tree-text-draft.md](design/2026-12-13-audio-tree-text-draft.md) | 音频树、显式分离、歌词轨绑定、TextDraft、草稿对齐与 Fill |
 | [2026-12-14-timeline-selection.md](design/2026-12-14-timeline-selection.md) | 播放头拖动区域、空白框选、行块多选与批量命令 |
-| [2026-12-14-compute-resource-abstraction.md](design/2026-12-14-compute-resource-abstraction.md) | 计算资源的抽象与生命周期：能力/spec/实例/池、取消语义、进程启停、engine 实例接口 |
-| [2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md) | engine/app/core/cli 的拆分、无状态 HTTP API、job/SSE、迁移阶段 |
+| [2026-12-14-compute-resource-abstraction.md](design/2026-12-14-compute-resource-abstraction.md) | 计算资源的抽象与生命周期：能力/spec/实例/池、统一 HTTP 计算节点、engine 代管资源、CLI 临时池、取消与进程启停 |
+| [2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md) | engine/app/core/cli 的拆分、HTTP API、job/SSE、资源池与迁移阶段 |
 
 ## current/
 

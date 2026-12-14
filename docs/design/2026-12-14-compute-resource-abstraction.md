@@ -1,25 +1,35 @@
 # 计算资源的抽象与生命周期
 
-- 状态：设计稿 v2（2026-12-14 评审后修订），未实现
+- 状态：设计稿 v3，未实现
 - 日期：2026-12-14
 - 关联：[engine/app 拆分](2026-12-08-engine-app-refactor.md)、
   [主流程与架构](../current/pipeline.md)、[环境](../current/environments.md)、
   [日志](../current/logging.md)、[已知限制](../current/limits.md)、
   [VOICEVOX ENGINE 对照](../records/2026-12-14-voicevox-engine-reference.md)
-- 一句话：把「谁拉起、谁探活、谁关掉、怎么取消」从三个宿主里收进一个池，
-  让分离 worker 与对齐服务共用同一套资源模型。
+- 一句话：engine 管理长期存在的计算资源，CLI 内嵌 core 用完即走，app 只经
+  engine 的网络接口使用资源；分离与对齐统一为 HTTP 计算节点。
 
 ## 1. 范围
 
-只处理计算资源的**获取与生命周期**：分离 worker 进程、对齐服务（本地或远程、
-都作为池里的只读或可管实例）、以及将来其它重依赖后端。产品层的工程、轨道、
-打轴、对齐策略不在范围内。
+处理计算资源的获取、调用与生命周期：分离节点、对齐节点、池、租约、取消、启停、
+本地拉起与远程注册。产品层的工程、轨道、打轴、对齐策略不在范围内。
+
+角色边界：
+
+- **engine** 是 app 的唯一计算入口，也是自身运行期间资源的唯一管理者。
+- **app** 只持有工程、界面、播放、手工编辑与本地序列化。app 不持有池，不做进程内
+  计算调用，不直接接触节点进程或节点的 HTTP 接口。
+- **CLI** 是短生命周期的批处理宿主：内嵌 core，每次运行创建临时池，自己拉起本地
+  节点，结束后关闭并释放模型，不依赖 engine。
+- 计算节点统一走 HTTP。本地拉起与远程注册只区别「节点从哪里来」，不区别协议。
+
+远程节点只覆盖 engine 能直连的可信局域网或 VPN；不做 NAT 穿透、跨机器调度、
+共享文件系统与多用户鉴权体系。
+
+engine 支持两种启动方式：app 拉起并持有，或由用户/系统启动后由 app 连接。
+启动器本身的实现另开设计，本文只约束其需要的资源接口。
 
 不做兼容：现在没有外部用户，旧接口直接删，不留别名与过渡层。
-
-对齐服务进池的方式是「实例化但不一定能管」：远程地址只做健康探活与请求租约，
-本地有 `command` 时才可启停。同机 app 拉起 engine 只在本稿给边界（§9.5），
-启动器本身另开一份设计。
 
 ## 2. 现在的问题
 
@@ -29,15 +39,16 @@
 （`packages/karakara-engine/src/karakara_engine/jobs/runner.py`），依赖倒置在
 最需要它的地方失效。
 
-**2.2 一个词覆盖两种进程模型。** `karakara_runtime.protocol` 的标题是
-「分离 worker 的行分隔 JSON 协议」（`packages/karakara-runtime/src/karakara_runtime/protocol.py`），
-`separator_handler` 把 `audio/dest_dir/stems/model/device/model_dir` 写死；
-对齐服务是 HTTP、可能在另一台机器、生命周期无人负责。
+**2.2 一种资源有两种协议。** `karakara_runtime.protocol` 是分离 worker 的
+stdin/stdout 行分隔 JSON 协议，请求里直接写本机路径；对齐服务则是 HTTP，可能在
+另一台机器。两种节点的启动、探活、取消、错误处理因此各写一套，无法用同一条路径
+接入远程节点。
 
 **2.3 同一种进程有四种生命周期政策。** CLI 每次运行 close；app 每个分离动作
-build/close（每次重付 torch 冷启动）；engine 并发 1 时缓存、并发大于 1 时退回
-每 job 独占；core 客户端还自己注册了 `atexit`。四种政策都没有被表达成
-「这是常驻资源，谁负责何时回收」。
+build/close，每次重付 torch 冷启动；engine 并发 1 时缓存、并发大于 1 时退回每 job
+独占；core 客户端还自己注册了 `atexit`。四种政策都没有被表达成「这是常驻资源，
+谁负责何时回收」。app 还同时存在进程内 core 与 engine HTTP 两条计算路径，行为容易
+分叉。
 
 **2.4 取消与池化互相污染。** engine 在 `concurrency > 1` 时放弃池化，理由是
 「取消会关闭它」；core 的取消路径直接 `getattr(separator, "close")()` 再 join 2 秒
@@ -65,45 +76,66 @@ manager 锁内调用 token。
 |---|---|
 | **能力（capability）** | 业务契约，只有方法，没有生命周期。`StemSeparator.separate()`、`Aligner.align()` |
 | **后端（backend）** | 能力的实现家族，例如 `demucs`、`audio-separator`、`hfa` |
-| **spec** | 获取一个后端实例所需的全部参数（后端名、模型、设备、命令或地址、超时） |
-| **worker** | 特指分离子进程，经 stdin/stdout 行分隔 JSON 通信 |
-| **service** | 特指对齐服务，经 HTTP 通信，可以是本机进程或远程地址 |
-| **实例（instance）** | 池里的一个可管理对象，`kind` 为 `worker` 或 `service` |
+| **计算节点（node）** | 提供一个能力的 HTTP 服务进程；分离节点常称为 worker，对齐节点为 aligner |
+| **spec** | 获取一个节点实例所需的全部参数：能力、后端、模型、设备、命令或地址、超时 |
+| **实例（instance）** | 池里的一个可管理对象，带状态机与 `managed` 标记 |
+| **managed** | 池拥有节点进程生命周期时为 `True`，只能探活与调用外部节点时为 `False` |
 | **租约（lease）** | 一次独占使用。持有期间实例处于 `BUSY`，释放后回到 `IDLE` |
 | **池（pool）** | 进程内唯一的实例管理者：按 spec 分配、探活、回收、启停 |
+| **注册（register）** | 外部启动的节点向 engine 声明能力、地址与令牌，成为池里的非受管实例 |
 | **特性位** | manifest 里声明的功能开关，例如 `instances`、`shutdown` |
 
 目标结构：
 
 ```
-调用方（CLI / app / engine）
-        │  只接触 capability 与 pool
-        ▼
+app ──HTTP/SSE──> engine ──Pool──> HTTP 计算节点（本地或远程）
+                    │
+                    └─ 本地启动器 ──> 本地计算节点进程
+
+CLI（内嵌 core + 临时 Pool）──> 本地或配置的 HTTP 计算节点
+```
+
+engine 与服务进程是唯一长期持有资源的地方；app 和 CLI 的区别只在 app 不经
+engine 无法触达计算，而 CLI 自己就是一个短生命周期宿主。
+
+目标目录：
+
+```
 karakara_core/
   capability.py       StemSeparator、Aligner 协议，AlignedWord、LangCode 等纯领域类型
+  postprocess.py      零长度合并、细分等纯领域算法
   compute/
-    spec.py           EndpointSpec：kind + backend + 参数，可哈希、可序列化
+    spec.py           EndpointSpec：能力 + 后端 + 参数，可哈希、可序列化
     registry.py       后端登记表：默认值、能力校验、spec 工厂
-    instance.py       实例对象与状态机接口，kind 决定能控制什么
+    instance.py       实例对象、状态机接口、HTTP 节点客户端
     pool.py           Pool：acquire/release/warm/stop/list/close，等待、TTL、取消
     errors.py         ComputeError 家族与错误码
   adapters/
-    separator_subprocess.py  实现 StemSeparator 与实例接口（worker）
-    aligner_http.py          实现 Aligner 与实例接口（service）
-  （其余领域模块保持原处：service、core/pipeline、offset、preprocess、trim、utils）
+    separator_http.py   StemSeparator 的 HTTP 客户端，分离节点的协议细节
+    aligner_http.py     Aligner 的 HTTP 客户端
+    local_launch.py     解释器解析、uv sync、本地进程树、启动握手
+  （其余领域模块保持原处：service、pipeline、offset、preprocess、trim、utils）
 
-karakara_runtime.ipc
-  envelope.py       请求/响应信封、错误码、版本
-  server.py         serve(dispatch)：stdout 守卫、异常兜底、shutdown
-  separator.py      分离命令的线格式、字段校验、SeparatorBackend 协议
+karakara_runtime/
+  node.py             节点协议版本、能力名、错误码、manifest 与启动握手的数据结构
+  logging.py  paths.py
+
+karakara_engine/
+  nodes.py            远程节点注册表、令牌校验、节点探活
+  jobs/               JobManager、job runner、artifact
+  app/routers/        jobs、instances、meta 等 HTTP 路由
+
+workers/*             每个节点都是 HTTP 服务，仍只依赖 karakara_runtime 和自身依赖
 ```
 
-不新开包：三个宿主本来都依赖 `karakara-core`。边界用架构测试守：
+不新开包：engine、CLI、core 本来都在同一 workspace。边界用架构测试守：
 
-- 领域模块（`service`、`core`、`offset`、`preprocess`、`trim`、`utils`）只 import
-  `capability` 与同层，不得 import `compute` 与 `adapters`。
+- 领域模块（`service`、`pipeline`、`offset`、`preprocess`、`trim`、`utils`）只 import
+  `capability`、`postprocess` 与同层，不得 import `compute` 与 `adapters`。
 - `compute` 只 import `capability` 与 `karakara_runtime`，不 import 宿主。
 - `adapters` 只 import `capability`、`compute`、`karakara_runtime`。
+- `app` 不得 import `karakara_core.compute`、`karakara_core.adapters`，不得创建
+  `Pool`；复用的纯领域类型与 LRC 序列化不在此限。
 - worker 包只依赖 `karakara_runtime`，不得 import `karakara_core`。
 
 `capability.py` 还接收从 `karakara_core.aligner.abc` 搬出来的 `AlignedWord` 与
@@ -130,32 +162,37 @@ class Aligner(Protocol):
               ja_granularity: str | None = None) -> list[AlignedWord]: ...
 ```
 
-`AbstractStemSeparator` 与 `AbstractAligner` 删除。文件式的分离契约保留原设计理由：
-跨进程传整首歌数组不划算，worker 自己解码更省内存。
+`AbstractStemSeparator` 与 `AbstractAligner` 删除。能力层的文件式分离契约保留原设计
+理由：调用方给的是本地音频与输出目录，网络细节由适配器处理；跨机器时适配器负责
+上传输入与取回产物，不把主机路径交给远端。
 
 ### 4.2 spec（`karakara_core.compute.spec`）
 
 ```python
 @dataclass(frozen=True)
 class EndpointSpec:
-    kind: Literal["worker", "service"]
+    capability: Literal["separator", "aligner"]
     backend: str                      # demucs / audio-separator / hfa
-    model: str | None = None          # 分离模型；service 忽略
-    device: str | None = None         # cuda:0 / cpu；service 忽略
+    model: str | None = None          # 分离模型；aligner 忽略
+    device: str | None = None         # cuda:0 / cpu；aligner 忽略
     model_dir: Path | None = None
-    command: tuple[str, ...] | None = None   # 显式 argv；只能来自宿主配置，不能来自 HTTP
-    url: str | None = None            # service 地址，覆盖登记表默认值
+    command: tuple[str, ...] | None = None   # 本地拉起 argv；只能来自宿主配置
+    url: str | None = None            # 已启动节点地址；远程或手动启动时给出
     request_timeout_s: float | None = None
     idle_ttl_s: float | None = None   # 覆盖池默认值
 
     def key(self) -> tuple: ...       # 参与池键的规范化字段
 ```
 
-- `key()` 只含影响实例身份的字段：`kind/backend/model/device/model_dir/command/url`。
+- `command` 与 `url` 二选一。给 `command` 表示本地拉起受管节点；给 `url` 表示接入
+  已经启动的外部节点。两者都没有时由登记表的默认命令或默认地址补全。
+- `key()` 只含影响实例身份的字段：`capability/backend/model/device/model_dir/command/url`。
   超时与 TTL 改了不该重建实例。`model` 空串归一成 `None`，`url` 去尾斜杠再比较。
 - **`command` 不进入任何网络请求体**。它只来自宿主配置（CLI 参数、engine 环境变量、
-  app 偏好、登记表默认值）。engine 的 `/v1/instances` 只接受 `backend/model/device/
+  登记表默认值）。engine 的 `/v1/instances` 只接受 `capability/backend/model/device/
   model_dir/url`，`url` 还要过登记表白名单（§9.4）。
+- 节点访问令牌属于 engine/CLI 的配置或运行时状态，不放进 spec 的可序列化描述，
+  不出现在 HTTP 响应里。
 
 ### 4.3 实例（`karakara_core.compute.instance`）
 
@@ -167,31 +204,30 @@ class InstanceState(StrEnum):
 @dataclass(frozen=True)
 class InstanceStatus:
     instance_id: str
-    kind: str
+    capability: str
     spec: EndpointSpec
     state: InstanceState
-    managed: bool                 # False = 外部服务，只能探活与取消请求
+    managed: bool                 # False = 外部节点，只能探活、调用与断开
     pid: int | None
     url: str | None
     active_leases: int
     started_at: float | None
     last_used_at: float | None
-    info: dict[str, Any] | None   # 后端自报：设备、模型、版本
+    info: dict[str, Any] | None   # 节点自报：设备、模型、版本、可用性
     error: str | None
 
 class Instance(Protocol):
     spec: EndpointSpec
-    def start(self) -> None: ...                       # 启动或探活，完成握手
-    def stop(self, mode: StopMode) -> None: ...        # GRACEFUL | FORCE
+    def start(self) -> None: ...                       # 启动本地节点或探活外部节点
+    def stop(self, mode: StopMode) -> None: ...        # 仅 managed 节点
     def probe(self) -> bool: ...                       # 存活且可用，不修改状态
-    def cancel_request(self) -> None: ...              # 取消当前请求：worker 杀进程，service 关连接
+    def cancel_request(self) -> None: ...              # 取消当前请求
     def status(self) -> InstanceStatus: ...
 ```
 
-`kind == "worker"` 的实例 `managed=True`，支持 start/stop。`kind == "service"` 默认
-`managed=False`：`start()` 只做一次健康探活，`stop()` 抛 `NotManaged`；只有显式给出
-`command` 的本地服务才是 `managed=True`。`cancel_request()` 两种 kind 都有：worker
-就是 FORCE 停进程，service 是关闭当前 HTTP 会话（远端推理继续跑完，只是不再等）。
+受管实例由本地启动器创建，持有进程句柄与节点 URL，支持 start/stop。非受管实例由
+远程注册或配置得到，只持有 URL 与令牌，`stop()` 抛 `NotManaged`。两者的调用客户端
+完全一样，都是同一套 HTTP 计算节点协议。
 
 ### 4.4 池（`karakara_core.compute.pool`）
 
@@ -212,8 +248,11 @@ class Pool:
 ```
 
 `Lease` 暴露 `.instance_id`、`.capability`（`StemSeparator` 或 `Aligner`）、
-`.cancel()`。租约是上下文管理器，退出即释放；`cancel()` 在 kind 之间语义不同，
-由租约转给 `Instance.cancel_request()`。这一层不感知 job、进度与 HTTP。
+`.cancel()`。租约是上下文管理器，退出即释放；`cancel()` 向节点发取消，由适配器
+转成 HTTP 请求。这一层不感知 job、进度与 engine 的 HTTP API。
+
+`Pool` 是共享库：engine 在 lifespan 内持有一个长期池，CLI 每次运行创建一个临时池。
+app 不实例化 `Pool`。
 
 ## 5. 池的语义
 
@@ -222,11 +261,13 @@ class Pool:
 - 默认 `max_instances_per_spec = 1`：一个 spec 一个常驻实例。这是 GPU 显存的
   正确默认值。
 - 并发高的场景显式调大，并接受「N 份模型驻留」的代价；文档必须写明显存倍数。
+- 外部注册节点按已注册的数量进入池，不会为同一 spec 克隆远程进程。
 - `acquire` 在仅有实例忙碌时等待，`wait_s` 到期抛 `BusyTimeout`；等待本身可被
   `cancel` 与 `close` 打断：前者抛 `AcquireCancelled`，后者抛 `PoolClosed`。
   `wait_s=None` 表示一直等（可被打断）。取消等待的实现是对条件变量的通知，不做
   轮询。
-- 不再有「并发大于 1 就退化成每 job 一个进程」的隐藏分支。
+- engine 的并发与实例数量解耦：job 排队等待租约，而不是并发大于 1 就退化成每 job
+  一个进程。
 
 ### 5.2 状态机
 
@@ -240,49 +281,55 @@ STARTING ──> READY ──> BUSY ──> IDLE ──> STOPPING ──> EXITED
 | 当前 | 事件 | 下一个 | 说明 |
 |---|---|---|---|
 | STARTING | 握手成功 | READY | 首个租约到来时直接进 BUSY |
-| STARTING | 握手失败/超时 | FAILED | 从池里移除，下次 acquire 重建 |
+| STARTING | 握手失败/超时 | FAILED | 从池里移除，下次 acquire 重建或重新注册 |
 | READY / IDLE | 发出租约 | BUSY | |
 | BUSY | 最后租约释放 | IDLE | |
-| BUSY / IDLE | `stop(GRACEFUL)` | DRAINING / STOPPING | 忙则先 DRAINING |
-| BUSY | `stop(FORCE)` / `Lease.cancel()` | STOPPING | 在跑请求以 `Stopped` 结束 |
+| BUSY / IDLE | `stop(GRACEFUL)` | DRAINING / STOPPING | 仅 managed 节点 |
+| BUSY | `stop(FORCE)` 或本地取消 | STOPPING | 在跑请求以 `Stopped` 结束 |
 | DRAINING | 最后租约释放 | STOPPING | 由释放方推进 |
 | DRAINING | grace 到期 | STOPPING（force） | 由专用回收线程或 stop 调用方推进 |
 | STOPPING | 进程退出/探活结束 | EXITED | 从 list 移除 |
 | STARTING | `stop` | STOPPING | 启动线程完成后直接收尾，不进 READY |
 | FAILED | 新 acquire | 新建实例 | 旧实例不复用 |
 
-`BUSY`/`IDLE` 由租约计数决定，不由 worker 自报：worker 是单线程循环，在两次请求
-之间没有可观测的「空闲」信号，客户端才是状态的权威。
+`BUSY`/`IDLE` 由租约计数决定，不由节点自报：一个实例一次只处理一个租约，租约计数
+是客户端侧的权威状态。`managed=False` 的外部节点不会因为 engine 的 stop 进入
+DRAINING/STOPPING，它只会在探测失败时标记 FAILED 并从池中移除调用句柄。
 
 ### 5.3 崩溃与探活
 
-- `acquire` 前调 `probe()`；worker 用进程退出码与 `ping`，service 用 `GET /health`。
-- `probe()` 失败：实例标 `FAILED`、移出池，按同一 spec 新建一个再返回租约。
-- 请求中途崩溃抛 `Crashed`，**不自动重试**：分离一次可能几分钟，重试会把一次失败
-  变成两倍的等待；是否重试由调用方决定。
-- 持有租约时 `probe()` 不做额外 HTTP/管道往返，只轻量检查进程存活或连接可用。
+- `acquire` 前调 `probe()`：HTTP `GET /v1/health`；受管节点还检查进程是否已退出。
+- `probe()` 失败：实例标 `FAILED`、移出池，按同一 spec 重建受管节点；外部节点需要
+  重新注册或恢复后再次探活。
+- 请求中途连接失败抛 `Crashed`，**不自动重试**：分离一次可能几分钟，重试会把一次
+  失败变成两倍的等待；是否重试由调用方决定。
+- 持有租约时 `probe()` 不做额外往返，只轻量检查连接可用；请求本身会暴露崩溃。
 
 ### 5.4 空闲回收
 
-- 池持有一个 daemon 回收线程，启动后每 `min(ttl, 60) / 2` 秒扫一遍，超时且无
-  租约的实例走 GRACEFUL stop。`close()` 停线程并 join（带超时）。
+- 池持有一个 daemon 回收线程，启动后每 `min(ttl, 60) / 2` 秒扫一遍。
+- 受管节点超时且无租约时走 GRACEFUL stop，释放模型与显存。
+- 外部节点超时且无租约时只移除 engine 侧的调用句柄，不关闭远端服务；远端进程
+  继续运行，之后可重新注册或重新配置。
 - 默认 900 秒；`idle_ttl_s=0` 表示不回收，只给测试与显式预热用。
-- 回收线程只做状态推进，不阻塞在 `stop()` 的等待上：把实例送进 STOPPING 后由
+- 回收线程只做状态推进，不阻塞在 `stop()` 的等待上：把受管实例送进 STOPPING 后由
   下一次扫描或 `stop` 调用推进到 EXITED。
 
 ### 5.5 停止与关闭
 
-| 模式 | 行为 | 对在跑的请求 |
-|---|---|---|
-| `GRACEFUL` | 拒新租约；等租约归零；发 `shutdown`、关 stdin、等待 `grace_s`；超时转 force | 正常完成，最长等 `grace_s` |
-| `FORCE` | 立刻终止进程树；实例标 `EXITED` | 抛 `Stopped` |
+| 模式 | 范围 | 行为 | 对在跑的请求 |
+|---|---|---|---|
+| `GRACEFUL` | 受管节点 | 拒新租约；等租约归零；发 `/v1/shutdown`、等待 `grace_s`；超时转 force | 正常完成，最长等 `grace_s` |
+| `FORCE` | 受管节点 | 立刻终止进程树；实例标 `EXITED` | 抛 `Stopped` |
+| 不适用 | 外部节点 | 仅释放本地句柄，不发杀进程指令；`stop()` 抛 `NotManaged` | 由远端决定 |
 
 - `stop()` 对忙实例立即返回 `DRAINING` 或 `STOPPING` 状态，不阻塞 HTTP 线程。
-- `close(timeout_s)` 幂等：拒绝新租约并唤醒全部等待者；对全部实例先 GRACEFUL，
-  在 `timeout_s`（默认 `grace_s`）内未退出的转 FORCE；不依赖任何事件循环。
+- `close(timeout_s)` 幂等：拒绝新租约并唤醒全部等待者；对全部受管实例先 GRACEFUL，
+  在 `timeout_s`（默认 `grace_s`）内未退出的转 FORCE；不关闭外部节点进程，只清理
+  本地句柄。不依赖任何事件循环。
 - `atexit` 只保留池 `close()` 这一处兜底，注释写明是最后手段。
-- 四个宿主在退出路径上显式调用 `close`（CLI 的 `finally`、engine 的 lifespan、
-  app 的 `closeEvent` 与 `aboutToQuit`），不把正确性寄托在 `atexit` 上。
+- 引擎在 lifespan 里显式关闭长期池；CLI 在 `finally` 里显式关闭临时池。app 不持有
+  池，退出时只关闭 app 自己拉起的 engine（若有）。
 
 ### 5.6 取消
 
@@ -292,8 +339,7 @@ STARTING ──> READY ──> BUSY ──> IDLE ──> STOPPING ──> EXITED
    取消后立刻抛 `AcquireCancelled` 并退出等待。订阅在 `acquire` 入口就建立，
    不等到拿到租约之后。
 2. **请求进行中取消**：租约在 `acquire(..., cancel=token)` 时自动订阅，取消回调里
-   调 `Lease.cancel()`，转发到 `Instance.cancel_request()`。worker 是 FORCE 停进程，
-   service 是关闭当前 HTTP 会话。释放租约时自动退订。
+   调 `Lease.cancel()`，经适配器向节点发取消请求。释放租约时自动退订。
 
 约束与实现细节：
 
@@ -302,12 +348,16 @@ STARTING ──> READY ──> BUSY ──> IDLE ──> STOPPING ──> EXITED
   在释放锁之后再调用 `job.cancel.cancel()`，避免订阅者占着 manager 锁。订阅表
   用锁保护，`subscribe`/`unsubscribe` 线程安全，重复取消只触发一次。
 - core 里 `_separate_vocals` 的 `getattr(separator, "close")` 路径删除：core 只认
-  token，不再直接关任何东西。cancel 订阅已覆盖阻塞中的分离调用。
+  token，不再直接关任何东西。
 - 取消优先级：错误浮现时如果 token 已置位，一律转成 `Cancelled(stage, report)`，
   不让 `Stopped` / `Crashed` 盖住真正的取消。engine 把它映射为 job `cancelled`。
-- 分离无法在进程内中断（demucs 是阻塞调用），取消一次请求的代价就是丢掉一个热
-  worker；这一点写进文档，不做协议级 cancel 的假接口。
-- 对齐服务同理：取消只表示「不再等待」，远端推理继续跑完。
+- 受管节点取消时，engine 可以发 HTTP 取消并在 grace 后强停本地进程树。分离的模型
+  调用是阻塞的，取消一次请求的代价就是丢掉一个热节点；这一点写进文档，不做进程内
+  中断的假接口。
+- 外部节点只能协作式取消：节点协议必须提供取消请求，节点可自行终止计算或退出进程；
+  engine 无法保证远端 GPU 立即停下。若节点不能中止当前计算，engine 把该次请求
+  记为 `Cancelled`，但不假装远端资源已经空闲，节点在恢复空闲或重新注册前不复用。
+- 对齐节点取消只表示「不再等待」，远端推理继续跑完；这与现有对齐服务的语义一致。
 
 ## 6. 进程模型
 
@@ -319,132 +369,168 @@ STARTING ──> READY ──> BUSY ──> IDLE ──> STOPPING ──> EXITED
 - 每个项目在每个宿主进程里首次启动前跑一次
   `uv sync --project <dir> --frozen --no-dev`（带超时，默认 600 秒，可由
   `KARAKARA_UV_SYNC_TIMEOUT_S` 覆盖），结果按项目缓存。失败细分错误：
-  `env_sync_failed`（带 uv 输出尾部）、`interpreter_missing`、`worker_exited`。
+  `env_sync_failed`（带 uv 输出尾部）、`interpreter_missing`、`node_exited`。
 - 显式 `command` 覆盖时按用户 argv 起，跳过 uv 同步；此时进程树清理由用户负责，
   文档注明。
-- 统一传环境变量：`KARAKARA_LOG_LEVEL`、`KARAKARA_LOG_FILE`、`KARAKARA_WORKER_TAG`。
-  日志实现补上 tag 的环境变量覆盖，优先级「显式参数 > 环境变量 > 字面量」，
-  `docs/current/logging.md` 的两变量契约与 `tests/test_worker_layout.py` 的固定
-  标签断言同步更新。
+- 统一传环境变量：`KARAKARA_LOG_LEVEL`、`KARAKARA_LOG_FILE`、`KARAKARA_WORKER_TAG`、
+  节点访问令牌。日志实现补上 tag 的环境变量覆盖，优先级「显式参数 > 环境变量 >
+  字面量」，`docs/current/logging.md` 的两变量契约与 `tests/test_worker_layout.py`
+  的固定标签断言同步更新。
 
-### 6.2 启动
+### 6.2 本地节点启动
 
-- Windows：`CREATE_NO_WINDOW`；**用 Job Object**（`CreateJobObject` +
-  `AssignProcessToJobObject`，`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）包住整个
-  进程树，由 ctypes 实现；失败时回退 `taskkill /T /F`。`CREATE_NO_WINDOW` 本身
-  不创建进程组，不能指望它。
+- 本地节点由 engine 或 CLI 的启动器拉起，进程绑定 `127.0.0.1:0`，把实际端口通过
+  一行启动握手写到 stdout：
+
+  ```jsonc
+  {"protocol": 1, "capability": "separator", "backend": "demucs",
+   "port": 54321, "pid": 1234}
+  ```
+
+- stdout 只用于这一行启动握手，之后所有命令、状态、进度与产物都走 HTTP；日志走
+  stderr。节点同样校验令牌，避免同机其他进程直接调用。
+- Windows：`CREATE_NO_WINDOW`；用 Job Object（`CreateJobObject` +
+  `AssignProcessToJobObject`，`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`）包住整个进程树，
+  由 ctypes 实现；失败时回退 `taskkill /T /F`。`CREATE_NO_WINDOW` 本身不创建进程组。
 - POSIX：`start_new_session=True`，终止时 `os.killpg` 杀进程组。
-- Windows 上 `Popen.terminate()` 与 `kill()` 都是 `TerminateProcess`，只杀直接
-  子进程且没有分级差异；分级只存在于「graceful 协议关闭」与「强停」之间。
-- stdout 是协议通道，stderr 继承父进程。
+- Windows 上 `Popen.terminate()` 与 `kill()` 都是 `TerminateProcess`，只杀直接子进程
+  且没有分级差异；分级只存在于「HTTP graceful shutdown」与「强停」之间。
 
 ### 6.3 握手与模型预检
 
-- 启动后第一条请求是 `ping`，返回 `{"protocol": 1, "backend": "...", "pid": ...}`。
-  版本或后端不匹配即 `StartError(code="protocol_mismatch")`，实例不进入 `READY`。
-- `info` 仍接受 `model` 与 `device` 参数，做**不加载模型**的可用性检查：模型文件
-  存在性、设备是否可用、依赖是否齐。返回体含 `model_available` 与
-  `missing` 说明，实现负责把它映射成 `info` 的字段。`warm()` 在握手后调一次
-  `info` 并缓存结果，这样 `model_missing` 能在 `StartError` 阶段报出来，而不是
-  等到 `separate` 才发现。
+- 引擎读到启动握手后调用 `POST /v1/info`（带模型与设备参数），校验协议版本、
+  能力、后端与模型可用性。版本或后端不匹配即 `StartError(code="protocol_mismatch")`，
+  实例不进入 `READY`。
+- `info` 做**不加载模型**的可用性检查：模型文件存在性、设备是否可用、依赖是否齐。
+  返回体含 `model_available` 与 `missing` 说明，实现负责把它映射成 `info` 的字段。
+  `warm()` 在握手后缓存结果，这样 `model_missing` 能在 `StartError` 阶段报出来，
+  而不是等到 `separate` 才发现。
 - 不做兼容层；协议版本不匹配就是错的。
 
-### 6.4 关闭分级
+### 6.4 远程节点接入
 
-1. 发 `shutdown`，等一行响应。
-2. 关闭 stdin（EOF 兜底），等进程退出，最多 `grace_s`。
+- 管理员在另一台机器上手动启动节点，监听可达的 host/port，配置预共享 token 和
+  engine 地址；节点向 engine 注册，或由 engine 配置里直接列出节点 URL。
+- engine 验证 token、探测 `/v1/info` 与 `/v1/health` 后，把节点作为
+  `managed=False` 实例放进池。之后 engine 与本地节点使用同一套 HTTP 客户端。
+- 只覆盖 engine 能直连的地址；不做节点发现、NAT 穿透、反向隧道、心跳选举和故障
+  迁移。不可达的节点在探活失败后移出池。
+- engine 仍能控制本地节点进程；远程节点不提供受管起点，`DELETE /v1/instances/{id}`
+  对非受管实例返回 `409 not_managed`，远程服务由它自己的管理员关闭。
+
+### 6.5 关闭分级
+
+1. 发 `POST /v1/shutdown`，等待响应。
+2. 等进程退出，最多 `grace_s`。
 3. Windows 对 Job 调 `TerminateJobObject`；POSIX `killpg(SIGTERM)`，再等 2 秒。
 4. 仍未退出才 `TerminateProcess` / `SIGKILL`，再等 1 秒；仍在则抛
    `StopFailed(code="stop_failed")` 并记录 pid。
 
-## 7. 线格式
+## 7. 计算节点协议
 
-`karakara_runtime.ipc` 重写，信封：
+所有节点统一 HTTP，不保留 stdin/stdout 请求协议。本地节点也走 HTTP，本地只是绑定
+回环地址并由 engine 持有进程。
 
-```jsonc
-// 请求
-{"id": 1, "cmd": "separate", "params": {"audio": "...", "dest_dir": "...",
-                                        "stems": ["vocals"], "model": "...",
-                                        "device": "cuda:0", "model_dir": "..."}}
-{"id": 2, "cmd": "ping"}
-{"id": 3, "cmd": "info", "params": {"model_dir": "...", "model": "...", "device": "..."}}
-{"id": 4, "cmd": "shutdown"}
-// 响应
-{"id": 1, "ok": true, "result": {"stems": {...}, "samplerate": 44100,
-                                 "elapsed_s": 12.3, "model": "...", "device": "..."}}
-{"id": 1, "ok": false, "error": {"code": "model_missing", "message": "...",
-                                 "retryable": false}}
-```
+公共接口：
+
+| 方法与路径 | 用途 |
+|---|---|
+| `GET /v1/health` | 存活与就绪检查；不走模型加载 |
+| `POST /v1/info` | 协议版本、能力、后端、模型与设备可用性检查；不加载模型 |
+| `POST /v1/shutdown` | 受管本地节点的优雅退出 |
+
+能力接口：
+
+- 分离节点 `POST /v1/separate`：multipart 上传音频与参数，返回分离元数据与产物
+  下载描述。节点把产物放在请求临时目录，提供按 request id 的下载端点；engine 下载
+  完并释放请求后清理。协议不出现节点主机路径。
+- 对齐节点 `POST /v1/align`：multipart 上传音频、文本与对齐参数，返回逐字结果
+  JSON。批量由 engine 拆成多个 job，不在节点里嵌套批量。
+- 每个执行请求带 engine 生成的 request id；`DELETE /v1/requests/{id}` 请求取消当前
+  请求。节点必须能在执行进行时响应取消，至少做到释放请求状态并在能力允许时中止
+  计算。
+- 所有接口采用 JSON 错误信封：
+
+  ```json
+  {"error": {"code": "model_missing", "message": "...", "retryable": false}}
+  ```
 
 错误码（线格式与 `ComputeError` 共用一套）：
 
 | code | 含义 | 可重试 |
 |---|---|---|
 | `invalid_request` | 字段缺失/类型不对 | 否 |
-| `unknown_command` | 不认识的 cmd | 否 |
-| `protocol_mismatch` | 握手版本或后端不符 | 否 |
+| `protocol_mismatch` | 握手版本、能力或后端不符 | 否 |
 | `model_missing` | 模型文件不存在 | 否 |
 | `decode_failed` | 音频解码失败 | 否 |
 | `out_of_memory` | 显存/内存不足 | 可（换设备或降并发后） |
 | `request_failed` | 后端业务失败 | 视后端 |
 | `internal_error` | 未预期异常 | 可 |
 | `not_implemented` | 后端不支持该命令 | 否 |
+| `cancelled` | 请求被取消 | 否 |
 
-客户端侧另有本地产生的错误码，不属于线格式：`spawn_failed`、`env_sync_failed`、
-`interpreter_missing`、`worker_exited`、`crashed`、`timeout`、`stopped`、
-`busy_timeout`、`pool_closed`、`not_managed`、`stop_failed`。
+客户端侧另有本地产生的错误码，不属于节点响应：`spawn_failed`、`env_sync_failed`、
+`interpreter_missing`、`node_exited`、`crashed`、`timeout`、`stopped`、
+`busy_timeout`、`pool_closed`、`not_managed`、`stop_failed`、`node_unreachable`、
+`registration_rejected`。
 
 职责划分：
 
-- `server.py` 只做信封、stdout 守卫、异常兜底（含 `SystemExit`）、shutdown。
-  `serve(dispatch)` 的 `dispatch` 是命令表，未知命令回 `unknown_command`。
-- `ipc/separator.py` 定义重复命令的字段校验、响应构造、`SeparatorBackend` 协议
-  （`info`/`separate`）；`list_models` 这类扩展命令由后端自己声明
-  `optional` 方法，或由 worker 入口注册进命令表，不再走 `extra` 回调参数。
-  `SeparatorBackend` 从 `runtime.protocol` 迁到这里，worker 仍只依赖 runtime。
+- `karakara_runtime.node` 只放协议版本、能力名、错误码、manifest 与启动握手的数据
+  结构，不依赖 FastAPI 或 core。
+- 各节点进程用 FastAPI/uvicorn 提供上述接口，把请求交给自己的后端；和现有对齐
+  服务一样，worker 仍只依赖 runtime 与自身依赖。
+- `compute.instance` 与 `adapters/*_http.py` 是客户端，负责握手、调用、取消、错误
+  映射与租约；本地启动器只负责把进程拉起来并读出端口，不理解业务请求。
+- `runtime.protocol` 与行分隔 JSON 请求协议删除。
 
-## 8. 三个宿主怎么接
+## 8. 宿主怎么接
 
-每个对齐动作都要拿**两个租约**：对齐服务（service，通常 `managed=False`）与
-分离 worker（worker，仅在需要的 `vocals` 未提供时）。获取顺序固定为「先 service
-后 worker」，释放顺序相反，避免两个 job 交叉等待；两个租约的取消都订阅同一个
-token。
+每个对齐动作都要拿**两个租约**：对齐节点与分离节点（仅在需要的 `vocals` 未提供时）。
+获取顺序固定为「先对齐后分离」，释放顺序相反，避免两个 job 交叉等待；两个租约的
+取消都订阅同一个 token。app 不负责租约，这套逻辑在 engine 与 CLI 共用的 core 服务
+里。
 
 ### 8.1 CLI
 
-- 每次运行创建一个 `Pool`，`finally` 里 `close()`。
-- `--separator-cmd` 映射到 `spec.command`；其余分离参数映射到 spec 字段；
-  删除「环境变量作为隐式覆盖」的现状（见 §2.6），改为 CLI 选项与配置显式传入。
+- 每次运行创建一个 `Pool`，`finally` 里 `close()`。CLI 内嵌 core，不要求 engine。
+- 登记表默认命令可拉起本地节点；`--separator-cmd` 或不存在的显式配置映射到
+  `spec.command`，其余分离参数映射到 spec 字段。删除「环境变量作为隐式覆盖」的现状
+  （见 §2.6），改为 CLI 选项与配置显式传入。
+- 对齐节点同样通过池取得：配置了本地命令时由临时池拉起，结束时关闭；否则连接配置
+  的已有 URL。
 - 单文件与批处理：批处理里对同一 spec 反复 `acquire`，天然复用同一个实例。
-- 对齐服务也进池取租约，不再直接造 `HttpAligner`。
+- 退出路径显式关池，模型与子进程随之释放。
 
 ### 8.2 app
 
-- `MainWindow` 持有一个进程级 `Pool`，在 `closeEvent` 接受路径与
-  `QApplication.aboutToQuit` 调 `close()`（幂等）；已有的「分离中拒绝退出」前置
-  检查保留，改为检查租约是否仍在。
-- `SeparateWorker` 改成向池 `acquire`，不再每次 `build_separator`/`close`：连续
-  分离多首歌只付一次模型加载。分离取消（给对话框加取消按钮）不在本稿范围，
-  池已经提供能力。
-- 进程内对齐同时取 service 与 worker 两个租约；`vocals=已绑定的叶子轨` 时不取
-  worker 租约。
-- 池是普通线程安全对象，`QThread` 里 acquire、主线程里 list/close，不依赖 Qt
-  事件循环。
+- app 不持有 `Pool`，不 import `karakara_core.compute` 或 `adapters`，不发进程内
+  分离/对齐调用。所有计算、实例管理与产物读取都通过 engine 的 HTTP API。
+- app 的本地工作不经过 engine：音频解码、波形、播放、工程与撤销、歌词编辑、LRC
+  序列化、纯手动打轴都在 app 自己进程里完成。纯手动路径在 engine 停止或从未启动
+  时仍然完整可用。
+- 分离、分析、对齐、进度、取消、重试与实例预热/查看/停止都走 engine；app 只提交
+  意图与读取结果，不接触 worker 的 pid、argv、uv 环境或端口。
+- 现有 `Engine URL` 留空走进程内 core 的路径删除；engine 不可用时，需要计算的操作
+  明确报不可用，不静默降级到另一种实现。
+- app 可调 `/v1/instances` 进行预热、停止受管实例与查看状态；`command` 不能由 app
+  通过 HTTP 传给 engine。
 
 ### 8.3 engine
 
+- engine 是 app 的唯一计算入口，也是其生命周期内的资源管理者。lifespan 创建并
+  关闭进程内唯一的 `Pool`。
 - `_DefaultServiceFactory` 删除，替换为注入的 `Pool`。job runner：
-  1. 按 options 构造 service 与 worker 两个 spec（worker 视 `vocals` 可选）；
-  2. 注册 job 取消订阅，再 `with pool.acquire(...) as lease:`（订阅在 acquire
-     之前建立，等待期也能取消）；
-  3. 把两个 `lease.capability` 交给 `KaraokeService`；
+  1. 按 options 构造对齐与分离 spec（分离可选）；
+  2. 注册 job 取消订阅，再 `with pool.acquire(...) as lease:`（订阅在 acquire 之前
+     建立，等待期也能取消）；
+  3. 把 `lease.capability` 交给 `KaraokeService`；
   4. 退出时释放租约并退订。
 - 池默认 `max_instances_per_spec=1`，与 `KARAKARA_CONCURRENCY` 解耦：并发 2 意味着
-  两个 job 排队等同一个分离实例，而不是两份模型。
+  两个 job 排队等同一个节点实例，而不是两份模型。
+- 节点管理：负责本地节点的启动器调用与远程节点的注册表；远程节点接口只接受能力、
+  后端、模型、设备、目录与 URL 等可序列化参数。
 - lifespan 关闭池（幂等）；`/v1/health` 带池摘要（实例数、忙碌数、等待者数）。
-- 取消在分离阶段生效的实现是：manager 锁外触发 token，租约回调 FORCE 停 worker，
-  阻断中的调用抛 `Stopped`，runner 看到 token 已置位转 `Cancelled`，job 变
-  `cancelled`。
 
 ## 9. engine 接口
 
@@ -452,23 +538,24 @@ token。
 
 | 方法 | 路径 | 语义 |
 |---|---|---|
-| GET | `/v1/instances` | 全部实例状态；`?kind=worker\|service` 过滤 |
-| POST | `/v1/instances` | 请求体 `{kind, backend, model, device, model_dir, url}`；预热，幂等 |
+| GET | `/v1/instances` | 全部实例状态；支持 `?capability=separator\|aligner` 过滤 |
+| POST | `/v1/instances` | 请求体 `{capability, backend, model, device, model_dir, url}`；预热，幂等 |
 | GET | `/v1/instances/{id}` | 单实例状态与最近错误 |
-| DELETE | `/v1/instances/{id}?mode=graceful\|force` | 停止；默认 graceful；忙实例返回 202 与状态 |
-| POST | `/v1/shutdown` | 触发优雅退出 |
+| DELETE | `/v1/instances/{id}?mode=graceful\|force` | 停止受管实例；非受管实例返回 `409 not_managed` |
+| POST | `/v1/shutdown` | 触发 engine 优雅退出 |
 
 - `POST` 默认 `202` 加状态；同 spec 已有实例时直接返回同一 id。可选
   `?wait=ready&timeout_s=<n>`：在 HTTP 线程池里等就绪，成功 200，超时 202 加当前
   状态，不阻塞事件循环。失败（`model_missing` 等）返回 200 加 `state=failed`
   与 `error`，或者按错误码映射成 4xx/5xx，二选一后固定下来写在 schema 里。
-- 实例 id 是**进程内**标识：engine 重启后旧 id 404，客户端需要重新 `POST` 或
-  依赖 spec 幂等键。engine 必须单 uvicorn worker 进程；多进程会各自持有一份池，
-  这属于部署错误，启动时打印警告。
-- 外部 service（只有 url）只有在被 `POST`、`warm` 或首次 job 使用时才进列表，
-  `managed=false`，`DELETE` 返回 `409 not_managed`。
-- 池 `warm` 返回 `max_instances_per_spec > 1` 时命中的第一个实例；要指定哪个
-  只能 `GET /v1/instances` 后按 id 操作。`FAILED` 实例在 `POST` 时自动重建。
+- `url` 为空时使用 engine 配置的本地启动命令（来自登记表或 engine 配置）；`url` 非空
+  时接入已有节点，需通过白名单。
+- 实例 id 是**进程内**标识：engine 重启后旧 id 404，客户端需要重新 `POST` 或依赖
+  spec 幂等键。engine 必须单 uvicorn worker 进程；多进程会各自持有一份池，这属于
+  部署错误，启动时打印警告。
+- 外部节点只有在注册、被 `POST`、`warm` 或首次 job 使用时才进列表，`managed=false`。
+- 池 `warm` 返回 `max_instances_per_spec > 1` 时命中的第一个实例；要指定哪个只能
+  `GET /v1/instances` 后按 id 操作。`FAILED` 实例在 `POST` 时自动重建。
 
 ### 9.2 shutdown
 
@@ -487,36 +574,46 @@ token。
 - app 的能力判断与启动探测在阶段 5 一并接入：读取 manifest 的特性位决定是否显示
   相关操作，`EngineClient.health()` 才有调用方。
 
-### 9.4 控制面安全
+### 9.4 控制面与节点面安全
 
-- 控制类路由（`POST/DELETE /v1/instances`、`/v1/shutdown`）要求请求来源是回环
-  地址，并且 engine 绑定的 host 也是回环；否则 `403 control_local_only`。
-  「监听 `0.0.0.0` 时没有鉴权」的既有约束不因这些路由而改变。
-- 反向代理在本机会把来源变成回环，这一点写进文档，不提供假安全感。
+- app 使用的控制类路由（`POST/DELETE /v1/instances`、`/v1/shutdown`）要求请求来源
+  是回环地址，并且 engine 的控制监听地址也是回环；否则 `403 control_local_only`。
+- 远程节点注册是另一条节点面接口，不混进 app 控制面。它只在显式开启的非回环监听
+  地址上提供，要求预共享 token；默认 engine 只监听回环，不提供远程注册。
+- 远程节点使用可信局域网或 VPN。跨不可信网络需要 TLS，本稿不实现 TLS，但要求
+  节点面令牌与后续 TLS 配置不改变节点协议。
 - HTTP 请求体不接受 `command`；`url` 必须通过 `KARAKARA_ALIGNER_ALLOWED_HOSTS`
-  白名单（与现有 `options.aligner_url` 复用同一校验），拒绝非 http/https 与带
-  凭据的 URL。
+  白名单（与现有 `options.aligner_url` 复用同一校验），拒绝非 http/https 与带凭据
+  的 URL。不再需要引擎之外的对齐服务 URL 配置时，白名单随实例接口迁移。
 
-### 9.5 与 app 拉起 engine 的边界
+### 9.5 与 app 启动 engine 的边界
 
-app 拉起本地 engine 是后续的独立设计，默认手动启动，不自动。本稿只承诺它需要的
-三样东西：spec 的可序列化描述、`/v1/shutdown` 的优雅退出语义、manifest 的特性位。
-端口选择、uv 首次同步、日志归属、进程复用策略留给那份设计。
+app 拉起本地 engine 与连接已有 engine 两种方式都支持：
+
+- app 拉起的 engine 是 app 的子进程，归属 `owned`：app 退出时负责优雅关闭。
+- 用户或系统启动的 engine 是 `attached`：app 通过 URL 或发现结果连接，退出时保留。
+- 同一机器上避免两个 engine 同时持有池，端口选择、单实例锁、uv 首次同步、日志归属、
+  进程复用与 app 如何决定启动还是连接，属于启动器设计，另开文档。
+- 本稿只承诺它需要的三样东西：spec 的可序列化描述、`/v1/shutdown` 的优雅退出语义、
+  manifest 的特性位，以及节点目标与端口由 engine 统一管理。
 
 ## 10. 文档与闸门影响
 
-- `docs/current/pipeline.md`：worker 协议一节按 §7 重写；代码布局更新；池的职责。
+- `docs/current/pipeline.md`：节点协议一节按 §7 重写；代码布局更新；池的职责。
 - `docs/current/environments.md`：补「直连解释器、不再经 uv 包装」、`uv sync` 的
   触发与超时、`UV_PROJECT_ENVIRONMENT`。
-- `docs/current/logging.md`：补 `KARAKARA_WORKER_TAG` 的优先级与两变量契约的变化。
-- `docs/current/limits.md`：取消语义按 kind 分开写（service 是「不再等待」，
-  worker 是杀进程、丢热实例），并更新 `engine` 只支持 align job 的现状。
+- `docs/current/logging.md`：补 `KARAKARA_WORKER_TAG` 的优先级与两变量契约的变化；
+  本地节点 stdout 只留启动握手。
+- `docs/current/limits.md`：取消语义按 managed 与非受管节点分开写，并更新 `engine`
+  只支持 align job 的现状。
 - `packages/karakara-engine/README.md`：实例接口、shutdown、健康摘要、新的环境变量
   （`KARAKARA_WORKER_IDLE_TTL_S`、`KARAKARA_SHUTDOWN_GRACE_S`、
-  `KARAKARA_UV_SYNC_TIMEOUT_S`）。
-- `app/README.md`：分离复用池、退出时关池。
-- `packages/karakara-core/tests/test_architecture.py`：新增三条规则（领域不 import
-  compute/adapters、compute 不 import 宿主、worker 不 import core）。
+  `KARAKARA_UV_SYNC_TIMEOUT_S`）、远程节点注册与令牌。
+- `app/README.md`：删除计算走进程内 core 的描述；写明所有计算经 engine HTTP，纯手动
+  路径不需要 engine；退出时关闭自己拉起的 engine。
+- `packages/karakara-core/tests/test_architecture.py`：新增规则：领域不 import
+  compute/adapters；compute 不 import 宿主；app 不 import compute/adapters 且不创建
+  池；worker 不 import core。
 - `tests/test_worker_layout.py`：worker 只依赖 runtime 的约束不变，日志标签断言随
   `KARAKARA_WORKER_TAG` 调整。
 - `docs/current/limits.md` 里「`KARAKARA_SEPARATOR_CMD` 承诺」被删除后在 CLI 帮助
@@ -526,74 +623,96 @@ app 拉起本地 engine 是后续的独立设计，默认手动启动，不自�
 
 每一步保持 `just check` 绿；每一步结束都能独立回滚。
 
-0. **特征测试与注入缝**：加只依赖标准库的假 worker（可配置慢启动、延迟、崩溃、
-  派生孙进程）。先在 `build_separator`/spec 构造处加一个可注入的 spec/command
-  缝，让 CLI、engine、app 都能走假 worker，并把「不被测试覆盖的真实协议链路」
-  补上。明确列出「必须保持不变」与「阶段 3 有意改变」的两份测试清单；现有
-  `test_runner.py` 的并发每 job 独占与 `test_cli.py` 的批处理复用列入后者。
-  同时把 `KARAKARA_SEPARATOR_CMD` 的坏行为重置成显式配置传参。
-1. **`runtime.ipc` 重构**：信封、错误码、`ping`、握手、命令表；两个 worker 与
-   客户端跟随；删除 `runtime.protocol`。行为不变。
+0. **特征测试与注入缝**：加只依赖标准库的假 HTTP 计算节点（可配置慢启动、延迟、
+   崩溃、派生孙进程），先在 spec 构造与本地启动器处加可注入的缝，让 CLI、engine
+   都能走假节点；把「不被测试覆盖的真实 HTTP 链路」补上。明确列出「必须保持不变」
+   与「阶段 3 有意改变」的两份测试清单；现有 `test_runner.py` 的并发每 job 独占与
+   `test_cli.py` 的批处理复用列入后者。同时把 `KARAKARA_SEPARATOR_CMD` 的坏行为
+   重置成显式配置传参。
+1. **统一 HTTP 节点协议**：抽象 `karakara_runtime.node` 的公共契约；两个分离 worker
+   改为 HTTP 节点，core 的分离客户端改为 HTTP；对齐节点按同一错误信封与 info 接口
+   对齐；本地启动器解析端口并做启动握手；删除 `runtime.protocol` 与行分隔 JSON。
+   行为不变。
 2. **能力层与目录拆分**：先把 `AlignedWord`/`LangCode`/postprocess 迁到
-   `capability.py` 与 `postprocess.py`，再只把 HTTP 与子进程实现搬到 `adapters/`，
-   删除两个 ABC；三个宿主的类型引用切换。行为不变。
+   `capability.py` 与 `postprocess.py`，再只把 HTTP 客户端搬到 `adapters/`，
+   删除两个 ABC；宿主的类型引用切换。行为不变。
 3. **池落地，按宿主拆三步**：
-   - 3a CLI 接入池（含 service 租约），删除 core 的 `close` 取消路径与 atexit。
+   - 3a CLI 接入池并内嵌 core，本地拉起节点，删除 core 的 `close` 取消路径与
+     `atexit` 滥用。
    - 3b engine 接入池，删除 `_DefaultServiceFactory` 与并发分支，取消订阅接到
-     manager 锁外。
-   - 3c app 接入池，`closeEvent` 与 `aboutToQuit` 关池。
+     manager 锁外；engine 补齐 separate/align job 与取消/进度。
+   - 3c app 切到纯 HTTP 客户端：删除进程内 core 计算路径与 `Pool`，计算、进度与
+     取消全部走 engine；纯手动路径不依赖 engine。实例操作在阶段 5 的实例接口落地后
+     接入。
 4. **启动修正**：直连解释器与 `UV_PROJECT_ENVIRONMENT`、`uv sync` 缓存与错误细分、
    Windows Job Object / POSIX 进程组、优雅关闭分级、`KARAKARA_WORKER_TAG` 日志。
    这一步前先补平台集成测试（真实 uv 包装与 venv 的行为、孙进程清理）。
-5. **engine 实例接口与 shutdown**：`/v1/instances`、`/v1/shutdown`、uvicorn Server
-   句柄、健康摘要、manifest 特性位、app 能力判断与启动探测。
-6. **可选阶段**：本地对齐服务纳管（`command` 形式的 service 实例）；app 拉起 engine
-   按 §9.5 另开设计。
-7. **收尾**：文档、架构测试、机械重命名（`karakara_core/core.py` → `pipeline.py`、
+5. **远程节点与实例接口**：节点面注册、令牌校验、URL 白名单、非受管实例进池；
+   `/v1/instances`、`/v1/shutdown`、uvicorn Server 句柄、健康摘要、manifest 特性位；
+   app 的实例操作、能力判断与启动探测接入。
+6. **引擎启动方式**：支持 app 拉起的 owned engine 与外部 attached engine，归属与
+   退出行为按 §9.5；启动器细节另开设计。
+7. **可选阶段**：本地对齐节点由 engine/CLI 默认拉起的策略，以及其它本地节点的
+   纳管。
+8. **收尾**：文档、架构测试、机械重命名（`karakara_core/core.py` → `pipeline.py`、
    `service.py` 拆分）单独提交，不与行为改动混在一起。
 
 ## 12. 验收
 
 - 行为等价：同一份 vocals 与歌词，CLI 产物逐字节一致；engine 的 job API 路径与响应
   形状不变（新增实例接口除外）；app 分离产出的文件集合一致。
-- 资源：进程退出后无残留子进程（Windows 与 POSIX 都测，含假 worker 派生孙进程）；
-  重复 `warm` 不重复起进程；`idle_ttl_s` 到点回收；`close()` 期间新请求得到
-  `PoolClosed` 而不是挂死；close 幂等。
-- 错误：`model_missing` 能在 `warm` 阶段报出（worker 的 `info` 预检）；
-  `crashed`/`timeout`/`stopped`/`busy_timeout`/`stop_failed` 各有确定性来源；
-  engine 的错误映射覆盖 §7 的每个码，并带 `retryable` 与 remediation。
-- 取消：等待租约中取消 → `AcquireCancelled` 立刻返回；分离中取消（假 worker 延迟
-  30 秒）→ 2 秒内 job 变 `cancelled` 且 worker 进程消失；对齐请求中取消 → 请求
-  线程退出，服务端不受影响；取消优先级正确（`Cancelled` 不被 `Stopped` 盖住）。
-- 控制面：非回环来源访问控制路由返回 403；请求体带 `command` 被拒绝；`url`
-  不在白名单被拒绝。
+- 边界：app 不存在进程内分离/对齐路径，不 import compute/adapters，不创建池；所有
+  计算经 engine HTTP 完成。纯手动路径在 engine 未启动时仍可用。
+- 节点：本地与远程节点使用同一 HTTP 客户端与错误码；输入音频以 HTTP 上传，产物
+  以 HTTP 回传，协议中不出现远端主机路径；远程不可达节点探活失败后被移出池。
+- 资源：本地受管节点退出后无残留子进程（Windows 与 POSIX 都测，含假节点派生孙
+  进程）；重复 `warm` 不重复起进程；`idle_ttl_s` 到点回收；`close()` 期间新请求
+  得到 `PoolClosed` 而不是挂死；close 幂等。
+- 错误：`model_missing` 能在 `warm` 阶段报出；`crashed`/`timeout`/`stopped`/
+  `busy_timeout`/`stop_failed` 各有确定性来源；engine 的错误映射覆盖 §7 的每个码，
+  并带 `retryable` 与 remediation。
+- 取消：等待租约中取消 → `AcquireCancelled` 立刻返回；本地分离中取消（假节点延迟
+  30 秒）→ 2 秒内 job 变 `cancelled` 且节点进程消失；远程取消遵守节点协作语义，
+  不承诺远端进程被杀；对齐请求中取消 → 请求线程退出，服务端不受影响；取消优先级
+  正确（`Cancelled` 不被 `Stopped` 盖住）。
+- 控制面与节点面：非回环来源访问控制路由返回 403；远程注册必须带令牌；请求体带
+  `command` 被拒绝；`url` 不在白名单被拒绝；默认不开放非回环节点面。
 - shutdown：有 running job 时 `/v1/shutdown` 在 grace 内返回 202，lifespan 完成
-  取消、关池、进程退出；重复调用幂等。
+  取消、关池、进程退出；重复调用幂等；app 只关闭 owned engine。
 - 闸门：`just check` 全绿；架构测试新增规则先用已知坏样本自检。
 
 ## 13. 非目标与风险
 
-非目标：跨机器资源调度、远程分离 worker、分布式池、鉴权体系、GUI 资源面板
-（最多状态栏一行）、保留旧接口、分离取消的 UI 按钮。
+非目标：跨机器资源调度、节点自动发现、NAT 穿透、远程 worker 的反向隧道、共享文件
+系统、分布式池、鉴权体系、多用户、跨机器 job 迁移、GUI 资源面板（最多状态栏一行）、
+保留旧接口、分离取消的 UI 按钮。形态接近主从式计算服务，但不是分布式调度器。
 
 风险：
 
 - **Windows 进程树**：Job Object 的 ctypes 实现需要平台测试；`taskkill` 回退在
-  受限环境可能不可用。真实 worker 是否派生孙进程仍未核实，假 worker 的孙进程用例
-  先覆盖住。
+  受限环境可能不可用。真实节点是否派生孙进程仍未核实，假节点的孙进程用例先覆盖住。
 - **uv 环境解析**：`UV_PROJECT_ENVIRONMENT` 的路径语义、uv 版本差异、多个宿主进程
   同时首次 `uv sync` 同一项目的并发行为，都需要实现前用当前 uv 版本实测确认。
+- **HTTP 本地开销**：本地节点也从 stdio 改成 HTTP，增加回环上传下载与大文件内存
+  占用。分离与对齐耗时以分钟计，网络开销不是主项，但要限制请求体大小与临时文件
+  生命周期。
+- **远程取消**：外部节点无法被 engine 强杀，取消只能是协作式的。节点若不支持中止
+  计算，engine 必须明确报语义而不是误以为 GPU 已空闲。
+- **节点面安全**：默认回环，远程注册需要显式开启非回环监听、令牌与可信网络；不要把
+  app 控制面的无鉴权假设延伸到节点面。
 - **三种线程宿主**：CLI 单线程、app 的 QThread、engine 的线程池；池用
   `threading.Condition`，回调必须非阻塞，测试覆盖等待中被取消与被 close 打断。
-- **迁移期行为回归**：靠阶段 0 的假 worker 与端到端测试；每个阶段先跑 `just check`。
+- **迁移期行为回归**：靠阶段 0 的假节点与端到端测试；每个阶段先跑 `just check`。
 - **GPU 显存**：默认一 spec 一实例是安全值；调大要显式提示倍数。
-- **控制面**：回环限制挡不住本机反向代理，文档写明。
+- **启动归属**：app 拉起与外部启动并存时，必须有单实例锁或端口发现，避免同机两份池。
 
 ## 14. 未决问题
 
-1. 本地对齐服务是否在阶段 6 纳管（`command` 形式的 service 实例）：能力上本稿
-   已经预留，是否现在就做留给实现顺序决定。
-2. app 拉起 engine 的启动器：复用本稿的 spec 序列化与 `/v1/shutdown`，端口选择、
-   uv 首次同步、日志归属另开设计，默认手动启动。
-3. `KaraokeService` 是否改成接收 `SeparatorProvider` 而不是能力实例：当前方案是
+1. app 拉起 engine 的启动器：端口选择、单实例锁、uv 首次同步、日志归属与复用
+   策略，另开设计；本文只定义 owned/attached 的归属语义与所需接口。
+2. `KaraokeService` 是否改成接收 `SeparatorProvider` 而不是能力实例：当前方案是
    调用方持有租约再传实例，改动最小；若以后要对齐阶段也做更细的资源调度，再升级。
+3. CLI 的对齐节点默认策略：是默认拉起本地对齐节点命令并随批处理退出关闭，还是
+   要求用户提供已有对齐节点 URL，实现时按默认安装体积与启动延迟决定。
+4. 节点间协议的 OpenAPI schema 与错误码映射的最终形状在阶段 1 固化；本文只约束
+   语义与不得传递远端主机路径的边界。

@@ -178,6 +178,7 @@ app 持有工程。engine 不保存工程状态。
 ## 8. 与 aligner 的边界
 
 - aligner 是建议器，不是权威。它的输出进入工程后就是普通的时间数据，用户可以改、可以锁、可以整行丢掉。
+- app 的计算路径一律通过 engine 的 HTTP API；进程内只保留工程、波形、播放、文本编辑与序列化。
 - app 不要求 engine 常驻。纯手动路径在 engine 停止、模型缺失、没有 GPU 时仍然可用。
 - 粗打后逐字化时，app 把当前行时间写进请求的 LRC，engine 按这些行区间切词；engine 不需要理解 app 的工程模型。
 - 重新对齐选中行时，请求里的 `lyrics` 始终是完整 LRC，`only_lines` 只列出选中且未锁定的行；core 原样保留未列出的行。
@@ -240,7 +241,7 @@ CLI 只保留「音频 + 行级 LRC -> 逐字 LRC」：`align`（单文件）、
 
 ## 14. 开放问题
 
-- **app 技术栈已选 PySide6**：与现有 Python 栈、隔壁 PySide6 经验、Windows 音频延迟更匹配。2026-12-12 的 spike 已过 offscreen 与真实窗口渲染（含 1440p/150% 的 2559x1440 physical）、工程保存/撤销、WASAPI 冒烟；ASIO 在当前缓冲配置下反而更慢。app 骨架已经按 PySide6 起，工程/时间轴/播放/手动行级打轴、逐词编辑与进程内/可选 engine 对齐可用；打包/IME/DPI 仍未验证，见 [spike 记录](../records/2026-12-12-pyside6-spike.md) 与 [app/README.md](../../app/README.md)。
+- **app 技术栈已选 PySide6**：与现有 Python 栈、隔壁 PySide6 经验、Windows 音频延迟更匹配。2026-12-12 的 spike 已过 offscreen 与真实窗口渲染（含 1440p/150% 的 2559x1440 physical）、工程保存/撤销、WASAPI 冒烟；ASIO 在当前缓冲配置下反而更慢。app 骨架已经按 PySide6 起，工程/时间轴/播放/手动行级打轴、逐词编辑与进程内/可选 engine 对齐可用；目标形态按计算资源设计撤掉进程内计算，所有计算经 engine HTTP；打包/IME/DPI 仍未验证，见 [spike 记录](../records/2026-12-12-pyside6-spike.md) 与 [app/README.md](../../app/README.md)。
 - **工程文件格式**：JSON schema 的版本与迁移；音频默认引用还是复制；自动保存与崩溃恢复的粒度。
 - **多歌手模型**：一个歌手一条歌词轨，还是歌词轨内用 speaker 字段；分离是否要按歌手拆 stem。
 - **参考音轨**：多条参考轨的同步、偏移、增益、A/B 是否有独立模型；是否允许参考轨不参与对齐。
