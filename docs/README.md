@@ -42,7 +42,7 @@
 | [2026-12-13-audio-tree-text-draft.md](design/2026-12-13-audio-tree-text-draft.md) | 音频树、显式分离、歌词轨绑定、TextDraft、草稿对齐与 Fill |
 | [2026-12-14-timeline-selection.md](design/2026-12-14-timeline-selection.md) | 播放头拖动区域、空白框选、行块多选与批量命令 |
 | [2026-12-14-compute-resource-abstraction.md](design/2026-12-14-compute-resource-abstraction.md) | 计算资源的抽象与生命周期：能力/spec/实例/池、统一 HTTP 计算节点、engine 代管资源、CLI 临时池、取消与进程启停 |
-| [2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md) | engine/app/core/cli 的拆分、HTTP API、job/SSE、资源池与迁移阶段 |
+| [2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md) | core/engine/app 拆分、CLI 作为 core 的 cli 附加能力、HTTP API、资源池与迁移阶段 |
 
 ## current/
 

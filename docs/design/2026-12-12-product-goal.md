@@ -210,7 +210,7 @@ LRC 方言与序列化契约见[拆分稿](2026-12-08-engine-app-refactor.md) §
 
 ## 10. CLI 范围
 
-CLI 只保留「音频 + 行级 LRC -> 逐字 LRC」：`align`（单文件）、`batch`（批量）、`doctor`、`version`。默认进程内调 core，不要求 engine；旧命令别名保留一个迁移期。
+CLI 只保留「音频 + 行级 LRC -> 逐字 LRC」：`align`（单文件）、`batch`（批量）、`doctor`、`version`。默认进程内调 core，不要求 engine；旧命令别名保留一个迁移期。CLI 是 core 的 `karakara_core.cli` 附加入口，不单独发行包；删除 tkinter 交互，`batch` 使用 input glob 匹配输入。
 
 命令、开关、退出码与兼容策略见[拆分稿](2026-12-08-engine-app-refactor.md) §7。
 

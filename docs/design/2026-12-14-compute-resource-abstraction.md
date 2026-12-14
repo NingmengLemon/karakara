@@ -19,8 +19,9 @@
 - **engine** 是 app 的唯一计算入口，也是自身运行期间资源的唯一管理者。
 - **app** 只持有工程、界面、播放、手工编辑与本地序列化。app 不持有池，不做进程内
   计算调用，不直接接触节点进程或节点的 HTTP 接口。
-- **CLI** 是短生命周期的批处理宿主：内嵌 core，每次运行创建临时池，自己拉起本地
-  节点，结束后关闭并释放模型，不依赖 engine。
+- **CLI** 是短生命周期的批处理宿主，入口位于 `karakara_core.cli`，作为 core 的
+  附加能力而不是独立发行包。每次运行创建临时池，自己拉起本地节点，结束后关闭并
+  释放模型，不依赖 engine。
 - 计算节点统一走 HTTP。本地拉起与远程注册只区别「节点从哪里来」，不区别协议。
 
 远程节点只覆盖 engine 能直连的可信局域网或 VPN；不做 NAT 穿透、跨机器调度、
@@ -114,6 +115,7 @@ karakara_core/
     separator_http.py   StemSeparator 的 HTTP 客户端，分离节点的协议细节
     aligner_http.py     Aligner 的 HTTP 客户端
     local_launch.py     解释器解析、uv sync、本地进程树、启动握手
+  cli/                  命令行入口：argparse、input glob 批处理、退出码与人类输出
   （其余领域模块保持原处：service、pipeline、offset、preprocess、trim、utils）
 
 karakara_runtime/
@@ -128,15 +130,21 @@ karakara_engine/
 workers/*             每个节点都是 HTTP 服务，仍只依赖 karakara_runtime 和自身依赖
 ```
 
-不新开包：engine、CLI、core 本来都在同一 workspace。边界用架构测试守：
+不新开包：engine 与 core 本来就在同一 workspace，CLI 作为 `karakara_core.cli` 子包
+存在。边界用架构测试守：
 
 - 领域模块（`service`、`pipeline`、`offset`、`preprocess`、`trim`、`utils`）只 import
   `capability`、`postprocess` 与同层，不得 import `compute` 与 `adapters`。
 - `compute` 只 import `capability` 与 `karakara_runtime`，不 import 宿主。
 - `adapters` 只 import `capability`、`compute`、`karakara_runtime`。
+- `cli` 是外层入口，只 import core 公共 API；领域、`compute`、`adapters` 与宿主
+  不得 import `karakara_core.cli`。只有 `cli` 可以使用 argparse、`print` 与
+  `sys.exit`。
 - `app` 不得 import `karakara_core.compute`、`karakara_core.adapters`，不得创建
   `Pool`；复用的纯领域类型与 LRC 序列化不在此限。
 - worker 包只依赖 `karakara_runtime`，不得 import `karakara_core`。
+- 不再有独立的 `karakara-cli` 发行包与 `karakara_cli` 导入名；`karakara` 命令由
+  `karakara_core.cli:main` 提供。
 
 `capability.py` 还接收从 `karakara_core.aligner.abc` 搬出来的 `AlignedWord` 与
 `LangCode`，从 `aligner/postprocess.py` 搬出来的纯算法（零长度合并、细分）放到
@@ -493,14 +501,24 @@ DRAINING/STOPPING，它只会在探测失败时标记 FAILED 并从池中移除�
 
 ### 8.1 CLI
 
-- 每次运行创建一个 `Pool`，`finally` 里 `close()`。CLI 内嵌 core，不要求 engine。
-- 登记表默认命令可拉起本地节点；`--separator-cmd` 或不存在的显式配置映射到
-  `spec.command`，其余分离参数映射到 spec 字段。删除「环境变量作为隐式覆盖」的现状
-  （见 §2.6），改为 CLI 选项与配置显式传入。
+- CLI 入口位于 `karakara_core.cli`，不是独立发行包；每次运行创建一个 `Pool`，
+  `finally` 里 `close()`。CLI 内嵌 core，不要求 engine。
+- 删除 tkinter 与 `interactive.py`，不做文件对话框或 `input()` 补全；参数缺失、
+  输出路径冲突或没有匹配输入时非零退出。无参数时只打印帮助。
+- 单文件默认输出 `<lyrics>.kara.lrc`，可用 `-o` 覆盖；交互式询问删除。
+- `batch` 的输入是命令行给出的 glob 模式，例如 `karakara batch "songs/**/*.lrc"`。
+  按匹配到的 LRC 与同目录同 stem 的音频配对，排除 `*.kara.lrc`；找不到或不唯一
+  同名音频的项默认跳过并汇总，`--strict-pairs` 时失败。不再保留目录扫描器与
+  `--batch-dir`。
+- 登记表默认命令可拉起本地节点；`--separator-cmd` 或显式配置映射到 `spec.command`，
+  其余分离参数映射到 spec 字段。删除「环境变量作为隐式覆盖」的现状（见 §2.6），
+  改为 CLI 选项与配置显式传入。
 - 对齐节点同样通过池取得：配置了本地命令时由临时池拉起，结束时关闭；否则连接配置
   的已有 URL。
-- 单文件与批处理：批处理里对同一 spec 反复 `acquire`，天然复用同一个实例。
-- 退出路径显式关池，模型与子进程随之释放。
+- 批处理里对同一 spec 反复 `acquire`，天然复用同一个实例。退出路径显式关池，模型
+  与子进程随之释放。
+- `doctor` 与 `version` 保留；`version` 只报告一个 core/CLI 版本，不再有 CLI 与
+  core 两个版本号。
 
 ### 8.2 app
 
@@ -654,8 +672,12 @@ app 拉起本地 engine 与连接已有 engine 两种方式都支持：
    退出行为按 §9.5；启动器细节另开设计。
 7. **可选阶段**：本地对齐节点由 engine/CLI 默认拉起的策略，以及其它本地节点的
    纳管。
-8. **收尾**：文档、架构测试、机械重命名（`karakara_core/core.py` → `pipeline.py`、
-   `service.py` 拆分）单独提交，不与行为改动混在一起。
+8. **CLI 收回与收尾**：把 CLI 从独立 `karakara-cli` 包移到 `karakara_core.cli`，
+   console script 改由 core 提供，删除 tkinter 交互与目录扫描版 batch，改为
+  input glob；架构测试改成模块级边界。文档、架构测试、机械重命名
+   （`karakara_core/core.py` → `pipeline.py`、`service.py` 拆分）单独提交，不与
+   行为改动混在一起。同时清理代码与测试注释里残留的「实测」式叙述：能指向
+   `docs/records/` 的改成链接，不能复现或只有历史背景的删掉，避免注释变成过期报告。
 
 ## 12. 验收
 

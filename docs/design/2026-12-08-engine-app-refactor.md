@@ -1,9 +1,9 @@
 # Engine / App 拆分设计
 
-- 状态：设计稿；阶段 1（core 服务化）、阶段 2（core/cli 包拆分）与 app 骨架、engine align 骨架已落地；CLI 命令集收缩与删除 `interactive.py` 尚未做
+- 状态：设计稿；阶段 1（core 服务化）与 app 骨架、engine align 骨架已落地；CLI 收回 core 与命令集收缩尚未做
 - 日期：2026-12-08
-- 决策：`core + engine + cli + app` 四块；engine 不保存工程但管理进程内计算资源；工程由 app 持有；app 技术栈已选 PySide6；CLI 只保留行级歌词逐字化
-- 计算资源与访问路径按 [2026-12-14-compute-resource-abstraction.md](2026-12-14-compute-resource-abstraction.md) 修订：app 只经 engine HTTP 使用计算资源，CLI 仍内嵌 core
+- 决策：`core（含 CLI）+ engine + app`，runtime 为共用底座；engine 不保存工程但管理进程内计算资源；工程由 app 持有；app 技术栈已选 PySide6；CLI 作为 `karakara_core.cli` 附加能力，只保留行级歌词逐字化
+- 计算资源与访问路径按 [2026-12-14-compute-resource-abstraction.md](2026-12-14-compute-resource-abstraction.md) 修订：app 只经 engine HTTP 使用计算资源，CLI 内嵌 core
 - 产品目标：[2026-12-12-product-goal.md](2026-12-12-product-goal.md)
 - 关联：当前行为见 [../current/pipeline.md](../current/pipeline.md)、[../current/aligner.md](../current/aligner.md)、[../current/logging.md](../current/logging.md)、[../current/offset.md](../current/offset.md)；本文只描述准备怎么改
 - 前情：全库审查在 2026-12-07 做了一轮，P0「没有词级时间仍算成功」已在 2026-12-08 修复；本文不重复审查结论
@@ -14,9 +14,9 @@
 
 产品目标：app 为主，CLI 只保留「行级 LRC -> 逐字 LRC」。这要求结构做四件事：
 
-1. **core 是纯后端库**：领域模型、流水线、服务层、报告，不依赖 CLI、HTTP、UI。
-2. **engine 是 FastAPI 后端**：把 core 暴露成 HTTP/OpenAPI，管理短生命周期的 job，不持有工程。
-3. **cli 是窄命令行**：只做单文件/批量的行级歌词逐字化，外加 `doctor`/`version`；默认进程内调 core，不要求 engine。
+1. **core 的领域层是纯后端库**：领域模型、流水线、服务层、报告，不依赖 CLI、HTTP、UI；`karakara_core.cli` 是 core 内独立的外层入口，只调用公共 API。
+2. **engine 是 FastAPI 后端**：把 core 暴露成 HTTP/OpenAPI，管理短生命周期的 job 与进程内资源池，不持有工程。
+3. **cli 是窄命令行**：位于 `karakara_core.cli`，只做单文件/批量的行级歌词逐字化，外加 `doctor`/`version`；默认进程内调 core，不要求 engine。
 4. **app 是主产品**：多轨时间轴、波形、预览、手动打轴、工程与缓存都由 app 持有；它始终通过 engine HTTP 取计算能力与资源操作，不进程内调 core 计算；纯手动路径可以完全不用 engine。
 
 workers 保持独立 uv project；runtime 保持共用底座。
@@ -40,8 +40,8 @@ app（主产品；PySide6，独立进程）
                                 ├─> 池与本地启动器 ──> 本地计算节点
                                 └─> HTTP ──> 远程计算节点
 
-karakara-cli（karakara 命令）
-  └─ 进程内 ──> karakara-core（临时池）
+karakara_core.cli（karakara 命令，core 的附加能力）
+  └─ 进程内 ──> karakara-core 公共 API（临时池）
                   └─> HTTP 计算节点（本地拉起或已有）
 
 karakara-core ──> karakara-runtime
@@ -50,9 +50,8 @@ workers/*     ──> karakara-runtime
 
 ```text
 packages/
-  karakara-core/       # 纯 Python 库：领域、流水线、服务、报告、序列化
+  karakara-core/       # 纯 Python 库：领域、流水线、服务、报告、序列化、cli/ 子包
   karakara-engine/     # FastAPI 后端：app/、jobs/、schemas/、manifest
-  karakara-cli/        # CLI：align / batch / doctor / version
   karakara-runtime/    # 共用底座：路径、日志、节点协议基础类型
 app/                   # PySide6 GUI；workspace 成员，桌面产物独立打包
 workers/               # 独立 uv project，提供 HTTP 计算节点
@@ -63,7 +62,7 @@ docs/
   archive/             # 历史
 ```
 
-workspace 现在有四个成员：app、core、cli、runtime；旧 `karakara-gui` 已删除。`karakara` 命令名保留，Python import 名是 `karakara_cli` / `karakara_core` / `karakara_engine` / `karakara_runtime`。
+目标形态下 workspace 成员是 app、core、runtime；engine 仍是独立 uv project；旧 `karakara-gui` 已删除。`karakara` 命令名保留，console script 由 core 提供，Python import 名是 `karakara_core`（含 `karakara_core.cli`）/ `karakara_engine` / `karakara_runtime`；`karakara-cli` 包与 `karakara_cli` 导入名删除。
 
 app 已进 workspace，和 core/cli/runtime 共享根 `.venv`。桌面打包与签名仍按独立产物处理；是否分仓在阶段 6 再评估。
 
@@ -71,24 +70,23 @@ app 已进 workspace，和 core/cli/runtime 共享根 `.venv`。桌面打包与�
 
 | 包 | 导入名 | 职责 | 允许依赖 |
 |---|---|---|---|
-| `karakara-core` | `karakara_core` | 领域模型、流水线、服务、节点客户端、报告、LRC 序列化 | runtime、llp、numpy、av、requests、标准库 |
+| `karakara-core` | `karakara_core` | 领域模型、流水线、服务、节点客户端、报告、LRC 序列化；`cli/` 提供命令行入口 | runtime、llp、numpy、av、requests、标准库 |
 | `karakara-engine` | `karakara_engine` | FastAPI 应用、job 管理、资源池、节点注册、schema、OpenAPI、manifest | core、runtime、fastapi、pydantic、uvicorn |
-| `karakara-cli` | `karakara_cli` | 参数解析、单文件/批处理、doctor/version、控制台输出 | core、runtime；不依赖 engine |
 | `karakara-runtime` | `karakara_runtime` | 仓库定位、日志配置、节点协议基础类型 | 仅标准库 |
 | app | PySide6 | 工程状态、多轨时间轴、播放、缓存、GUI、OpenAPI 客户端 | engine HTTP（计算与资源）；纯领域类型/LRC 序列化可复用 core |
 
 依赖方向必须单向：
 
 ```text
-core -> runtime
+core 领域模块 -> runtime
+core.cli -> core 公共 API、argparse/sys（不反向被领域模块 import）
 engine -> core, runtime
-cli -> core, runtime
 app -> engine HTTP（全部计算与资源操作）
 app -> core（仅纯领域类型与序列化，可选；不得 import compute/adapters）
 workers -> runtime
 ```
 
-core 不 import FastAPI、pydantic、uvicorn、argparse、tkinter，也不 import engine/cli/app。架构闸门在 `packages/karakara-core/tests/test_architecture.py`，用 AST 检查这些边界，防止以后回流。
+core 的领域、服务与节点客户端模块不 import FastAPI、pydantic、uvicorn、argparse、tkinter，也不 import engine/app 或 `karakara_core.cli`；只有 `karakara_core.cli` 可以使用 argparse、`print` 与 `sys.exit`。架构闸门在 `packages/karakara-core/tests/test_architecture.py`，用 AST 按模块检查这些边界，防止以后回流。
 
 core 的依赖也要顺手收缩：`pydantic`、`pypinyin`、`zhconv`、`regex`、`eval-type-backport` 不属于 core 的运行时依赖；`soundfile` 只在测试/worker 用。engine 需要 pydantic，worker 需要各自的重依赖，各自声明。
 
@@ -120,6 +118,10 @@ karakara_core/
     aligner_http.py    # HttpAligner 客户端
     separator_subprocess.py
     debug.py           # AudioDumper
+  cli/
+    __main__.py        # karakara 命令入口
+    cli.py             # argparse、退出码、人类/JSON 输出
+    batch.py           # input glob 展开与配对，调用 BatchService
   utils/
     lang.py
     metadata.py
@@ -183,13 +185,16 @@ app 的工程模型、多轨、撤销栈、手动打轴都在 app 侧，不塞�
 
 ### 5.4 纯后端边界
 
-core 里禁止：
+以下禁令适用于 core 的领域、服务与节点客户端模块，不适用于外层入口 `karakara_core.cli`：
 
 - `argparse`、`click`、`sys.argv`；
 - `print`/`input`、`sys.exit`；
 - `tkinter`、`interactive.py`；
 - 读取 CLI 环境变量来改变行为（配置由调用方传入）；
-- 直接 import `karakara_engine` / `karakara_cli` / app。
+- 直接 import `karakara_engine` / app，或领域模块 import `karakara_core.cli`。
+
+`karakara_core.cli` 只允许 import argparse、sys 与 core 公共 API，负责参数解析、输入
+匹配、输出与退出码；它不得被领域模块、engine 或 app import。
 
 允许：`logging`（不自配 handler）、文件 IO（读 LRC/音频、写临时产物/批处理结果）、计算节点 HTTP 客户端与本地启动器。
 
@@ -321,18 +326,25 @@ job 状态：
 
 ```text
 karakara align   -l song.lrc -a song.flac -o song.kara.lrc [options]
-karakara batch   --batch-dir ... --output-dir ... [options]
+karakara batch   "songs/**/*.lrc" [--output-dir ...] [options]
 karakara doctor
 karakara version
 ```
 
+- CLI 是 core 的附加能力，入口为 `karakara_core.cli`，console script 由 `karakara-core`
+  提供；不保留独立的 `karakara-cli` 包与 `karakara_cli` 导入名。
 - `align` 与 `batch` 只做「音频 + 行级 LRC -> 逐字 LRC」。这是 CLI 唯一的产品能力。
 - 默认进程内调 `karakara_core`，不要求启动 engine，也不提供 `--engine-url` 模式。engine 是 app 的后端，不是 CLI 的运行前提。
 - 旧命令 `karakara -l ... -a ...` 在迁移期保留为 `align` 的别名，给一个弃用提示；不要突然破坏脚本。
 - `--json` 输出 `RunReport`/`FileReport`，方便 CI/调试；人类输出仍然简洁。
-- `batch` 的目录发现、配对、逐项错误、`--strict-pairs`、`--fail-fast` 保留；批处理不要求 engine。
-- `doctor` 检查模型/submodule、worker 命令、配置路径；不要求 engine 在跑。`version` 输出 CLI 与 core 的版本。
-- 删除 `interactive.py` 与 tkinter；无参数时只打印帮助。文件选择、工程、时间轴编辑都交给 app。
+- `align` 默认输出 `<lyrics>.kara.lrc`，可用 `-o` 覆盖；缺少必填输入或输出冲突时非零退出，不弹交互提示。
+- `batch` 的输入是命令行给出的 glob 模式，由程序展开后按同目录同 stem 配对 LRC 与音频，
+  排除 `*.kara.lrc`；未配对或同名音频不唯一的项默认跳过并汇总，`--strict-pairs`
+  时失败。`--output-dir` 与 `--fail-fast` 保留，不再提供目录扫描器与 `--batch-dir`。
+- `doctor` 检查模型/submodule、节点命令、配置路径；不要求 engine 在跑。`version`
+  只有一个 core/CLI 版本。
+- 删除 `interactive.py` 与 tkinter；文件对话框和 `input()` 补全都删除。无参数时只
+  打印帮助。文件选择、工程、时间轴编辑都交给 app。
 - 旧 `karakara-gui` 已删除；app 里的手动微调取代它的偏移对照用途。
 
 ## 8. app：主产品与工程持有者
@@ -392,17 +404,17 @@ app 技术选型至少要满足：
 ### 10.1 CLI 单文件
 
 ```text
-CLI 读 LRC/音频 -> core.karaoke.align(options)
+karakara_core.cli -> 读 LRC/音频 -> core 公共 API 创建临时池并 align(options)
   -> 分离（HTTP 节点）-> 预处理 -> offset -> 逐行切段 -> 对齐（HTTP 节点）-> 合并/序列化
   -> AlignResult(lyrics, report)
-CLI 写 .kara.lrc，打印摘要/错误
+CLI 写 .kara.lrc，打印摘要/错误，关闭临时池
 ```
 
 ### 10.2 CLI 批处理
 
 ```text
-CLI batch -> 发现配对 -> core BatchService（逐文件，串行/后续可选并行）
-  -> 每文件 AlignResult/FileReport -> CLI 写文件 + JSONL/摘要
+karakara_core.cli -> 展开 input glob -> 同目录同 stem 配对 -> core BatchService
+  -> 每文件 AlignResult/FileReport -> CLI 写文件 + JSONL/摘要 -> 关闭临时池
 ```
 
 ### 10.3 app：aligner 先行
@@ -432,13 +444,13 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 
 ## 11. 测试与闸门
 
-- core：纯单元测试；不启动 HTTP/FastAPI；worker 用 fake；报告/进度/取消有测试。
+- core 非 CLI 部分：纯单元测试；不启动 HTTP/FastAPI；worker 用 fake；报告/进度/取消有测试。
+- `karakara_core.cli`：退出码、JSON 输出、input glob 配对、`align`/`batch`/`doctor`/`version`；不测 engine 模式（不存在）。
 - engine：FastAPI `TestClient` 真 multipart；job 生命周期、SSE、取消、错误映射、artifact TTL；OpenAPI 快照。
-- cli：进程内核心测试；退出码、JSON 输出、`align`/`batch`/`doctor`/`version`；不测 engine 模式（不存在）。
 - app：时间轴/工程/撤销/序列化的单元测试；LRC golden fixtures；手动模式不启动 engine 的 E2E；接 engine 的 aligner 路径 E2E。
 - workers：现有测试保留；契约测试加真 multipart，不只调路由函数。
-- 架构闸门：`packages/karakara-core/tests/test_architecture.py` 检查 core 不 import argparse/tkinter/FastAPI/engine/cli；app 不得 import `karakara_core.compute`/`adapters`，不得创建 `Pool`，纯领域类型与序列化可以复用；app 不 import engine 服务端实现与 cli；engine 不 import cli。
-- 质量闸门：`just check` 扩到 core/engine/cli/runtime/workers；加 timeout、coverage 门槛、OpenAPI 快照检查、Windows CI。
+- 架构闸门：`packages/karakara-core/tests/test_architecture.py` 按模块检查：core 领域/服务/节点客户端不 import argparse/tkinter/FastAPI/engine/app/`karakara_core.cli`；只有 `karakara_core.cli` 可 import argparse、使用 `print`/`sys.exit`；app 不得 import `karakara_core.compute`/`adapters`/`karakara_core.cli`，不得创建 `Pool`，纯领域类型与序列化可以复用；app 不 import engine 服务端实现；engine 不 import CLI/app。
+- 质量闸门：`just check` 扩到 core/engine/runtime/workers（core 内含 CLI 测试）；加 timeout、coverage 门槛、OpenAPI 快照检查、Windows CI。
 - 现有 `test_docs` 继续查链接；设计稿实现后把行为写进 `docs/current`，把迁移历史写进 `docs/archive/changelog.md`。
 
 ## 12. 迁移阶段
@@ -455,20 +467,21 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 
 - 在现有包里加 `AlignOptions`/`AlignResult`/`RunReport`/`LineReport`/`ProgressEvent`/`CancelToken`。
 - `gen_kara` 外层改成 `KaraokeService.align`；旧函数已移除，CLI 改用服务。
-- 把 `interactive` 从 core 调用链移出；core 不再 `input`/`print`/`sys.exit`。
+- 把 `interactive` 从 core 调用链移出；core 领域层不再 `input`/`print`/`sys.exit`。
 - 测试：报告/进度/取消/失败路径；现有测试全绿。
 
-### 阶段 2：拆 `karakara-core` 与 `karakara-cli`（包拆分已完成）
+### 阶段 2：core 与 CLI 位置（目标：CLI 收回 core；尚未做）
 
-- 新建 `packages/karakara-core` 与 `packages/karakara-cli`，移动代码；workspace 现在有四个
-  成员（app、core、cli、runtime），console script 由 `karakara-cli` 提供。
-- CLI 收缩为 `align`/`batch`/`doctor`/`version`、删除 `interactive.py` **尚未做**：这一步只
-  移动代码，命令集、参数与交互模式原样保留，留到后续阶段再收缩。
-- 架构闸门：`packages/karakara-core/tests/test_architecture.py` 检查 core 不 import
-  CLI/HTTP/UI/pydantic，也不 import `karakara_cli` / `karakara_engine` / app；engine 不
-  import CLI/app。
-- 旧 `packages/karakara` 兼容层已删除，不再保留 `karakara.*` import 路径；core/cli 的测试
-  已搬到各自 `tests/`，根 pytest 的 testpaths 同步。
+- 目标形态：CLI 位于 `karakara_core.cli`，console script 由 core 提供；删除
+  `karakara-cli` 包与 `karakara_cli` 导入名；workspace 成员为 app、core、runtime。
+- CLI 收缩为 `align`/`batch`/`doctor`/`version`、删除 `interactive.py` 与 tkinter；
+  `batch` 改为 input glob 配对，移除目录扫描与 `--batch-dir`；`align` 缺少 `-o` 时
+  默认写同目录 `<lyrics>.kara.lrc`，不进入交互。
+- 架构闸门改成模块级：领域/服务/节点客户端不 import
+  argparse/tkinter/FastAPI/pydantic/engine/app/`karakara_core.cli`；只有
+  `karakara_core.cli` 可使用 argparse、`print`、`sys.exit`；engine 不 import CLI/app。
+- 旧 `packages/karakara` 兼容层已删除，不再保留 `karakara.*` import 路径；`karakara_cli`
+  导入名随收回删除，CLI 测试搬入 core 的 `tests/`。
 
 ### 阶段 3：app 骨架与手动路径（骨架已完成，可与阶段 4 并行）
 
@@ -525,12 +538,12 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 
 ## 14. 验收标准
 
-- `karakara_core` 不 import argparse/tkinter/FastAPI/engine/cli；架构闸门通过。
-- `karakara` CLI 在**不启动 engine**的情况下完成单文件与批处理，行为/退出码与现在一致（除已修复的 P0 错误）；另有 `doctor`/`version`。
+- `karakara_core` 的领域/服务/节点客户端不 import argparse/tkinter/FastAPI/engine/app/CLI；只有 `karakara_core.cli` 作为外层入口使用 argparse、`print`、`sys.exit`；架构闸门通过。
+- `karakara` CLI 由 `karakara_core.cli` 提供，没有独立 `karakara-cli` 包；在**不启动 engine**的情况下完成单文件与 input glob 批处理，行为/退出码与现在一致（除已修复的 P0 错误）；无 tkinter 交互；另有 `doctor`/`version`。
 - `karakara-engine` 启动后 `/openapi.json`、`/v1/engine_manifest`、`/v1/health` 可用；一个 sample 能走 separate/analyze/align job 并下载 artifact。
 - app 能通过 engine HTTP 完成 aligner 先行与粗打后逐字化两条路径：上传、进度、取消、offset、逐行报告、局部重对齐、保存。
 - app 不持有池、不进行进程内计算；所有计算与实例操作经 engine HTTP。
 - app 的纯手动路径在 engine 停止时完成建工程、打行/词、撤销、导出。
 - app 与 core/engine 对同一份结构化歌词导出的 LRC 逐字节一致（golden fixtures）。
-- `just check` 覆盖 core/engine/cli/runtime/workers 且全绿；Windows CI 跑同一套。
+- `just check` 覆盖 core/engine/runtime/workers（core 内含 CLI 测试）且全绿；Windows CI 跑同一套。
 - `docs/current` 记录实现后的行为；`docs/archive/changelog.md` 记录阶段迁移；本文在实现完成后归档或标注为已完成。
