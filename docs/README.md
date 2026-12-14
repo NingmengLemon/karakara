@@ -31,6 +31,7 @@
 - 想知道哪些坑还在 → [current/limits.md](current/limits.md)
 - 想换一个对齐后端，先看别人怎么评估的 → [records/2026-09-18-aligner-choice-and-stability.md](records/2026-09-18-aligner-choice-and-stability.md) 与 [archive/aligner-backends-research.md](archive/aligner-backends-research.md)
 - 想对照 VOICEVOX 的 engine 设计，判断哪些能借鉴 → [records/2026-12-14-voicevox-engine-reference.md](records/2026-12-14-voicevox-engine-reference.md)
+- 想改 worker 的抽象与生命周期、给 engine 加实例启停 → [design/2026-12-14-compute-resource-abstraction.md](design/2026-12-14-compute-resource-abstraction.md)
 
 ## design/
 
@@ -39,6 +40,7 @@
 | [2026-12-12-product-goal.md](design/2026-12-12-product-goal.md) | 产品目标、三条人工打轴路径与 CLI、多轨时间轴界面、工程模型、交付顺序 |
 | [2026-12-13-audio-tree-text-draft.md](design/2026-12-13-audio-tree-text-draft.md) | 音频树、显式分离、歌词轨绑定、TextDraft、草稿对齐与 Fill |
 | [2026-12-14-timeline-selection.md](design/2026-12-14-timeline-selection.md) | 播放头拖动区域、空白框选、行块多选与批量命令 |
+| [2026-12-14-compute-resource-abstraction.md](design/2026-12-14-compute-resource-abstraction.md) | 计算资源的抽象与生命周期：能力/spec/实例/池、取消语义、进程启停、engine 实例接口 |
 | [2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md) | engine/app/core/cli 的拆分、无状态 HTTP API、job/SSE、迁移阶段 |
 
 ## current/
