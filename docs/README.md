@@ -30,6 +30,7 @@
 - 环境装不上、GPU 没生效、uv 缓存作怪 → [current/environments.md](current/environments.md)
 - 想知道哪些坑还在 → [current/limits.md](current/limits.md)
 - 想换一个对齐后端，先看别人怎么评估的 → [records/2026-09-18-aligner-choice-and-stability.md](records/2026-09-18-aligner-choice-and-stability.md) 与 [archive/aligner-backends-research.md](archive/aligner-backends-research.md)
+- 想对照 VOICEVOX 的 engine 设计，判断哪些能借鉴 → [records/2026-12-14-voicevox-engine-reference.md](records/2026-12-14-voicevox-engine-reference.md)
 
 ## design/
 
@@ -68,6 +69,7 @@
 | [2026-10-11-ja-granularity-default.md](records/2026-10-11-ja-granularity-default.md) | 日文逐字粒度的默认值评估：25 首等距取样、两种粒度在同一次对齐里比，以及早先那个 23% 为何是极端值 |
 | [2026-12-12-pyside6-spike.md](records/2026-12-12-pyside6-spike.md) | PySide6 时间轴渲染、工程保存/撤销、WASAPI 音频的可行性 spike 与限制 |
 | [2026-12-12-app-e2e-align.md](records/2026-12-12-app-e2e-align.md) | app 用真实 HFA + Demucs 跑通 28 行逐字对齐的端到端记录 |
+| [2026-12-14-voicevox-engine-reference.md](records/2026-12-14-voicevox-engine-reference.md) | VOICEVOX ENGINE 的结构、API、manifest 与 karakara-engine 的对照（含 clone 判据与 commit） |
 
 新记录的文件名用 `YYYY-MM-DD-主题.md`，开头写清「这是记录，不是规范」，并链接对应的现状文档。
 
