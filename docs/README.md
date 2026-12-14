@@ -22,6 +22,8 @@
   → [design/2026-12-12-product-goal.md](design/2026-12-12-product-goal.md)
 - 想知道 engine/app 怎么拆、CLI 怎么从 core 出去、API 草案
   → [design/2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md)
+- 想改 worker 与对齐服务的抽象和生命周期、给 engine 加实例启停
+  → [design/2026-12-14-compute-resource-abstraction.md](design/2026-12-14-compute-resource-abstraction.md)
 - 想知道一次运行里数据怎么流动、worker 协议、代码在哪 → [current/pipeline.md](current/pipeline.md)
 - 想知道输出分成了哪几条通道、日志怎么调详略、worker 的日志去哪了 → [current/logging.md](current/logging.md)
 - 对齐精度为什么是这样、零长度单元怎么处理 → [current/aligner.md](current/aligner.md)
@@ -31,7 +33,6 @@
 - 想知道哪些坑还在 → [current/limits.md](current/limits.md)
 - 想换一个对齐后端，先看别人怎么评估的 → [records/2026-09-18-aligner-choice-and-stability.md](records/2026-09-18-aligner-choice-and-stability.md) 与 [archive/aligner-backends-research.md](archive/aligner-backends-research.md)
 - 想对照 VOICEVOX 的 engine 设计，判断哪些能借鉴 → [records/2026-12-14-voicevox-engine-reference.md](records/2026-12-14-voicevox-engine-reference.md)
-- 想改 worker 的抽象与生命周期、给 engine 加实例启停 → [design/2026-12-14-compute-resource-abstraction.md](design/2026-12-14-compute-resource-abstraction.md)
 
 ## design/
 
