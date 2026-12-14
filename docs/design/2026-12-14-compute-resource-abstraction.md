@@ -63,6 +63,7 @@ build/close，每次重付 torch 冷启动；engine 并发 1 时缓存、并发�
 所有 requests 异常映射成 `aligner_unavailable`
 （`packages/karakara-engine/src/karakara_engine/errors.py`）；`backends.py` 同时是
 能力表（语言、粒度、默认模型）、启动表（uv project + module）、地址表（对齐服务 URL）。
+启动表还在运行时承担环境解析与同步，把「安装环境」和「拉起进程」混在一起。
 
 **2.6 现状里还有三处约束要顺手修。** `build_separator` 无论是否给 `command` 都会
 传一个非 None 值，而 `SubprocessStemSeparator` 只在 `command is None` 时才读
@@ -115,7 +116,7 @@ karakara_core/
   adapters/
     separator_http.py   StemSeparator 的 HTTP 客户端，分离节点的协议细节
     aligner_http.py     Aligner 的 HTTP 客户端
-    local_launch.py     解释器解析、uv sync、本地进程树、启动握手
+    local_launch.py     可执行入口定位、本地进程树、启动握手
   cli/                  命令行入口：argparse、input glob 批处理、退出码与人类输出
   （其余领域模块保持原处：service、pipeline、offset、preprocess、trim、utils）
 
@@ -375,17 +376,20 @@ DRAINING 期间拒发新租约，但不撤销已在跑的租约，允许它们�
 
 ## 6. 进程模型
 
-### 6.1 解释器解析与同步
+### 6.1 可执行入口与进程启动
 
-- 登记表里的后端用**直连解释器**启动，不再经 `uv run` 包装：解析
-  `repo_path(project)/.venv/{Scripts|bin}/python` 加 `-m module`。若环境变量
-  `UV_PROJECT_ENVIRONMENT` 非空，以它为准（路径相对项目目录解析）。
-- 每个项目在每个宿主进程里首次启动前跑一次
-  `uv sync --project <dir> --frozen --no-dev`（带超时，默认 600 秒，可由
-  `KARAKARA_UV_SYNC_TIMEOUT_S` 覆盖），结果按项目缓存。失败细分错误：
-  `env_sync_failed`（带 uv 输出尾部）、`interpreter_missing`、`node_exited`。
-- 显式 `command` 覆盖时按用户 argv 起，跳过 uv 同步；它仍是受管本地节点，进程树由
-  池按 §5.5 统一切断。
+- 节点进程的启动只做一件事：执行配置好的**可执行入口**。默认入口是已同步好的
+  worker 项目 venv 里的 console script，例如
+  `workers/<project>/.venv/{Scripts|bin}/<entry>`；具体入口名与路径由后端登记表给出。
+  Windows 取 `.venv/Scripts/<entry>.exe`，POSIX 取 `.venv/bin/<entry>`。
+- 运行时不调用 `uv sync`、`uv run` 或任何包管理器，不修改环境，也不自动补依赖。
+  同步环境属于安装/开发步骤和 `doctor` 的检查项；可执行入口缺失时直接报
+  `executable_missing`，附带期望路径与修复提示，不静默尝试修复。
+- 显式 `command` 覆盖时按用户 argv 起；它仍是受管本地节点，进程树由池按 §5.5
+  统一切断。将来 PyInstaller 打包只是把默认入口换成随包可执行文件，启动器与池的
+  形态不变。
+- 删除 `UV_PROJECT_ENVIRONMENT` 与 `KARAKARA_UV_SYNC_TIMEOUT_S` 这类 uv 专属运行时
+  配置；需要自定义环境时走显式 `command`。
 - 统一传环境变量：`KARAKARA_LOG_LEVEL`、`KARAKARA_LOG_FILE`、`KARAKARA_WORKER_TAG`、
   节点访问令牌。日志实现补上 tag 的环境变量覆盖，优先级「显式参数 > 环境变量 >
   字面量」，`docs/current/logging.md` 的两变量契约与 `tests/test_worker_layout.py`
@@ -495,10 +499,9 @@ engine 提供，请求体与令牌要求也见 §6.4。
 | `not_implemented` | 后端不支持该命令 | 否 |
 | `cancelled` | 请求被取消 | 否 |
 
-客户端侧另有本地产生的错误码，不属于节点响应：`spawn_failed`、`env_sync_failed`、
-`interpreter_missing`、`node_exited`、`crashed`、`timeout`、`stopped`、
-`busy_timeout`、`pool_closed`、`not_managed`、`stop_failed`、`node_unreachable`、
-`registration_rejected`。
+客户端侧另有本地产生的错误码，不属于节点响应：`spawn_failed`、`executable_missing`、
+`node_exited`、`crashed`、`timeout`、`stopped`、`busy_timeout`、`pool_closed`、
+`not_managed`、`stop_failed`、`node_unreachable`、`registration_rejected`。
 
 职责划分：
 
@@ -546,7 +549,7 @@ engine 提供，请求体与令牌要求也见 §6.4。
   序列化、纯手动打轴都在 app 自己进程里完成。纯手动路径在 engine 停止或从未启动
   时仍然完整可用。
 - 分离、分析、对齐、进度、取消、重试与实例预热/查看/停止都走 engine；app 只提交
-  意图与读取结果，不接触 worker 的 pid、argv、uv 环境或端口。
+  意图与读取结果，不接触 worker 的 pid、argv、可执行入口或端口。
 - 现有 `Engine URL` 留空走进程内 core 的路径删除；engine 不可用时，需要计算的操作
   明确报不可用，不静默降级到另一种实现。
 - app 可调 `/v1/instances` 进行预热、停止受管实例与查看状态；`command` 不能由 app
@@ -630,23 +633,24 @@ app 拉起本地 engine 与连接已有 engine 两种方式都支持：
 
 - app 拉起的 engine 是 app 的子进程，归属 `owned`：app 退出时负责优雅关闭。
 - 用户或系统启动的 engine 是 `attached`：app 通过 URL 或发现结果连接，退出时保留。
-- 同一机器上避免两个 engine 同时持有池，端口选择、单实例锁、uv 首次同步、日志归属、
-  进程复用与 app 如何决定启动还是连接，属于启动器设计，另开文档。
+- 同一机器上避免两个 engine 同时持有池，端口选择、单实例锁、节点可执行入口定位、
+  日志归属、进程复用与 app 如何决定启动还是连接，属于启动器设计，另开文档。
 - 本稿只承诺它需要的四样东西：spec 的可序列化描述、`/v1/shutdown` 的优雅退出语义、
   manifest 的特性位，以及节点目标与端口由 engine 统一管理。
 
 ## 10. 文档与闸门影响
 
 - `docs/current/pipeline.md`：节点协议一节按 §7 重写；代码布局更新；池的职责。
-- `docs/current/environments.md`：补「直连解释器、不再经 uv 包装」、`uv sync` 的
-  触发与超时、`UV_PROJECT_ENVIRONMENT`。
+- `docs/current/environments.md`：写明环境由安装/开发步骤同步，运行时只启动已同步
+  venv 的 console script 或显式 command，不调用 uv；移除 `UV_PROJECT_ENVIRONMENT` 与
+  `KARAKARA_UV_SYNC_TIMEOUT_S`。
 - `docs/current/logging.md`：补 `KARAKARA_WORKER_TAG` 的优先级与两变量契约的变化；
   本地节点 stdout 只留启动握手。
 - `docs/current/limits.md`：取消语义按 managed 与非受管节点分开写，并更新 `engine`
   只支持 align job 的现状。
 - `packages/karakara-engine/README.md`：实例接口、shutdown、健康摘要、新的环境变量
   （`KARAKARA_WORKER_IDLE_TTL_S`、`KARAKARA_SHUTDOWN_GRACE_S`、
-  `KARAKARA_UV_SYNC_TIMEOUT_S`、`KARAKARA_NODE_HOST/PORT/TOKEN`）、远程节点注册与令牌。
+  `KARAKARA_NODE_HOST/PORT/TOKEN`）、远程节点注册与令牌。
 - `app/README.md`：删除计算走进程内 core 的描述；写明所有计算经 engine HTTP，纯手动
   路径不需要 engine；退出时关闭自己拉起的 engine。
 - `packages/karakara-core/tests/test_architecture.py`：新增规则：领域不 import
@@ -685,9 +689,10 @@ app 拉起本地 engine 与连接已有 engine 两种方式都支持：
    - 3c app 切到纯 HTTP 客户端：删除进程内 core 计算路径与 `Pool`，计算、进度与
      取消全部走 engine；纯手动路径不依赖 engine。实例操作在阶段 5 的实例接口落地后
      接入。
-4. **启动修正**：直连解释器与 `UV_PROJECT_ENVIRONMENT`、`uv sync` 缓存与错误细分、
+4. **启动修正**：直接启动已同步 venv 的 console script 或显式 command，删除运行时
+   uv sync / 解释器解析与 `UV_PROJECT_ENVIRONMENT`、`KARAKARA_UV_SYNC_TIMEOUT_S`；
    Windows Job Object / POSIX 进程组、优雅关闭分级、`KARAKARA_WORKER_TAG` 日志。
-   这一步前先补平台集成测试（真实 uv 包装与 venv 的行为、孙进程清理）。
+   这一步前先补平台集成测试（真实 venv console script、可执行入口缺失、孙进程清理）。
 5. **远程节点与实例接口**：节点面注册、令牌校验、URL 白名单、非受管实例进池；
    `/v1/instances`、`/v1/shutdown`、uvicorn Server 句柄、健康摘要、manifest 特性位；
    app 的实例操作、能力判断与启动探测接入。
@@ -735,8 +740,9 @@ GUI 资源面板（最多状态栏一行）、保留旧接口、分离取消的 
 
 - **Windows 进程树**：Job Object 的 ctypes 实现需要平台测试；`taskkill` 回退在
   受限环境可能不可用。真实节点是否派生孙进程仍未核实，假节点的孙进程用例先覆盖住。
-- **uv 环境解析**：`UV_PROJECT_ENVIRONMENT` 的路径语义、uv 版本差异、多个宿主进程
-  同时首次 `uv sync` 同一项目的并发行为，都需要实现前用当前 uv 版本实测确认。
+- **可执行入口定位**：venv 的 `Scripts`/`bin` 布局与 console script 名称由安装步骤
+  决定，路径错误要在启动前报 `executable_missing` 并给出修复提示；打包后的入口路径
+  以后由打包配置提供，启动器不做环境探测或自动安装。
 - **HTTP 本地开销**：本地节点也从 stdio 改成 HTTP，增加回环上传下载与大文件内存
   占用。分离与对齐耗时以分钟计，网络开销不是主项，但要限制请求体大小与临时文件
   生命周期。
@@ -753,7 +759,7 @@ GUI 资源面板（最多状态栏一行）、保留旧接口、分离取消的 
 
 ## 14. 未决问题
 
-1. app 拉起 engine 的启动器：端口选择、单实例锁、uv 首次同步、日志归属与复用
+1. app 拉起 engine 的启动器：端口选择、单实例锁、节点可执行入口定位、日志归属与复用
    策略，另开设计；本文只定义 owned/attached 的归属语义与所需接口。
 2. `KaraokeService` 是否改成接收 `SeparatorProvider` 而不是能力实例：当前方案是
    调用方持有租约再传实例，改动最小；若以后要对齐阶段也做更细的资源调度，再升级。

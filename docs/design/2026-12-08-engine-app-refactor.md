@@ -310,7 +310,7 @@ job 状态：
 `KARAKARA_MAX_ACTIVE_JOBS`、`KARAKARA_JOB_TTL_S`、`KARAKARA_ALIGNER_TIMEOUT`、
 `KARAKARA_SEPARATOR_TIMEOUT`、`KARAKARA_LOG_LEVEL/FILE`。engine 没有 `argparse` 业务参数；
 `python -m karakara_engine` 只负责启动 uvicorn。`KARAKARA_SEPARATOR_CMD` 的隐式覆盖删除，本地节点命令由宿主
-配置显式传入，不属于 app 的 HTTP 请求体。
+配置显式传入，不属于 app 的 HTTP 请求体。节点启动只执行已同步环境的 console script 或显式 `command`，不调用 uv、不自动同步环境。
 
 控制面默认只监听回环；跨机 `0.0.0.0` 等于暴露无鉴权接口，文档必须写明。远程计算
 节点的注册是显式开启的节点面监听，要求令牌，不走 app 控制面。CORS 中间件与
@@ -336,8 +336,7 @@ karakara version
 - `batch` 的输入是命令行给出的 glob 模式，由程序展开后按同目录同 stem 配对 LRC 与音频，
   排除 `*.kara.lrc`；未配对或同名音频不唯一的项默认跳过并汇总，`--strict-pairs`
   时失败。`--output-dir` 与 `--fail-fast` 保留，不再提供目录扫描器与 `--batch-dir`。
-- `doctor` 检查模型/submodule、节点命令、配置路径；不要求 engine 在跑。`version`
-  只有一个 core/CLI 版本。
+- `doctor` 检查模型/submodule、节点可执行入口、配置路径；缺失时给出安装/同步提示但不自动执行；不要求 engine 在跑。`version` 只有一个 core/CLI 版本。
 - 删除 `interactive.py` 与 tkinter；文件对话框和 `input()` 补全都删除。无参数时只
   打印帮助。文件选择、工程、时间轴编辑都交给 app。
 - 旧 `karakara-gui` 已删除；app 里的手动微调取代它的偏移对照用途。
