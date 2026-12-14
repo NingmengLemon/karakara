@@ -62,9 +62,7 @@ docs/
   archive/             # 历史
 ```
 
-目标形态下 workspace 成员是 app、core、runtime；engine 仍是独立 uv project；旧 `karakara-gui` 已删除。`karakara` 命令名保留，console script 由 core 提供，Python import 名是 `karakara_core`（含 `karakara_core.cli`）/ `karakara_engine` / `karakara_runtime`；`karakara-cli` 包与 `karakara_cli` 导入名删除。
-
-目标形态下 workspace 成员为 app、core、runtime，CLI 是 core 的 `cli` 子包；engine 仍按独立环境开发。桌面打包与签名仍按独立产物处理；是否分仓在阶段 6 再评估。
+目标形态下 workspace 成员为 app、core、runtime，CLI 是 core 的 `cli` 子包；engine 仍按独立环境开发。`karakara` 命令名保留，console script 由 core 提供，Python import 名是 `karakara_core`（含 `karakara_core.cli`）/ `karakara_engine` / `karakara_runtime`；旧 `karakara-gui` 已删除，`karakara-cli` 包与 `karakara_cli` 导入名删除。桌面打包与签名仍按独立产物处理；是否分仓在阶段 6 再评估。
 
 ## 4. 包与依赖
 
@@ -242,9 +240,9 @@ karakara_engine/
 | GET | `/v1/jobs/{job_id}/result` | JSON 结果（Lyrics/Report） |
 | GET | `/v1/jobs/{job_id}/artifacts/{name}` | 下载 artifacts（lrc/vocals/instrumental/peaks/json） |
 | GET | `/v1/instances` | 资源实例列表与状态 |
-| POST | `/v1/instances` | 预热或登记资源实例 |
+| POST | `/v1/instances` | 预热本地受管实例；请求体不接受 command/url |
 | GET | `/v1/instances/{id}` | 单实例状态与最近错误 |
-| DELETE | `/v1/instances/{id}` | 停止受管实例；外部节点由自己的管理员关闭 |
+| DELETE | `/v1/instances/{id}?mode=graceful\|force` | 停止受管实例；非受管实例返回 `409 not_managed` |
 | POST | `/v1/shutdown` | engine 优雅退出 |
 
 实现状态（2026-12-14）：只有 `/v1/health`、`/v1/version`、`/v1/engine_manifest`、
@@ -304,17 +302,21 @@ job 状态：
 `engine_manifest.json` 描述 name、version、api_version、port、capabilities、defaults；
 `/v1/engine_manifest` 返回同一份。app 用它判断能力，而不是猜版本。
 
-配置从环境变量读，不从 CLI 读：`KARAKARA_ENGINE_HOST/PORT`、`KARAKARA_NODE_HOST/PORT`、
+配置从环境变量读，不从 CLI 读：`KARAKARA_ENGINE_PORT`、`KARAKARA_NODE_HOST/PORT`、
 `KARAKARA_NODE_TOKEN`、`KARAKARA_TEMP_DIR`、
-`KARAKARA_ALIGNER_URL`、`KARAKARA_ALIGNER_ALLOWED_HOSTS`、`KARAKARA_CONCURRENCY`、
+`KARAKARA_ALIGNER_URL`、`KARAKARA_NODE_ALLOWED_HOSTS`、`KARAKARA_CONCURRENCY`、
 `KARAKARA_MAX_ACTIVE_JOBS`、`KARAKARA_JOB_TTL_S`、`KARAKARA_ALIGNER_TIMEOUT`、
 `KARAKARA_SEPARATOR_TIMEOUT`、`KARAKARA_LOG_LEVEL/FILE`。engine 没有 `argparse` 业务参数；
 `python -m karakara_engine` 只负责启动 uvicorn。`KARAKARA_SEPARATOR_CMD` 的隐式覆盖删除，本地节点命令由宿主
 配置显式传入，不属于 app 的 HTTP 请求体。节点启动只执行已同步环境的 console script 或显式 `command`，不调用 uv、不自动同步环境。
+`KARAKARA_NODE_TOKEN` 同时用于节点注册校验和 engine 调用远程节点；token 不进入
+spec、API 响应或日志。
 
-控制面默认只监听回环；跨机 `0.0.0.0` 等于暴露无鉴权接口，文档必须写明。远程计算
-节点的注册是显式开启的节点面监听，要求令牌，不走 app 控制面。CORS 中间件与
-`KARAKARA_CORS_ORIGINS` 尚未实现；当前只靠监听地址与节点 URL 的 host 白名单。
+控制面只能绑定回环地址，端口由 `KARAKARA_ENGINE_PORT` 选择，不接受非回环监听；
+app 控制面路由只接受回环来源。远程计算节点的注册由独立节点面监听
+（`KARAKARA_NODE_HOST/PORT`）提供，显式开启并要求 `KARAKARA_NODE_TOKEN`，不走 app
+控制面。CORS 中间件与 `KARAKARA_CORS_ORIGINS` 尚未实现；节点 URL 由
+`KARAKARA_NODE_ALLOWED_HOSTS` 白名单约束。
 
 ## 7. CLI：只保留行级歌词逐字化
 
@@ -347,7 +349,7 @@ app 的技术栈已选 PySide6，契约仍先定。产品与交互见[产品目�
 
 - app 本地持有工程：音频、多轨时间轴、LRC、vocals 缓存、峰值、分析结果、逐行报告、用户编辑与撤销。
 - app 始终通过 engine 的 HTTP/OpenAPI 取计算能力与资源操作；即使选 PySide6 也使用 HTTP 客户端，不进程内调 core 计算，不持有 `Pool`。app 不 import engine 服务端实现或 cli。
-- app 可以通过 `/v1/instances` 预热、查看、停止受管实例；`command` 只能来自 engine 配置，不通过 app 的 HTTP 请求传递。
+- app 可以通过 `/v1/instances` 预热、查看、停止本地受管实例；`command` 与 `url` 只能来自 engine 配置或节点面注册，不通过 app 的 HTTP 请求传递，外部节点不能经 `/v1/instances` 接入。
 - 上传音频到 `/v1/separate`，上传音频/LRC 到 `/v1/analyze`；下载 vocals/peaks/report 并缓存。
 - 重对齐时带 `vocals` 与 `only_lines`，避免重新分离和全量对齐；`lyrics` 仍完整，锁定行不列进 `only_lines`。
 - 用 SSE 显示进度、支持取消、失败重试；job TTL 过期时重新提交。

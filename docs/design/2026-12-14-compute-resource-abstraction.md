@@ -198,9 +198,10 @@ class EndpointSpec:
   已经启动的外部节点。两者都没有时由登记表的默认命令或默认地址补全。
 - `key()` 只含影响实例身份的字段：`capability/backend/model/device/model_dir/command/url`。
   超时与 TTL 改了不该重建实例。`model` 空串归一成 `None`，`url` 去尾斜杠再比较。
-- **`command` 不进入任何网络请求体**。它只来自宿主配置（CLI 参数、engine 环境变量、
-  登记表默认值）。engine 的 `/v1/instances` 只接受 `capability/backend/model/device/
-  model_dir/url`，`url` 还要过登记表白名单（§9.4）。
+- **`command` 与 `url` 都不进入 app 的网络请求体**。`command` 只来自宿主配置（CLI
+  参数、engine 环境变量、登记表默认值）；`url` 只来自 engine 配置或节点面注册。
+  engine 的 `/v1/instances` 只接受 `capability/backend/model/device/model_dir`，节点
+  URL 还要过登记表白名单（§9.4）。
 - 节点访问令牌属于 engine/CLI 的配置或运行时状态，不放进 spec 的可序列化描述，
   不出现在 HTTP 响应里。
 
@@ -294,8 +295,10 @@ STARTING ──> READY ──> BUSY ──> IDLE ──> STOPPING ──> EXITED
 | STARTING | 握手失败/超时 | FAILED | 从池里移除，下次 acquire 重建或重新注册 |
 | READY / IDLE | 发出租约 | BUSY | |
 | BUSY | 最后租约释放 | IDLE | |
-| BUSY / IDLE | `stop(GRACEFUL)` | DRAINING / STOPPING | 仅 managed 节点 |
+| READY / IDLE | `stop(GRACEFUL)` | STOPPING | 仅 managed 节点，无租约时直接发 shutdown |
+| BUSY | `stop(GRACEFUL)` | DRAINING | 仅 managed 节点，等已发租约在 `grace_s` 内归零 |
 | BUSY | `stop(FORCE)` 或本地取消 | STOPPING | 在跑请求以 `Stopped` 结束 |
+| IDLE / DRAINING | `stop(FORCE)` | STOPPING | 立即强停 |
 | DRAINING | 最后租约释放 | STOPPING | 由释放方推进 |
 | DRAINING | grace 到期 | STOPPING（force） | 由专用回收线程或 stop 调用方推进 |
 | STOPPING | 进程退出/探活结束 | EXITED | 从 list 移除 |
@@ -319,7 +322,9 @@ DRAINING 期间拒发新租约，但不撤销已在跑的租约，允许它们�
 
 ### 5.4 空闲回收
 
-- 池持有一个 daemon 回收线程，启动后每 `min(ttl, 60) / 2` 秒扫一遍。
+- 池持有一个 daemon 回收线程，启动后每 `min(ttl, 60) / 2` 秒扫一遍；回收线程用
+  条件变量等待，取消、stop、close 或实例状态变化会立即唤醒它，不等待下一次定时
+  扫描。
 - 受管节点超时且无租约时走 GRACEFUL stop，释放模型与显存。
 - 外部节点超时且无租约时只移除 engine 侧的调用句柄，不关闭远端服务；远端进程
   继续运行，之后可重新注册或重新配置。
@@ -365,8 +370,8 @@ DRAINING 期间拒发新租约，但不撤销已在跑的租约，允许它们�
 - 取消优先级：错误浮现时如果 token 已置位，一律转成 `Cancelled(stage, report)`，
   不让 `Stopped` / `Crashed` 盖住真正的取消。engine 把它映射为 job `cancelled`。
 - 本地受管分离节点的取消走独立于 GRACEFUL 的取消路径，不等待 `grace_s`：取消回调
-  把实例送入 STOPPING，由池的后台回收线程发取消请求并强停本地进程树，订阅回调本身
-  不等进程退出。分离的模型调用是阻塞的，取消一次请求的代价就是丢掉一个热节点；
+  把实例送入 STOPPING 并立即唤醒池的后台回收线程，由它发取消请求并强停本地进程树；
+  订阅回调本身不等进程退出。分离的模型调用是阻塞的，取消一次请求的代价就是丢掉一个热节点；
   这一点写进文档，不做进程内中断的假接口。
 - 本地受管对齐节点取消只表示「不再等待」，关闭当前请求连接，不停止本地对齐服务；
   必要时由显式 stop 回收进程。
@@ -431,12 +436,16 @@ DRAINING 期间拒发新租约，但不撤销已在跑的租约，允许它们�
   `--engine-url` 参数，监听可达的 host/port；节点向 engine 注册，或由 engine 配置里
   直接列出节点 URL。
 - engine 的节点面由环境变量 `KARAKARA_NODE_HOST` / `KARAKARA_NODE_PORT` 显式开启，
-  未配置时关闭；令牌由 `KARAKARA_NODE_TOKEN` 配置。app 控制面的监听与节点面分开。
+  未配置时关闭；`KARAKARA_NODE_TOKEN` 是 engine 与所有远程节点共享的预共享令牌，
+  节点用 `--token` 或同名环境变量配置。token 不进入 spec、API 响应或日志。
 - 注册接口为 `POST /v1/nodes/register`，请求体 `{capability, backend, protocol, url}`，
   请求头带 `Authorization: Bearer <token>`；成功返回 `instance_id`，同一节点重复
   注册幂等。engine 校验 token、URL 白名单并探测 `/v1/info` 与 `/v1/health` 后，
-  把节点作为 `managed=False` 实例放进池。之后 engine 与本地节点使用同一套 HTTP
-  客户端。
+  把节点作为 `managed=False` 实例放进池。之后 engine 调用该节点所有接口时复用
+  `KARAKARA_NODE_TOKEN` 作为 Bearer token；本地受管节点的 token 由启动器随机生成
+  并经环境变量传给子进程。当前不支持按节点独立 token。
+- 外部节点进入池只有两条路径：节点面注册，或 engine 配置里直接列出已启动节点的
+  URL；app 的 `/v1/instances` 不承担接入外部 URL 的职责。
 - 只覆盖 engine 能直连的地址；不做节点发现、NAT 穿透、反向隧道、心跳选举和故障
   迁移。不可达的节点在探活失败后移出池。
 - engine 仍能控制本地节点进程；远程节点不提供受管起点，`DELETE /v1/instances/{id}`
@@ -552,8 +561,9 @@ engine 提供，请求体与令牌要求也见 §6.4。
   意图与读取结果，不接触 worker 的 pid、argv、可执行入口或端口。
 - 现有 `Engine URL` 留空走进程内 core 的路径删除；engine 不可用时，需要计算的操作
   明确报不可用，不静默降级到另一种实现。
-- app 可调 `/v1/instances` 进行预热、停止受管实例与查看状态；`command` 不能由 app
-  通过 HTTP 传给 engine。
+- app 可调 `/v1/instances` 进行本地受管实例的预热、停止与查看状态；`command` 与
+  `url` 都不能由 app 通过 HTTP 传给 engine，外部节点只通过节点面注册或 engine 配置
+  接入。
 
 ### 8.3 engine
 
@@ -567,8 +577,9 @@ engine 提供，请求体与令牌要求也见 §6.4。
   4. 退出时释放租约并退订。
 - 池默认 `max_instances_per_spec=1`，与 `KARAKARA_CONCURRENCY` 解耦：并发 2 意味着
   两个 job 排队等同一个节点实例，而不是两份模型。
-- 节点管理：负责本地节点的启动器调用与远程节点的注册表；远程节点接口只接受能力、
-  后端、模型、设备、目录与 URL 等可序列化参数。
+- 节点管理：负责本地节点的启动器调用与远程节点的注册表；app 的实例接口只接受能力、
+  后端、模型、设备与目录，不接受 URL 或命令；远程节点只通过节点面注册或 engine
+  配置接入。
 - lifespan 关闭池（幂等）；`/v1/health` 带池摘要（实例数、忙碌数、等待者数）。
 
 ## 9. engine 接口
@@ -578,7 +589,7 @@ engine 提供，请求体与令牌要求也见 §6.4。
 | 方法 | 路径 | 语义 |
 |---|---|---|
 | GET | `/v1/instances` | 全部实例状态；支持 `?capability=separator\|aligner` 过滤 |
-| POST | `/v1/instances` | 请求体 `{capability, backend, model, device, model_dir, url}`；预热，幂等 |
+| POST | `/v1/instances` | 请求体 `{capability, backend, model, device, model_dir}`；预热本地受管实例，幂等 |
 | GET | `/v1/instances/{id}` | 单实例状态与最近错误 |
 | DELETE | `/v1/instances/{id}?mode=graceful\|force` | 停止受管实例；非受管实例返回 `409 not_managed` |
 | POST | `/v1/shutdown` | 触发 engine 优雅退出 |
@@ -587,12 +598,13 @@ engine 提供，请求体与令牌要求也见 §6.4。
   映射为 4xx/5xx。可选 `?wait=ready&timeout_s=<n>`：在 HTTP 线程池里等就绪，不阻塞
   事件循环；成功返回 200 加状态，超时返回 202 加当前状态，启动失败（`model_missing`
   等）返回对应错误码的 4xx/5xx 错误响应，不返回 200 加 `failed`。
-- `url` 为空时使用 engine 配置的本地启动命令（来自登记表或 engine 配置）；`url` 非空
-  时接入已有节点，需通过白名单。
+- app 的请求不接受 `url`。engine 按自身配置决定用本地启动命令拉起受管实例，还是复用
+  已经通过节点面注册/配置接入的外部节点；外部节点 URL 必须通过白名单。
 - 实例 id 是**进程内**标识：engine 重启后旧 id 404，客户端需要重新 `POST` 或依赖
   spec 幂等键。engine 必须单 uvicorn worker 进程；多进程会各自持有一份池，这属于
   部署错误，启动时打印警告。
-- 外部节点只有在注册、被 `POST`、`warm` 或首次 job 使用时才进列表，`managed=false`。
+- 外部节点只有通过节点面注册或 engine 配置接入后才进列表，`managed=false`；`warm`
+  或 job 可以命中已经接入的匹配实例。
 - 池 `warm` 返回 `max_instances_per_spec > 1` 时命中的第一个实例；要指定哪个只能
   `GET /v1/instances` 后按 id 操作。`FAILED` 实例在 `POST` 时自动重建。
 
@@ -615,17 +627,18 @@ engine 提供，请求体与令牌要求也见 §6.4。
 
 ### 9.4 控制面与节点面安全
 
-- app 控制面由 `KARAKARA_ENGINE_HOST` / `KARAKARA_ENGINE_PORT` 监听，默认回环。
-  `POST/DELETE /v1/instances`、`/v1/shutdown` 要求请求来源是回环地址；否则
+- app 控制面**只能绑定回环地址**（`127.0.0.1` 或 `::1`），端口由
+  `KARAKARA_ENGINE_PORT` 选择；不接受非回环的 `KARAKARA_ENGINE_HOST`，显式配置
+  非回环地址时启动直接失败。所有控制面路由只接受回环来源，否则返回
   `403 control_local_only`。
 - 节点面是分开的监听：`KARAKARA_NODE_HOST` / `KARAKARA_NODE_PORT` 显式配置后才开启，
-  默认关闭；`KARAKARA_NODE_TOKEN` 是预共享令牌。节点面提供注册等接口，不混进 app
-  控制面；app 控制面即使与节点面同时存在也保持回环限制。
+  默认关闭；`KARAKARA_NODE_TOKEN` 是预共享令牌，同时用于节点注册校验与 engine 调用
+  远程节点。节点面提供注册等接口，不混进 app 控制面；非回环监听只属于节点面。
 - 远程节点使用可信局域网或 VPN。跨不可信网络需要 TLS，本稿不实现 TLS，但要求
   节点面令牌与后续 TLS 配置不改变节点协议。
-- HTTP 请求体不接受 `command`；`url` 必须通过 `KARAKARA_ALIGNER_ALLOWED_HOSTS`
-  白名单（与现有 `options.aligner_url` 复用同一校验），拒绝非 http/https 与带凭据
-  的 URL。不再需要引擎之外的对齐服务 URL 配置时，白名单随实例接口迁移。
+- HTTP 请求体不接受 `command` 与 `url`；节点 URL 只来自 engine 配置或节点面注册，
+  并通过 `KARAKARA_NODE_ALLOWED_HOSTS` 白名单校验，拒绝非 http/https 与带凭据的
+  URL。
 
 ### 9.5 与 app 启动 engine 的边界
 
@@ -723,8 +736,10 @@ app 拉起本地 engine 与连接已有 engine 两种方式都支持：
   延迟 30 秒）→ 2 秒内 job 变 `cancelled` 且节点进程消失，不依赖 `grace_s`；远程
   取消遵守节点协作语义，不承诺远端进程被杀；对齐请求中取消 → 请求线程退出，服务端
   不受影响；取消优先级正确（`Cancelled` 不被 `Stopped` 盖住）。
-- 控制面与节点面：非回环来源访问控制路由返回 403；远程注册必须带令牌；请求体带
-  `command` 被拒绝；`url` 不在白名单被拒绝；默认不开放非回环节点面。
+- 控制面与节点面：控制面监听非回环地址时启动失败；非回环来源访问控制路由返回
+  403；远程注册必须带令牌；app 的 `/v1/instances` 请求体带 `command` 或 `url` 被
+  拒绝；远程节点 URL 不在 `KARAKARA_NODE_ALLOWED_HOSTS` 白名单被拒绝；默认不开放
+  非回环节点面。
 - shutdown：有 running job 时 `/v1/shutdown` 在 grace 内返回 202，lifespan 完成
   取消、关池、进程退出；重复调用幂等；app 只关闭 owned engine。
 - 闸门：`just check` 全绿；架构测试新增规则先用已知坏样本自检。
