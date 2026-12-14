@@ -24,7 +24,7 @@ workers 保持独立 uv project；runtime 保持共用底座。
 ## 2. 非目标
 
 - 不在本轮重写分离/对齐算法，也不改 HFA、Demucs、audio-separator 的模型选择。
-- 不把 engine 做成多用户服务：默认 localhost，不做鉴权、账号、配额、数据库。
+- 不把 engine 做成多用户服务：app 控制面默认回环，不做用户账号、配额、数据库；节点面的预共享令牌不属于用户鉴权体系。
 - 不承诺旧 `karakara` import 路径的兼容；CLI 命令与参数体验另算。
 - 不在本文定 app 的框架（PySide6 / Electron / Tauri / Web / 原生都行），只定它需要的契约。
 - 不在本文展开 app 的交互细节；产品路径、界面模型、编辑能力见[产品目标](2026-12-12-product-goal.md)。
@@ -64,7 +64,7 @@ docs/
 
 目标形态下 workspace 成员是 app、core、runtime；engine 仍是独立 uv project；旧 `karakara-gui` 已删除。`karakara` 命令名保留，console script 由 core 提供，Python import 名是 `karakara_core`（含 `karakara_core.cli`）/ `karakara_engine` / `karakara_runtime`；`karakara-cli` 包与 `karakara_cli` 导入名删除。
 
-app 已进 workspace，和 core/cli/runtime 共享根 `.venv`。桌面打包与签名仍按独立产物处理；是否分仓在阶段 6 再评估。
+目标形态下 workspace 成员为 app、core、runtime，CLI 是 core 的 `cli` 子包；engine 仍按独立环境开发。桌面打包与签名仍按独立产物处理；是否分仓在阶段 6 再评估。
 
 ## 4. 包与依赖
 
@@ -96,39 +96,23 @@ core 的依赖也要顺手收缩：`pydantic`、`pypinyin`、`zhconv`、`regex`�
 
 ```text
 karakara_core/
-  domain/
-    models.py          # Lyrics 视图、Line/Timeline、AlignOptions、AlignResult
-    reports.py         # RunReport、FileReport、LineReport、ProgressEvent
-    errors.py          # KaraokeError 及其子类
-  pipeline/
-    separate.py        # 人声分离
-    preprocess.py
-    offset.py
-    align.py           # 逐行切段 + 对齐 + zero-length/canonicalise
-    serialize.py       # llp 读写、LRC 方言
-  services/
-    karaoke.py         # KaraokeService: separate/analyze/align
-    batch.py           # BatchService: 发现、逐文件、逐项报告
-  ports/
-    aligner.py         # AbstractAligner
-    separator.py       # AbstractStemSeparator
-    cancel.py          # CancelToken 协议
-  infrastructure/
-    backends.py        # 后端登记表
-    aligner_http.py    # HttpAligner 客户端
-    separator_subprocess.py
-    debug.py           # AudioDumper
+  capability.py        # 业务能力协议、AlignedWord/LangCode 等纯领域类型
+  postprocess.py       # 零长度合并、细分等纯领域算法
+  compute/             # spec、registry、instance、pool、errors（见计算资源设计 §3）
+  adapters/            # separator_http、aligner_http、local_launch
   cli/
     __main__.py        # karakara 命令入口
     cli.py             # argparse、退出码、人类/JSON 输出
     batch.py           # input glob 展开与配对，调用 BatchService
-  utils/
-    lang.py
-    metadata.py
-    lrc.py
-    io.py
+  service.py           # KaraokeService、BatchService（逐文件执行与逐项报告）
+  pipeline.py          # 分离/预处理/offset/对齐/序列化编排
+  offset.py  preprocess.py  trim.py
+  utils/               # lang、metadata、lrc、io
   loss_report.py
 ```
+
+资源节点层的完整布局与边界以
+[计算资源设计](2026-12-14-compute-resource-abstraction.md) §3 为准。
 
 ### 5.2 公开 API
 
@@ -167,7 +151,7 @@ class KaraokeService:
 ```
 
 - `AlignResult` 包含 `Lyrics`、`RunReport`、可选的 `vocals` 路径/临时产物；core 不负责把 LRC 写到用户路径。
-- `BatchService` 负责发现配对、调用 `KaraokeService`、逐项收集 `FileReport`；写出交给 CLI。
+- `BatchService` 负责逐文件执行、调用 `KaraokeService`、逐项收集 `FileReport`；input glob 展开与同目录同 stem 配对在 `karakara_core.cli.batch`，写出交给 CLI。
 - `analyze` 返回 app 需要的中间数据：音频时长/采样率、峰值包络、行区间、人声活动、偏移估计与校验、语言判定、分离信息。具体字段在实现时定，但不应让 app 去读日志。
 - `progress` 是 `Callable[[ProgressEvent], None]`；`cancel` 是一个可查询/等待的 token。core 在阶段之间与逐行循环里检查；worker 侧的取消由 engine/适配器负责。
 - `RunReport` 至少包含：语言、后端/模型、偏移、分离耗时、每行状态（aligned/preserved/skipped/failed）、跳过原因、单元数、零长度数、trim、首末 token 偏移、覆盖率、警告。P0 的「没有词级时间」错误也走这个报告。
@@ -212,9 +196,10 @@ karakara_engine/
   schemas.py             # pydantic 请求/响应
   app/
     application.py       # create_app()、lifespan、体积与并发中间件
-    dependencies.py      # settings、job manager
-    error_handlers.py    # {code, message, detail, remediation}
-    routers/             # meta.py、align.py、jobs.py（separate.py / analyze.py 未实现）
+    dependencies.py      # settings、job manager、资源池
+    error_handlers.py    # {"error": {code, message, detail, remediation, retryable}}
+    routers/             # meta.py、align.py、jobs.py、instances.py（separate.py / analyze.py 未实现）
+  nodes.py               # 远程节点注册表、令牌校验、节点探活
   jobs/
     artifacts.py         # lyrics.lrc / report.json 落盘
     manager.py           # 内存 job 表、并发上限、TTL、取消
@@ -256,6 +241,11 @@ karakara_engine/
 | POST | `/v1/jobs/{job_id}/cancel` | 取消 |
 | GET | `/v1/jobs/{job_id}/result` | JSON 结果（Lyrics/Report） |
 | GET | `/v1/jobs/{job_id}/artifacts/{name}` | 下载 artifacts（lrc/vocals/instrumental/peaks/json） |
+| GET | `/v1/instances` | 资源实例列表与状态 |
+| POST | `/v1/instances` | 预热或登记资源实例 |
+| GET | `/v1/instances/{id}` | 单实例状态与最近错误 |
+| DELETE | `/v1/instances/{id}` | 停止受管实例；外部节点由自己的管理员关闭 |
+| POST | `/v1/shutdown` | engine 优雅退出 |
 
 实现状态（2026-12-14）：只有 `/v1/health`、`/v1/version`、`/v1/engine_manifest`、
 `/v1/align` 与 `/v1/jobs/*`（含 `/events`、`/cancel`、`/result`、`/artifacts`）落地；
@@ -290,10 +280,13 @@ job 状态：
 
 ```json
 {
-  "code": "model_missing",
-  "message": "HubertFA 模型不存在",
-  "detail": "models/aligner/HubertFA/model.onnx",
-  "remediation": "见 models/aligner/HubertFA/SOURCE.md，或运行 git submodule update --init third_party/HubertFA"
+  "error": {
+    "code": "model_missing",
+    "message": "HubertFA 模型不存在",
+    "detail": "models/aligner/HubertFA/model.onnx",
+    "remediation": "见 models/aligner/HubertFA/SOURCE.md，或运行 git submodule update --init third_party/HubertFA",
+    "retryable": false
+  }
 }
 ```
 
@@ -301,7 +294,7 @@ job 状态：
 
 - job 并发上限由 `KARAKARA_CONCURRENCY` 控制，与每个 spec 的节点实例数解耦；GPU 分离与对齐都会抢显存。
 - 队列在内存里；超出上限返回 429/503，不无限排队。
-- 取消是协作式的：core 在阶段/行之间检查；本地受管节点卡在模型里时由 engine 在 grace 后 terminate/kill；远程注册节点只能发取消，不能在远端强杀。
+- 取消是协作式的：core 在阶段/行之间检查；本地受管分离节点卡在模型里时由 engine 强停进程树（不占用 GRACEFUL 的 grace_s）；远程注册节点只能发取消，不能在远端强杀；对齐节点取消只停止等待。
 - 每个 job 用独立临时目录；结束后保留 artifacts 到 TTL（例如 30 分钟），后台清理。
 - 进度事件至少包含 stage、current、total、message；SSE 一行一个 JSON，断线不影响 job。
 - engine 不做工程持久化，不做数据库；app 负责保存。
@@ -311,7 +304,8 @@ job 状态：
 `engine_manifest.json` 描述 name、version、api_version、port、capabilities、defaults；
 `/v1/engine_manifest` 返回同一份。app 用它判断能力，而不是猜版本。
 
-配置从环境变量读，不从 CLI 读：`KARAKARA_ENGINE_HOST/PORT`、`KARAKARA_TEMP_DIR`、
+配置从环境变量读，不从 CLI 读：`KARAKARA_ENGINE_HOST/PORT`、`KARAKARA_NODE_HOST/PORT`、
+`KARAKARA_NODE_TOKEN`、`KARAKARA_TEMP_DIR`、
 `KARAKARA_ALIGNER_URL`、`KARAKARA_ALIGNER_ALLOWED_HOSTS`、`KARAKARA_CONCURRENCY`、
 `KARAKARA_MAX_ACTIVE_JOBS`、`KARAKARA_JOB_TTL_S`、`KARAKARA_ALIGNER_TIMEOUT`、
 `KARAKARA_SEPARATOR_TIMEOUT`、`KARAKARA_LOG_LEVEL/FILE`。engine 没有 `argparse` 业务参数；
@@ -335,6 +329,7 @@ karakara version
   提供；不保留独立的 `karakara-cli` 包与 `karakara_cli` 导入名。
 - `align` 与 `batch` 只做「音频 + 行级 LRC -> 逐字 LRC」。这是 CLI 唯一的产品能力。
 - 默认进程内调 `karakara_core`，不要求启动 engine，也不提供 `--engine-url` 模式。engine 是 app 的后端，不是 CLI 的运行前提。
+- CLI 不调用 engine 的 HTTP API；它的临时池通过 core 的节点 HTTP 客户端访问计算节点。
 - 旧命令 `karakara -l ... -a ...` 在迁移期保留为 `align` 的别名，给一个弃用提示；不要突然破坏脚本。
 - `--json` 输出 `RunReport`/`FileReport`，方便 CI/调试；人类输出仍然简洁。
 - `align` 默认输出 `<lyrics>.kara.lrc`，可用 `-o` 覆盖；缺少必填输入或输出冲突时非零退出，不弹交互提示。
@@ -387,7 +382,7 @@ app 技术选型至少要满足：
 - engine 用 pydantic 模型映射 core dataclass；不要直接序列化 llp 的 `Lyrics` 内部对象。
 - LRC 文本作为 artifact/`text` 字段返回，同时返回结构化的行/词元供 app 使用。
 - OpenAPI 由 FastAPI 生成，提交 `openapi.json` 快照；测试比较生成结果与快照，防止无意改契约。
-- app 用 OpenAPI 生成器或手写 HTTP 客户端调用 engine；即使 app 是 PySide6，也只通过 HTTP 使用计算与资源。CLI 不走 HTTP，不需要客户端。
+- app 用 OpenAPI 生成器或手写 HTTP 客户端调用 engine；即使 app 是 PySide6，也只通过 HTTP 使用计算与资源。CLI 不调用 engine 的 HTTP API；它的临时池通过 core 的节点 HTTP 客户端访问计算节点。
 - API 版本放 `/v1` 与 manifest 的 `api_version`；破坏性变更升 `/v2` 或加能力标志。
 
 ### 9.3 LRC 序列化
@@ -444,7 +439,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 
 ## 11. 测试与闸门
 
-- core 非 CLI 部分：纯单元测试；不启动 HTTP/FastAPI；worker 用 fake；报告/进度/取消有测试。
+- core 非 CLI 部分：纯单元测试为主；节点客户端测试用只依赖标准库的假 HTTP 节点，不依赖 FastAPI；worker 业务用 fake；报告/进度/取消有测试。
 - `karakara_core.cli`：退出码、JSON 输出、input glob 配对、`align`/`batch`/`doctor`/`version`；不测 engine 模式（不存在）。
 - engine：FastAPI `TestClient` 真 multipart；job 生命周期、SSE、取消、错误映射、artifact TTL；OpenAPI 快照。
 - app：时间轴/工程/撤销/序列化的单元测试；LRC golden fixtures；手动模式不启动 engine 的 E2E；接 engine 的 aligner 路径 E2E。
@@ -456,6 +451,8 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 ## 12. 迁移阶段
 
 每一步都保持 `just check` 绿，不做大爆炸重写。阶段 3 与阶段 4 可以并行。
+CLI 位置、HTTP 节点、资源池与 app 切换计算路径的执行顺序以
+[计算资源设计](2026-12-14-compute-resource-abstraction.md) §11 为单一来源；本节只列产品功能阶段，不单独给这些工作排序。
 
 ### 阶段 0：目标、设计与 P0（已完成）
 
@@ -471,6 +468,8 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - 测试：报告/进度/取消/失败路径；现有测试全绿。
 
 ### 阶段 2：core 与 CLI 位置（目标：CLI 收回 core；尚未做）
+
+执行顺序见计算资源设计 §11 的阶段 2。
 
 - 目标形态：CLI 位于 `karakara_core.cli`，console script 由 core 提供；删除
   `karakara-cli` 包与 `karakara_cli` 导入名；workspace 成员为 app、core、runtime。
@@ -495,10 +494,12 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 
 - 新建 `karakara-engine`：`health`/`engine_manifest`/`version`/`openapi.json`；`jobs` 管理。
 - `/v1/separate`、`/v1/analyze`、`/v1/align`、`/v1/jobs`、SSE、cancel、artifacts、TTL；错误映射。
-- 并发 1；worker 超时/取消；日志与请求 ID。
+- 并发由 `KARAKARA_CONCURRENCY` 控制；节点超时/取消；日志与请求 ID。
 - `TestClient` + OpenAPI 快照；E2E：sample 的 separate -> analyze -> align。
 
-### 阶段 5：app 接 aligner（已接进程内 core 与可选 engine；目标改为仅 engine HTTP）
+### 阶段 5：app 接 aligner（目标：仅 engine HTTP）
+
+app 切纯 HTTP 的执行顺序见计算资源设计 §11 的 3c。
 
 - app 接计算层：全部经 engine HTTP 客户端完成分离、分析、对齐、进度、取消；删除进程内 core 计算路径与池。实例操作随计算资源设计的实例接口落地。
 - aligner 先行：逐字初稿、逐行报告、应用/撤销。
@@ -526,9 +527,9 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 - **多轨时间轴的工作量**：这是新产品的主体，不是“加一个 GUI”。先用原型验证交互，再决定投入。
 - **音频延迟与设备**：PortAudio/WASAPI shared/exclusive、blocksize、USB DAC/蓝牙、换设备后的延迟补偿；报告值不等于端到端实测。
 - **LRC 序列化分叉**：app 与 core/engine 两套实现容易“差不多但不一致”；用 golden fixtures 钉住。
-- **无状态 engine + app 缓存**：engine 不保存工程，但持有进程内资源池；app 必须自己缓存 vocals/peaks/report，缓存键与清理策略要定，否则重复分离与磁盘膨胀。
+- **engine 不保存工程 + app 缓存**：engine 持有进程内资源池，但不保存工程；app 必须自己缓存 vocals/peaks/report，缓存键与清理策略要定，否则重复分离与磁盘膨胀。
 - **大文件上传**：本地 20MB 级音频/人声可接受；远程节点通过 HTTP 回传产物，要限制请求体大小与临时文件生命周期，不依赖共享路径。
-- **进度/取消**：SSE 比 WebSocket 简单，够用；本地受管节点取消可在 grace 后强停进程树，远程节点只能协作式取消。
+- **进度/取消**：SSE 比 WebSocket 简单，够用；本地受管分离节点取消直接强停进程树，远程节点只能协作式取消，对齐节点取消只停止等待。
 - **OpenAPI 客户端**：生成器、版本与快照要钉住；生成物是否入库要定。
 - **API 版本**：`/v1` 与 manifest `api_version`；破坏性变更的兼容策略。
 - **CLI 兼容**：旧 `karakara -l ...` 保留多久；`--json` 的 schema 稳定性。
@@ -539,7 +540,7 @@ app 用户在时间轴上打行/词时间（不需要 engine）
 ## 14. 验收标准
 
 - `karakara_core` 的领域/服务/节点客户端不 import argparse/tkinter/FastAPI/engine/app/CLI；只有 `karakara_core.cli` 作为外层入口使用 argparse、`print`、`sys.exit`；架构闸门通过。
-- `karakara` CLI 由 `karakara_core.cli` 提供，没有独立 `karakara-cli` 包；在**不启动 engine**的情况下完成单文件与 input glob 批处理，行为/退出码与现在一致（除已修复的 P0 错误）；无 tkinter 交互；另有 `doctor`/`version`。
+- `karakara` CLI 由 `karakara_core.cli` 提供，没有独立 `karakara-cli` 包；在**不启动 engine**的情况下完成单文件与 input glob 批处理；除已修复的 P0 错误、CLI 命令收缩、默认输出、去交互和 glob 批处理外，产物行为与现在一致；另有 `doctor`/`version`。
 - `karakara-engine` 启动后 `/openapi.json`、`/v1/engine_manifest`、`/v1/health` 可用；一个 sample 能走 separate/analyze/align job 并下载 artifact。
 - app 能通过 engine HTTP 完成 aligner 先行与粗打后逐字化两条路径：上传、进度、取消、offset、逐行报告、局部重对齐、保存。
 - app 不持有池、不进行进程内计算；所有计算与实例操作经 engine HTTP。

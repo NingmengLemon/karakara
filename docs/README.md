@@ -20,7 +20,7 @@
 - 想知道 engine 怎么启动、API 和当前边界 → [../packages/karakara-engine/README.md](../packages/karakara-engine/README.md)
 - 想知道这个项目要做成什么、三条人工打轴路径与 CLI 范围、界面方向
   → [design/2026-12-12-product-goal.md](design/2026-12-12-product-goal.md)
-- 想知道 engine/app 怎么拆、CLI 怎么从 core 出去、API 草案
+- 想知道 core/engine/app 怎么拆、CLI 作为 core 附加能力、API 草案
   → [design/2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md)
 - 想改计算节点与资源池、engine 与 app/CLI 的资源边界、给 engine 加实例启停
   → [design/2026-12-14-compute-resource-abstraction.md](design/2026-12-14-compute-resource-abstraction.md)

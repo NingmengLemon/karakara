@@ -2,7 +2,7 @@
 
 - 状态：设计稿；app 骨架已落地，完整产品未实现
 - 日期：2026-12-12
-- 关联：结构拆分见 [2026-12-08-engine-app-refactor.md](2026-12-08-engine-app-refactor.md)；音频树与文本暂存区见 [2026-12-13-audio-tree-text-draft.md](2026-12-13-audio-tree-text-draft.md)；当前行为见 [../current/pipeline.md](../current/pipeline.md)、[../current/aligner.md](../current/aligner.md)、[../current/limits.md](../current/limits.md)
+- 关联：结构拆分见 [2026-12-08-engine-app-refactor.md](2026-12-08-engine-app-refactor.md)；资源边界见 [2026-12-14-compute-resource-abstraction.md](2026-12-14-compute-resource-abstraction.md)；音频树与文本暂存区见 [2026-12-13-audio-tree-text-draft.md](2026-12-13-audio-tree-text-draft.md)；当前行为见 [../current/pipeline.md](../current/pipeline.md)、[../current/aligner.md](../current/aligner.md)、[../current/limits.md](../current/limits.md)
 - 一句话：把 karakara 做成以多轨时间轴为核心的歌词打轴工作站，产出完善的逐字歌词；aligner 是可选加速器，手动打轴是一等路径。
 
 ## 1. 目标
@@ -75,7 +75,7 @@ CLI 保留为第四条路径：对「音频 + 行级 LRC」做单文件/批量�
 
 ```bash
 karakara align -l song.lrc -a song.flac -o song.kara.lrc
-karakara batch --batch-dir /path/to/album --output-dir /path/to/out
+karakara batch "songs/**/*.lrc" --output-dir /path/to/out
 karakara doctor
 karakara version
 ```
@@ -231,17 +231,17 @@ CLI 只保留「音频 + 行级 LRC -> 逐字 LRC」：`align`（单文件）、
 - 对齐失败可见，不静默写出行级产物。
 - 工程保存/恢复、撤销/重做、自动保存可靠。
 - 导入再导出尽可能保真：未知标签、编码、换行风格不因无关操作被破坏。
-- CLI 的单文件与批量行为与当前一致（除了已修复的 P0 错误）。
+- CLI 的单文件与批量产物行为与当前一致；CLI 命令收缩、默认输出、去交互与 input glob 批处理按目标设计改变。
 - LRC golden fixtures 通过；app 与 core/engine 的序列化逐字节一致。
 - 10 分钟级歌曲、数千个词级单元下，时间轴缩放、拖动、播放仍然可用；具体性能阈值在原型阶段定。
 
 ## 13. 交付顺序
 
-技术阶段、每步验收与迁移细节见[拆分稿](2026-12-08-engine-app-refactor.md) §12。产品上先让手动路径可用，再接 aligner；engine 与 app 可并行；更多格式与多轨放到后面。
+技术阶段、每步验收与迁移细节见[拆分稿](2026-12-08-engine-app-refactor.md) §12 与[计算资源设计](2026-12-14-compute-resource-abstraction.md) §11；CLI 位置、资源层与 app 切换计算路径以后者的阶段顺序为准。产品上先让手动路径可用，再接 aligner；engine 与 app 可并行；更多格式与多轨放到后面。
 
 ## 14. 开放问题
 
-- **app 技术栈已选 PySide6**：与现有 Python 栈、隔壁 PySide6 经验、Windows 音频延迟更匹配。2026-12-12 的 spike 已过 offscreen 与真实窗口渲染（含 1440p/150% 的 2559x1440 physical）、工程保存/撤销、WASAPI 冒烟；ASIO 在当前缓冲配置下反而更慢。app 骨架已经按 PySide6 起，工程/时间轴/播放/手动行级打轴、逐词编辑与进程内/可选 engine 对齐可用；目标形态按计算资源设计撤掉进程内计算，所有计算经 engine HTTP；打包/IME/DPI 仍未验证，见 [spike 记录](../records/2026-12-12-pyside6-spike.md) 与 [app/README.md](../../app/README.md)。
+- **app 技术栈已选 PySide6**：与现有 Python 栈、隔壁 PySide6 经验、Windows 音频延迟更匹配。2026-12-12 的 spike 已过 offscreen 与真实窗口渲染（含 1440p/150% 的 2559x1440 physical）、工程保存/撤销、WASAPI 冒烟；ASIO 在当前缓冲配置下反而更慢。app 骨架已按 PySide6 搭起工程/时间轴/播放/手动行级打轴与逐词编辑，计算接入只经 engine HTTP；打包/IME/DPI 仍未验证，见 [spike 记录](../records/2026-12-12-pyside6-spike.md) 与 [app/README.md](../../app/README.md)。
 - **工程文件格式**：JSON schema 的版本与迁移；音频默认引用还是复制；自动保存与崩溃恢复的粒度。
 - **多歌手模型**：一个歌手一条歌词轨，还是歌词轨内用 speaker 字段；分离是否要按歌手拆 stem。
 - **参考音轨**：多条参考轨的同步、偏移、增益、A/B 是否有独立模型；是否允许参考轨不参与对齐。
