@@ -198,20 +198,22 @@ core 里禁止：
 
 ```text
 karakara_engine/
-  app/
-    application.py       # create_app()
-    routers/             # meta.py, separate.py, analyze.py, align.py, jobs.py
-    dependencies.py      # settings, service, job manager
-    schemas.py           # pydantic 请求/响应
-    openapi_schema.py
-    middlewares.py
-  jobs/
-    manager.py           # 内存 job 表、队列、并发上限、TTL
-    runner.py            # 线程/进程执行、取消、进度
-    artifacts.py         # 临时产物、下载、过期清理
-  config.py              # 环境变量/默认值
-  engine_manifest.py     # 加载/校验 engine_manifest.json
   __main__.py            # uvicorn 入口
+  config.py              # KARAKARA_* 环境变量与默认值
+  engine_manifest.py / .json  # 加载、校验与 manifest 本身
+  errors.py              # 错误码与统一 JSON 形状
+  options.py             # align 选项在请求与 core 两侧的转换和校验
+  schemas.py             # pydantic 请求/响应
+  app/
+    application.py       # create_app()、lifespan、体积与并发中间件
+    dependencies.py      # settings、job manager
+    error_handlers.py    # {code, message, detail, remediation}
+    routers/             # meta.py、align.py、jobs.py（separate.py / analyze.py 未实现）
+  jobs/
+    artifacts.py         # lyrics.lrc / report.json 落盘
+    manager.py           # 内存 job 表、并发上限、TTL、取消
+    models.py            # job 状态与终态集合
+    runner.py            # 调 core、分离 worker 池、写 artifact
 ```
 
 ### 6.2 无状态的含义
@@ -247,6 +249,11 @@ karakara_engine/
 | POST | `/v1/jobs/{job_id}/cancel` | 取消 |
 | GET | `/v1/jobs/{job_id}/result` | JSON 结果（Lyrics/Report） |
 | GET | `/v1/jobs/{job_id}/artifacts/{name}` | 下载 artifacts（lrc/vocals/instrumental/peaks/json） |
+
+实现状态（2026-12-14）：只有 `/v1/health`、`/v1/version`、`/v1/engine_manifest`、
+`/v1/align` 与 `/v1/jobs/*`（含 `/events`、`/cancel`、`/result`、`/artifacts`）落地；
+`/v1/separate`、`/v1/analyze` 未实现。§6.2 里「后续 `align` 可以带 `vocals` 跳过分离」
+也没有实现，app 已分离的 stem 目前无法通过 engine 复用。
 
 请求形状：
 
@@ -294,11 +301,19 @@ job 状态：
 
 ### 6.5 manifest、配置与安全
 
-`engine_manifest.json` 描述 name、version、api_version、port、supported_features、defaults；`/v1/engine_manifest` 返回同一份。app 用它判断能力，而不是猜版本。
+`engine_manifest.json` 描述 name、version、api_version、port、capabilities、defaults；
+`/v1/engine_manifest` 返回同一份。app 用它判断能力，而不是猜版本。
 
-配置从环境变量/配置文件读，不从 CLI 读：`KARAKARA_ENGINE_HOST/PORT`、`KARAKARA_TEMP_DIR`、`KARAKARA_ALIGNER_URL`、`KARAKARA_SEPARATOR_CMD`、`KARAKARA_CONCURRENCY`、`KARAKARA_JOB_TTL_S`、`KARAKARA_LOG_LEVEL/FILE`、`KARAKARA_CORS_ORIGINS`。engine 没有 `argparse` 业务参数；`python -m karakara_engine` 只负责启动 uvicorn。
+配置从环境变量读，不从 CLI 读：`KARAKARA_ENGINE_HOST/PORT`、`KARAKARA_TEMP_DIR`、
+`KARAKARA_ALIGNER_URL`、`KARAKARA_ALIGNER_ALLOWED_HOSTS`、`KARAKARA_CONCURRENCY`、
+`KARAKARA_MAX_ACTIVE_JOBS`、`KARAKARA_JOB_TTL_S`、`KARAKARA_ALIGNER_TIMEOUT`、
+`KARAKARA_SEPARATOR_TIMEOUT`、`KARAKARA_LOG_LEVEL/FILE`。engine 没有 `argparse` 业务参数；
+`python -m karakara_engine` 只负责启动 uvicorn。`KARAKARA_SEPARATOR_CMD` 由 core 的
+分离客户端读取，不属于 engine 配置。
 
-默认 localhost；跨机 `0.0.0.0` 必须文档提示无鉴权。CORS 默认只允许本地 app 的 origin，不默认 `*`。
+默认 localhost；跨机 `0.0.0.0` 等于暴露无鉴权接口，文档必须写明。CORS 中间件与
+`KARAKARA_CORS_ORIGINS` 尚未实现；当前只靠监听地址与 `options.aligner_url` 的 host
+白名单。
 
 ## 7. CLI：只保留行级歌词逐字化
 

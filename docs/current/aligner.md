@@ -6,12 +6,13 @@
 
 ## 一个后端，一套契约
 
-主程序**只认地址、不认后端**：换服务 = 换端口。当前登记的后端只有 HFA，客户端仍然
-只依赖 `/align` 契约，以后新增后端不需要改流水线。
+客户端只依赖 `/align` 契约，换服务就是换地址。但「后端」在登记表里不只是个名字：
+它决定默认 URL、支持的语言与片段粒度，并参与开跑前的拦截。新增后端要在
+`karakara_core/backends.py` 登记这几样，流水线本身不用改。
 
 | 后端 | 服务脚本 | 默认地址 | 说明 |
 |---|---|---|---|
-| **`hfa`** | `workers/aligner-hfa` | `127.0.0.1:8788` | HubertFA，**为歌声训练**，ONNX，帧移 **10ms**；单元有真实时长，并显式标出呼吸音与静音 |
+| **`hfa`** | `workers/aligner-hfa` | `127.0.0.1:8788` | HubertFA，**为歌声训练**，ONNX，帧移 **10ms**；单元有真实时长。服务返回前会过滤 `SP`/`AP`/`EP`/`sil` 区间，产物里不出现呼吸音与静音单元 |
 
 ```bash
 # 起服务（--preload 会在启动时就把模型加载好）
@@ -20,7 +21,7 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 # 主程序：地址按后端缺省，也可以直接指地址
 uv run karakara -l song.lrc -a song.flac
 uv run karakara -l song.lrc -a song.flac --aligner-url http://other-host:9000
-# 日文产物细到逐字（默认是按 pykakasi 分词，见「片段粒度」）
+# 日文逐字（默认就是 char，这里显式写出；退回按 pykakasi 分词用 word）
 uv run karakara -l song.lrc -a song.flac --aligner-ja-granularity char
 ```
 
@@ -31,7 +32,9 @@ uv run karakara -l song.lrc -a song.flac --aligner-ja-granularity char
 
 HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不进仓库）与上游代码
 （submodule `third_party/HubertFA`，首次使用需 `git submodule update --init`）。
-两者缺失时服务返回**带补救命令的 503**，不是裸 ImportError。
+两者缺失时服务返回 **503** 并说明缺的是哪一个：模型缺失指向
+`models/aligner/HubertFA/SOURCE.md`，上游代码缺失直接给出
+`git submodule update --init third_party/HubertFA`，不会是裸 ImportError。
 
 ## 响应形状是契约的一部分
 

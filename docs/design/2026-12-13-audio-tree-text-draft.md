@@ -354,3 +354,14 @@ dirty = ProjectHistory.dirty or any(DraftHistory.dirty)
 - group 的树感知拖动排序、折叠展开。
 - engine 模式直接使用已分离音频的 API。
 - 分离任务取消和临时目录原子替换。
+
+### 实现与设计的差异
+
+以下几处实现与上文设计不同，以代码为准：
+
+- draft 的文本与 anchor 随工程 JSON 持久化。设计里说的「非持久」只适用于主时间轴上的
+  ghost 预览；草稿对齐的结果先写 DraftHistory，Fill 才产生 ProjectHistory 命令。
+- 撤销栈是每个 Tap Workspace 窗口一个 `History`，关闭窗口即清空。设计里「每个 draft 一份
+  历史」没有实现，未保存标记由主窗口自己的标志位维护。
+- 草稿对齐入口只有两种：完全没有 anchor 时整首对齐，有 anchor 时只补开头/中间/结尾缺口。
+  有 anchor 但没有缺口时没有「逐行细化」入口，按钮直接禁用。

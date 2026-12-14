@@ -12,6 +12,12 @@
 
 行级 LRC 与音频按**同目录同名**配对；产物默认写成同目录下的 `<名字>.kara.lrc`。
 
+图里的隐式分离是 CLI 与 engine 的路径。app 走同一套 core，区别是分离变成用户显式的
+一步（`Track -> Separate Audio...`）：产物成为音频树里的叶子轨，对齐时把歌词轨绑定的
+那条叶子作为 `vocals` 传给服务层，core 跳过分离。两种位置的差别见
+[app/README.md](../../app/README.md) 与
+[design/2026-12-13-audio-tree-text-draft.md](../design/2026-12-13-audio-tree-text-draft.md)。
+
 各环节的现状：
 
 | 环节 | 做什么 | 在哪 |
@@ -32,7 +38,8 @@
   （`av / lemony-lrc-parser / karakara-runtime / numpy / requests / typing-extensions`），
   app 另外带 `PySide6 / sounddevice / soundfile / charset-normalizer`。
   CUDA 版 PyTorch 单独就占约 2.7GB，装上它主环境会大一个数量级。
-- **版本诉求不再打架**：分离侧要 `numpy>=2`、主程序锁 `numpy<2`，进程隔离后各用各的。
+- **版本诉求不再打架**：两个分离 worker 的 numpy 诉求相反（demucs 钉 `numpy<2`，
+  audio-separator 要 `numpy>=2`），主环境也是 `numpy<2`；进程隔离后各用各的。
 - **不强制 GPU**：主进程不初始化 CUDA 上下文；两个 worker 都可以指向另一台机器或另一个环境。
 
 环境怎么准备、CUDA 索引怎么配、改了依赖之后要做什么，见 [environments.md](environments.md)。
@@ -67,7 +74,6 @@
   免得第三方库乱打印污染通道；父进程对非 JSON 行也会告警跳过。
 - **单条请求失败不会杀掉 worker。** `SystemExit` 也会被拦下转成 `ok: false`
   （demucs 缺 `diffq` 时会 `sys.exit(1)`，`except Exception` 抓不到它）。
-- **损坏的音频包跳过并告警**，全部包都解不出才报错。
 - **退出走 `shutdown` + 关闭 stdin（EOF 兜底）**，不依赖杀进程。
 - **单次请求默认 900s 超时**（`--separator-timeout`），一个卡住的 worker 不该让批处理永久挂住。
 
@@ -83,6 +89,9 @@
 模型目录按**项目根目录**定位，不依赖 CWD。`demucs` 的模型在
 `models/sep/Demucs_Models/v3_v4_repo`（该目录是指向 UVR5 GUI 的 junction，**只读**）；
 `audio-separator` 的 `--model-dir` 必须是**扁平**目录，UVR5 GUI 的嵌套布局它不认。
+
+包级容错只有 demucs 后端有：它按包解码，坏包跳过并告警，全部包都解不出才报错；
+audio-separator 后端整文件解码，文件坏了就是整条失败。
 
 **想比较分离质量**时用 `scripts/compare_separators.py`：它量泄漏、区间对比度、人声占位率三个
 代理指标（没有干净人声的真值，所以不假装能算 SDR），所有配置共用同一个固定偏移以免被偏移
@@ -100,7 +109,7 @@ packages/karakara-core/     纯后端（发行版 karakara-core，导入名 kara
 packages/karakara-cli/      CLI（发行版 karakara-cli，导入名 karakara_cli）：参数、批处理、交互模式
 packages/karakara-runtime/  共用底座（只有标准库）：仓库定位、日志配置、行协议
 packages/karakara-engine/   HTTP 引擎（独立 uv project，自己的 lock 与 .venv）：align job API
-app/                        PySide6 打轴 app 骨架（workspace 成员，与根共享 .venv）
+app/                        PySide6 打轴 app（workspace 成员，与根共享 .venv）
 workers/separator-demucs/   重依赖的 worker 各自一个 uv project（自己的 lock 与 .venv）
 workers/separator-audio-separator/
 workers/aligner-hfa/        对齐服务（/align 契约，HFA 推理）
@@ -132,7 +141,7 @@ core/cli 的测试分别在 `packages/karakara-core/tests` 与 `packages/karakar
 | `karakara_runtime/` | 核心与 worker 共用的底座（独立发行版，只有标准库）：仓库定位、日志配置、worker 行协议，见 [logging.md](logging.md) 与 [environments.md](environments.md) |
 | `karakara_engine/` | 无状态 HTTP 后端（独立 uv project，`packages/karakara-engine`，默认 `127.0.0.1:8790`）：`/v1/align` job、状态/SSE、取消、`lyrics.lrc` 与 `report.json` artifact；不持有工程，见 [engine README](../../packages/karakara-engine/README.md) |
 | `karakara_cli/interactive.py` | 交互模式的文件对话框（tkinter，只在交互模式 import） |
-| `karakara_app/` | app 骨架：工程/撤销、LRC、多音轨混音、轨道头（M/S、高度、颜色）、时间轴、播放头/预览、主窗口、进程内 `KaraokeService` 对齐；入口 `uv run karakara-app`，见 [app/README.md](../../app/README.md) |
+| `karakara_app/` | app（产品本体，workspace 成员）：工程/撤销、LRC 导入导出、两层音频树与显式分离、歌词轨绑定、时间轴（标尺播放头、波形、行/词块）、TextDraft 与 Tap Workspace、逐行报告；对齐默认走进程内 `KaraokeService`，可切 engine HTTP。轨道头音频轨是 `E`/`S`，歌词轨是 `H`/`S`；入口 `uv run karakara-app`，见 [app/README.md](../../app/README.md) |
 | `workers/*/` | 重依赖的 worker 与服务：**独立 uv project**（各自 lock 与 `.venv`），通过路径依赖共用 `karakara-runtime`；启动命令由 `karakara_core/backends.py` 的登记表给出 |
-| `scripts/check_all.py` | 一次跑完所有环境的闸门（ruff + 每个环境各自的 ty 与 pytest）；project 清单按目录扫描 |
+| `scripts/check_all.py` | 一次跑完所有环境的闸门（ruff + 每个环境各自的 ty 与 pytest）；worker project 按目录扫描，engine 是固定路径 |
 | `third_party/` | 上游代码的 git submodule（HubertFA；权重在 gitignored 的 `models/`） |
