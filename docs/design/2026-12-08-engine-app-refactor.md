@@ -24,7 +24,7 @@ workers 保持独立 uv project；runtime 保持共用底座。
 ## 2. 非目标
 
 - 不在本轮重写分离/对齐算法，也不改 HFA、Demucs、audio-separator 的模型选择。
-- 不把 engine 做成多用户服务：app 控制面默认回环，不做用户账号、配额、数据库；节点面的预共享令牌不属于用户鉴权体系。
+- 不把 engine 做成多用户服务：app 控制面只监听回环，不做用户账号、配额、数据库；节点面的预共享令牌不属于用户鉴权体系。
 - 不承诺旧 `karakara` import 路径的兼容；CLI 命令与参数体验另算。
 - 不在本文定 app 的框架（PySide6 / Electron / Tauri / Web / 原生都行），只定它需要的契约。
 - 不在本文展开 app 的交互细节；产品路径、界面模型、编辑能力见[产品目标](2026-12-12-product-goal.md)。
@@ -349,7 +349,7 @@ app 的技术栈已选 PySide6，契约仍先定。产品与交互见[产品目�
 
 - app 本地持有工程：音频、多轨时间轴、LRC、vocals 缓存、峰值、分析结果、逐行报告、用户编辑与撤销。
 - app 始终通过 engine 的 HTTP/OpenAPI 取计算能力与资源操作；即使选 PySide6 也使用 HTTP 客户端，不进程内调 core 计算，不持有 `Pool`。app 不 import engine 服务端实现或 cli。
-- app 可以通过 `/v1/instances` 预热、查看、停止本地受管实例；`command` 与 `url` 只能来自 engine 配置或节点面注册，不通过 app 的 HTTP 请求传递，外部节点不能经 `/v1/instances` 接入。
+- app 可以通过 `/v1/instances` 预热、查看、停止本地受管实例；`command` 只来自宿主配置（CLI 参数、engine 环境变量、登记表默认值），`url` 只来自 engine 配置或节点面注册，二者都不通过 app 的 HTTP 请求传递，外部节点不能经 `/v1/instances` 接入。
 - 上传音频到 `/v1/separate`，上传音频/LRC 到 `/v1/analyze`；下载 vocals/peaks/report 并缓存。
 - 重对齐时带 `vocals` 与 `only_lines`，避免重新分离和全量对齐；`lyrics` 仍完整，锁定行不列进 `only_lines`。
 - 用 SSE 显示进度、支持取消、失败重试；job TTL 过期时重新提交。
@@ -535,7 +535,7 @@ app 切纯 HTTP 的执行顺序见计算资源设计 §11 的 3c。
 - **API 版本**：`/v1` 与 manifest `api_version`；破坏性变更的兼容策略。
 - **CLI 兼容**：旧 `karakara -l ...` 保留多久；`--json` 的 schema 稳定性。
 - **Windows-only**：CI 至少 Windows；app 是否跨平台取决于选型。
-- **安全**：控制面默认回环；远程计算节点需要显式开启非回环监听并共享令牌；CORS 默认收紧。
+- **安全**：控制面只监听回环；远程计算节点需要显式开启非回环监听并共享令牌；CORS 默认收紧。
 - **分离确定性与缓存**：app 缓存 vocals 后，重对齐不再受 run-to-run 分离差异影响；缓存键要包含预处理配置。
 
 ## 14. 验收标准

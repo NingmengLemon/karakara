@@ -132,8 +132,8 @@ karakara_engine/
 workers/*             每个节点都是 HTTP 服务，仍只依赖 karakara_runtime 和自身依赖
 ```
 
-不新开包：engine 与 core 本来就在同一 workspace，CLI 作为 `karakara_core.cli` 子包
-存在。边界用架构测试守：
+不新开包：engine 与 core 同在 monorepo，engine 是独立 project，CLI 作为
+`karakara_core.cli` 子包存在。边界用架构测试守：
 
 - 领域模块（`service`、`pipeline`、`offset`、`preprocess`、`trim`、`utils`）只 import
   `capability`、`postprocess` 与同层，不得 import `compute` 与 `adapters`。
@@ -298,7 +298,7 @@ STARTING ──> READY ──> BUSY ──> IDLE ──> STOPPING ──> EXITED
 | READY / IDLE | `stop(GRACEFUL)` | STOPPING | 仅 managed 节点，无租约时直接发 shutdown |
 | BUSY | `stop(GRACEFUL)` | DRAINING | 仅 managed 节点，等已发租约在 `grace_s` 内归零 |
 | BUSY | `stop(FORCE)` 或本地取消 | STOPPING | 在跑请求以 `Stopped` 结束 |
-| IDLE / DRAINING | `stop(FORCE)` | STOPPING | 立即强停 |
+| READY / IDLE / DRAINING | `stop(FORCE)` | STOPPING | 立即强停 |
 | DRAINING | 最后租约释放 | STOPPING | 由释放方推进 |
 | DRAINING | grace 到期 | STOPPING（force） | 由专用回收线程或 stop 调用方推进 |
 | STOPPING | 进程退出/探活结束 | EXITED | 从 list 移除 |
@@ -308,7 +308,8 @@ STARTING ──> READY ──> BUSY ──> IDLE ──> STOPPING ──> EXITED
 `BUSY`/`IDLE` 由租约计数决定，不由节点自报：一个实例一次只处理一个租约，租约计数
 是客户端侧的权威状态。`managed=False` 的外部节点不会因为 engine 的 stop 进入
 DRAINING/STOPPING，它只会在探测失败时标记 FAILED 并从池中移除调用句柄。
-`stop(GRACEFUL)` 一旦开始就记为 DRAINING，并启动一份从此刻计时的 `grace_s` 预算；
+`stop(GRACEFUL)` 在 READY/IDLE 上直接进入 STOPPING，并启动一份从此刻计时的
+`grace_s` 预算；在 BUSY 上先进入 DRAINING，同样从停止操作开始计时 `grace_s`。
 DRAINING 期间拒发新租约，但不撤销已在跑的租约，允许它们在预算内自然完成。
 
 ### 5.3 崩溃与探活
@@ -763,8 +764,8 @@ GUI 资源面板（最多状态栏一行）、保留旧接口、分离取消的 
   生命周期。
 - **远程取消**：外部节点无法被 engine 强杀，取消只能是协作式的。节点若不支持中止
   计算，engine 必须明确报语义而不是误以为 GPU 已空闲。
-- **节点面安全**：默认回环，远程注册需要显式开启非回环监听、令牌与可信网络；不要把
-  app 控制面的无鉴权假设延伸到节点面。
+- **节点面安全**：默认关闭，远程注册需要显式开启非回环监听、令牌与可信网络；不要
+  把 app 控制面的无鉴权假设延伸到节点面。
 - **线程宿主**：CLI 单线程、engine 的线程池；池用 `threading.Condition`，回调必须
   非阻塞，测试覆盖等待中被取消与被 close 打断。app 不持有池，只在 QThread 里向
   engine 发 HTTP 请求。
