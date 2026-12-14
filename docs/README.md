@@ -36,6 +36,8 @@
 | 文档 | 内容 |
 |---|---|
 | [2026-12-12-product-goal.md](design/2026-12-12-product-goal.md) | 产品目标、三条人工打轴路径与 CLI、多轨时间轴界面、工程模型、交付顺序 |
+| [2026-12-13-audio-tree-text-draft.md](design/2026-12-13-audio-tree-text-draft.md) | 音频树、显式分离、歌词轨绑定、TextDraft、草稿对齐与 Fill |
+| [2026-12-14-timeline-selection.md](design/2026-12-14-timeline-selection.md) | 播放头拖动区域、空白框选、行块多选与批量命令 |
 | [2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md) | engine/app/core/cli 的拆分、无状态 HTTP API、job/SSE、迁移阶段 |
 
 ## current/

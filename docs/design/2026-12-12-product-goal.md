@@ -293,6 +293,7 @@ CLI 只保留「音频 + 行级 LRC -> 逐字 LRC」：`align`（单文件）、
 
 分离后的主音轨、stem 参考轨、歌词轨绑定、Separator 与 aligner 的分工、未打点纯文本
 的暂存和缺口对齐，已经单独整理成设计稿：[音频树、分离/对齐与文本暂存区](2026-12-13-audio-tree-text-draft.md)。
+时间轴播放头与块多选见 [游标与块多选](2026-12-14-timeline-selection.md)。
 
 音频树 v2、group、enabled、播放过滤、group 波形、显式 Separator、歌词轨绑定、直接使用
 绑定叶子轨的 Align、TextDraft 粗打、整首/缺口对齐、ghost 预览和手动 Fill 已经实现；
