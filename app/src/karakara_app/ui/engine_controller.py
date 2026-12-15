@@ -109,6 +109,8 @@ _ACTIVE_LAUNCH_THREADS: set[_EngineLaunchThread] = set()
 class EngineController(QObject):
     """管理 engine 会话、后台拉起、对齐与分离工作流。"""
 
+    status_changed = Signal(str)
+
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
         self._window = window
@@ -149,8 +151,7 @@ class EngineController(QObject):
     # -------------------------------------------------------- engine lifecycle
     def set_status_key(self, key: str) -> None:
         self.status_key = key
-        if hasattr(self._window, "btn_engine_status"):
-            self._window.btn_engine_status.setText(tr(key))
+        self.status_changed.emit(key)
 
     def retranslate_status(self) -> None:
         self.set_status_key(self.status_key)

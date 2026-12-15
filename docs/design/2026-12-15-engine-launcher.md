@@ -148,7 +148,7 @@ engine 入口（`karakara_engine/__main__.py`）改为预绑定 socket 并通过
 - 单窗口自拉起：app 拿到 `launcher.lock` -> 发现无存活 engine -> 拉起子进程（`owned=True`）-> 等待就绪 -> 释放 `launcher.lock`。app 正常退出时先调 `POST /v1/shutdown` 并等待退出。
 - 外部先启动：用户先手动跑了 `karakara-engine` -> 它已持有 `engine.lock` 并写出 `engine.json` -> app 发现并校验通过 -> 以 `owned=False` 连接，退出时不关闭它。
 - 双 app 窗口：窗口 A 先拉起 owned engine；窗口 B 随后在 `launcher.lock` 内读到 `engine.json` 并探活成功 -> 窗口 B 以 `owned=False` 复用同一份 engine（避免双倍显存）。如果窗口 A 先关、窗口 B 仍在用，窗口 A 退出时会关闭自己 owned 的 engine，窗口 B 下一次发计算请求时在需要时由启动器重新拉起新的 owned engine（纯手动编辑不受影响）。本阶段不做跨 app 引用计数守护进程。
-- 手动关闭引擎同步：用户在 `EngineDialog` 中点击「关闭引擎」成功后，通过信号通知 `MainWindow` 清理已缓存的 `_engine_session` 并刷新状态栏指示，避免界面残留「已连接」状态。
+- 手动关闭引擎同步：用户在 `EngineDialog` 中点击「关闭引擎」成功后，通过信号通知 `EngineController` 清理已缓存的 `session` 并刷新状态栏指示，避免界面残留「已连接」状态。
 - 会话失效自愈：若已有 `EngineSession` 的进程已退出或探活失败，启动器先清理旧会话（若 `owned`），再走完整的发现/拉起流程。
 
 ## 6. 进程生命周期与孤儿防护
@@ -201,7 +201,7 @@ engine 入口（`karakara_engine/__main__.py`）改为预绑定 socket 并通过
 - 懒启动，不阻断打开 app：主窗口启动时不拉起 engine，保证纯手动打开工程、播放、波形与打轴零延迟且完全离线可用。
 - 后台线程启动与取消/重入契约：
   - `EngineLauncher.ensure_running(url, *, existing=None, cancel=None)` 接受可选取消令牌，在等待 `launcher.lock`、读取握手与轮询就绪期间响应取消；一旦取消，立即终止已 `Popen` 但未完成握手的半成品子进程并释放 `launcher.lock`；
-  - `MainWindow` 与 `TapWorkspace` 的 `_ensure_engine()` 改为后台 `QThread` 异步执行（参照 `EngineDialog` 的非 `parent=self` + `_ACTIVE_THREADS` 模式，防止关闭窗口时触发 Qt 崩溃），启动期间合并/禁用重复计算触发入口，状态栏显示「正在启动本地引擎...」并允许取消；启动成功后自动继续原定的对齐、分离或打开引擎对话框动作，并把 `session.base_url` 透传给对应 worker/dialog。
+  - `EngineController.ensure_running_async()`（由 `MainWindow` 与 `TapWorkspace` 共用）通过后台 `QThread` 异步执行（参照 `EngineDialog` 的非 `parent=self` + `_ACTIVE_LAUNCH_THREADS` 模式，防止关闭窗口时触发 Qt 崩溃），启动期间合并/禁用重复计算触发入口，状态栏显示「正在启动本地引擎...」并允许取消；启动成功后自动继续原定的对齐、分离或打开引擎对话框动作，并把 `session.base_url` 透传给对应 worker/dialog。
 - 状态栏轻量指示：在主窗口状态栏右侧增加一项轻量状态指示（未启动 / 已连接(owned) / 已连接(attached) / 启动中 / 不可用），点击打开引擎管理对话框；对话框内手动关闭引擎后同步更新该指示。
 - 退出收尾：`MainWindow.closeEvent()` 先按现有逻辑检查本窗口运行中的任务；若持有 `owned` engine，用短超时（1 秒）调一次 `GET /v1/health` 检查 `pool.busy + pool.waiting > 0`（用于发现同机其他窗口正在占用池），若为真则提示用户确认。确认关闭后在后台线程（配合简短的非阻塞关闭进度提示，最多等待关闭分级上限）关闭 owned engine，避免主线程硬卡死。
 

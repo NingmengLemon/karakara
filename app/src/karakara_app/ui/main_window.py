@@ -431,6 +431,9 @@ class MainWindow(QMainWindow):
         self.btn_engine_status = QPushButton(tr(self.engine.status_key), self)
         self.btn_engine_status.setFlat(True)
         self.btn_engine_status.clicked.connect(self.open_engine_instances)
+        self.engine.status_changed.connect(
+            lambda key: self.btn_engine_status.setText(tr(key))
+        )
         self.statusBar().addPermanentWidget(self.btn_engine_status)
         self.statusBar().showMessage(tr("ui.hint_start"))
 

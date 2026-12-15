@@ -626,19 +626,23 @@ class ProjectController:
             return False
         return True
 
-    def save_project(self) -> bool:
+    def _finish_save(self, target: Path) -> None:
         win = self._window
-        if win.project_path is None:
-            return self.save_project_as()
-        if not self.save_to(win.project_path):
-            return False
         win.history.mark_saved()
         if win._tap_workspace is not None:
             win._tap_workspace.mark_saved()
         win._lyrics_dirty = False
         win._draft_dirty = False
         win._update_title()
-        win.statusBar().showMessage(tr("status.saved_file", name=win.project_path.name))
+        win.statusBar().showMessage(tr("status.saved_file", name=target.name))
+
+    def save_project(self) -> bool:
+        win = self._window
+        if win.project_path is None:
+            return self.save_project_as()
+        if not self.save_to(win.project_path):
+            return False
+        self._finish_save(win.project_path)
         return True
 
     def save_project_as(self) -> bool:
@@ -655,13 +659,7 @@ class ProjectController:
         if not self.save_to(target):
             return False
         win.project_path = target
-        win.history.mark_saved()
-        if win._tap_workspace is not None:
-            win._tap_workspace.mark_saved()
-        win._lyrics_dirty = False
-        win._draft_dirty = False
-        win._update_title()
-        win.statusBar().showMessage(tr("status.saved_file", name=target.name))
+        self._finish_save(target)
         return True
 
     def export_lrc(self) -> None:
