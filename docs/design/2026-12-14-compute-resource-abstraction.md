@@ -1,6 +1,6 @@
 # 计算资源的抽象与生命周期
 
-- 状态：设计稿 v3，未实现
+- 状态：已实现（阶段 0 到 8 已落地；第 14 节的 engine 启动器细节另行设计）
 - 日期：2026-12-14
 - 关联：[engine/app 拆分](2026-12-08-engine-app-refactor.md)、
   [主流程与架构](../current/pipeline.md)、[环境](../current/environments.md)、

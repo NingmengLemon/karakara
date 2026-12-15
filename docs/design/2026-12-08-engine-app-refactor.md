@@ -1,6 +1,6 @@
 # Engine / App 拆分设计
 
-- 状态：设计稿；阶段 1（core 服务化）与 app 骨架、engine align 骨架已落地；CLI 收回 core 与命令集收缩尚未做
+- 状态：已落地（core 服务化、CLI 收回 core 与命令集收缩、engine 与 app 骨架均已实现；完整产品功能见产品目标）
 - 日期：2026-12-08
 - 决策：`core（含 CLI）+ engine + app`，runtime 为共用底座；engine 不保存工程但管理进程内计算资源；工程由 app 持有；app 技术栈已选 PySide6；CLI 作为 `karakara_core.cli` 附加能力，只保留行级歌词逐字化
 - 计算资源与访问路径按 [2026-12-14-compute-resource-abstraction.md](2026-12-14-compute-resource-abstraction.md) 修订：app 只经 engine HTTP 使用计算资源，CLI 内嵌 core
