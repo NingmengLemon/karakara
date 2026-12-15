@@ -54,16 +54,24 @@ COMPUTE_HOST_FORBIDDEN = (
 APP_COMPUTE_FORBIDDEN = ("karakara_core.compute", "karakara_core.adapters")
 APP_ENGINE_FORBIDDEN = (
     "PySide6",
+    "karakara_app.preferences",
     "karakara_app.workers",
     "karakara_app.dialogs",
     "karakara_app.ui",
 )
 APP_WORKERS_FORBIDDEN = (
     "PySide6.QtWidgets",
+    "PySide6.QtGui",
     "karakara_app.dialogs",
     "karakara_app.ui",
 )
 APP_DIALOGS_FORBIDDEN = ("karakara_app.ui",)
+APP_PURE_CORE_FILES = ("model.py", "lrc.py", "audio.py", "i18n.py")
+APP_PURE_CORE_FORBIDDEN = (
+    "karakara_app.workers",
+    "karakara_app.dialogs",
+    "karakara_app.ui",
+)
 CORE_RUNTIME_SERVER_FORBIDDEN = (
     "karakara_runtime.separator_node",
     "karakara_runtime.node_server",
@@ -90,15 +98,48 @@ ENGINE_FORBIDDEN = {"karakara_cli", "karakara_app", "karakara"}
 APP_FORBIDDEN = {"karakara_cli", "karakara_engine", "karakara"}
 
 
-def _imported_names(path: Path) -> Iterator[str]:
-    """文件里所有绝对 import 与动态 import 的完整模块名（相对 import 跳过）。"""
+def _infer_src_root(path: Path) -> Path | None:
+    for candidate in (CORE.parent, ENGINE.parent, APP.parent):
+        if path.is_relative_to(candidate):
+            return candidate
+    return None
+
+
+def _resolve_relative_module(
+    path: Path, level: int, module: str | None, src_root: Path | None
+) -> str | None:
+    root = src_root if src_root is not None else _infer_src_root(path)
+    if root is None or not path.is_relative_to(root):
+        return None
+    pkg_parts = path.relative_to(root).parts[:-1]
+    up = level - 1
+    if up > len(pkg_parts):
+        return None
+    base_parts = pkg_parts[: len(pkg_parts) - up] if up else pkg_parts
+    extra = tuple(module.split(".")) if module else ()
+    full = base_parts + extra
+    return ".".join(full) if full else None
+
+
+def _imported_names(path: Path, *, src_root: Path | None = None) -> Iterator[str]:
+    """文件里所有绝对/相对 import（含 from pkg import submod）与动态 import 的模块名。"""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield alias.name
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            yield node.module
+        elif isinstance(node, ast.ImportFrom):
+            base: str | None
+            if node.level == 0:
+                base = node.module
+            else:
+                base = _resolve_relative_module(path, node.level, node.module, src_root)
+            if not base:
+                continue
+            yield base
+            for alias in node.names:
+                if alias.name != "*":
+                    yield f"{base}.{alias.name}"
         elif isinstance(node, ast.Call) and node.args:
             first = node.args[0]
             if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
@@ -218,14 +259,35 @@ def test_engine_and_app_do_not_import_core_cli() -> None:
     )
 
 
-def _import_offenders_by_prefix(root: Path, prefixes: tuple[str, ...]) -> list[str]:
+def _import_offenders_by_prefix(
+    root: Path,
+    prefixes: tuple[str, ...],
+    *,
+    src_root: Path | None = None,
+) -> list[str]:
     offenders: list[str] = []
     for path in _python_files(root):
-        for name in sorted(set(_imported_names(path))):
+        for name in sorted(set(_imported_names(path, src_root=src_root))):
             if any(
                 name == prefix or name.startswith(prefix + ".") for prefix in prefixes
             ):
                 offenders.append(f"{path.relative_to(root).as_posix()}: {name}")
+    return offenders
+
+
+def _files_import_offenders_by_prefix(
+    paths: list[Path],
+    prefixes: tuple[str, ...],
+    *,
+    src_root: Path | None = None,
+) -> list[str]:
+    offenders: list[str] = []
+    for path in paths:
+        for name in sorted(set(_imported_names(path, src_root=src_root))):
+            if any(
+                name == prefix or name.startswith(prefix + ".") for prefix in prefixes
+            ):
+                offenders.append(f"{path.name}: {name}")
     return offenders
 
 
@@ -327,17 +389,27 @@ def test_core_does_not_import_runtime_node_server_modules() -> None:
 def test_app_subpackage_layering() -> None:
     engine_offenders = _import_offenders_by_prefix(APP_ENGINE, APP_ENGINE_FORBIDDEN)
     assert not engine_offenders, (
-        "karakara_app.engine 不得依赖 PySide6 或上层 UI/worker：\n"
+        "karakara_app.engine 不得依赖 PySide6/preferences 或上层 UI/worker：\n"
         + "\n".join(engine_offenders)
     )
     workers_offenders = _import_offenders_by_prefix(APP_WORKERS, APP_WORKERS_FORBIDDEN)
     assert not workers_offenders, (
-        "karakara_app.workers 不得依赖 dialogs/ui/QtWidgets：\n"
+        "karakara_app.workers 不得依赖 dialogs/ui/QtWidgets/QtGui：\n"
         + "\n".join(workers_offenders)
     )
     dialogs_offenders = _import_offenders_by_prefix(APP_DIALOGS, APP_DIALOGS_FORBIDDEN)
     assert not dialogs_offenders, (
         "karakara_app.dialogs 不得反向依赖 ui：\n" + "\n".join(dialogs_offenders)
+    )
+    pure_core_paths = [
+        APP / name for name in APP_PURE_CORE_FILES if (APP / name).is_file()
+    ]
+    pure_core_offenders = _files_import_offenders_by_prefix(
+        pure_core_paths, APP_PURE_CORE_FORBIDDEN
+    )
+    assert not pure_core_offenders, (
+        "karakara_app 顶层纯模块不得反向依赖 workers/dialogs/ui：\n"
+        + "\n".join(pure_core_offenders)
     )
 
 
@@ -388,20 +460,42 @@ def test_architecture_gates_report_known_bad_samples(tmp_path: Path) -> None:
     )
     assert _import_offenders_by_prefix(core_bad, CORE_RUNTIME_SERVER_FORBIDDEN)
 
-    app_layer_bad = tmp_path / "app_layer_bad"
-    app_layer_bad.mkdir()
-    (app_layer_bad / "bad_engine.py").write_text(
+    fake_src = tmp_path / "fake_src"
+    bad_engine = fake_src / "karakara_app" / "engine"
+    bad_engine.mkdir(parents=True)
+    (bad_engine / "bad.py").write_text(
         "from PySide6.QtCore import QObject\n",
         encoding="utf-8",
     )
-    assert _import_offenders_by_prefix(app_layer_bad, APP_ENGINE_FORBIDDEN)
-    (app_layer_bad / "bad_worker.py").write_text(
-        "from karakara_app.dialogs.align import AlignDialog\n",
+    assert _import_offenders_by_prefix(
+        bad_engine, APP_ENGINE_FORBIDDEN, src_root=fake_src
+    )
+
+    bad_worker_submod = fake_src / "karakara_app" / "workers"
+    bad_worker_submod.mkdir(parents=True)
+    (bad_worker_submod / "bad.py").write_text(
+        "from PySide6 import QtWidgets\n",
         encoding="utf-8",
     )
-    assert _import_offenders_by_prefix(app_layer_bad, APP_WORKERS_FORBIDDEN)
-    (app_layer_bad / "bad_dialog.py").write_text(
-        "from karakara_app.ui.main_window import MainWindow\n",
+    assert _import_offenders_by_prefix(
+        bad_worker_submod, APP_WORKERS_FORBIDDEN, src_root=fake_src
+    )
+
+    bad_dialog_rel = fake_src / "karakara_app" / "dialogs"
+    bad_dialog_rel.mkdir(parents=True)
+    (bad_dialog_rel / "bad.py").write_text(
+        "from ..ui import main_window\n",
         encoding="utf-8",
     )
-    assert _import_offenders_by_prefix(app_layer_bad, APP_DIALOGS_FORBIDDEN)
+    assert _import_offenders_by_prefix(
+        bad_dialog_rel, APP_DIALOGS_FORBIDDEN, src_root=fake_src
+    )
+
+    bad_pure_core = fake_src / "karakara_app" / "model.py"
+    bad_pure_core.write_text(
+        "from karakara_app import dialogs\n",
+        encoding="utf-8",
+    )
+    assert _files_import_offenders_by_prefix(
+        [bad_pure_core], APP_PURE_CORE_FORBIDDEN, src_root=fake_src
+    )
