@@ -90,3 +90,29 @@ def test_node_module_needs_only_the_standard_library() -> None:
         "enum",
         "typing",
     }
+
+
+@pytest.mark.parametrize(
+    "module_name",
+    ["karakara_runtime.process", "karakara_runtime.runtime_dir"],
+)
+def test_process_and_runtime_dir_use_only_stdlib(module_name: str) -> None:
+    import sys
+
+    spec = importlib.util.find_spec(module_name)
+    assert spec is not None and spec.origin is not None
+    tree = ast.parse(Path(spec.origin).read_text(encoding="utf-8"))
+    imported = {
+        alias.name.split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+    } | {
+        (node.module or "").split(".")[0]
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+    }
+    allowed = set(sys.stdlib_module_names) | {"__future__", "karakara_runtime"}
+    assert imported <= allowed, (
+        f"{module_name} 引入了非标准库依赖: {imported - allowed}"
+    )

@@ -6,7 +6,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import json
 import logging
 import os
@@ -21,6 +20,18 @@ from queue import Empty, Queue
 from typing import Any
 
 from karakara_runtime.node import Handshake
+from karakara_runtime.process import (
+    CREATE_NO_WINDOW as _CREATE_NO_WINDOW,
+)
+from karakara_runtime.process import (
+    WindowsJob as _WindowsJob,
+)
+from karakara_runtime.process import (
+    kill_posix_group as _kill_posix_group,
+)
+from karakara_runtime.process import (
+    taskkill_tree as _taskkill_tree,
+)
 
 from karakara_core.compute.errors import (
     ExecutableMissing,
@@ -37,180 +48,6 @@ _ENCODING = "utf-8"
 
 #: 启动握手的默认等待上限（秒）。
 DEFAULT_HANDSHAKE_TIMEOUT_S = 120.0
-
-#: Windows 下不弹控制台窗口；它本身不创建进程组。
-_CREATE_NO_WINDOW = 0x08000000
-
-#: Job Object 信息类别与标志。
-_JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
-_JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
-_PROCESS_TERMINATE = 0x0001
-_PROCESS_SET_QUOTA = 0x0100
-_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
-
-
-class _JobBasicLimits(ctypes.Structure):
-    _fields_ = [
-        ("PerProcessUserTimeLimit", ctypes.c_longlong),
-        ("PerJobUserTimeLimit", ctypes.c_longlong),
-        ("LimitFlags", ctypes.c_ulong),
-        ("MinimumWorkingSetSize", ctypes.c_size_t),
-        ("MaximumWorkingSetSize", ctypes.c_size_t),
-        ("ActiveProcessLimit", ctypes.c_ulong),
-        ("Affinity", ctypes.c_size_t),
-        ("PriorityClass", ctypes.c_ulong),
-        ("SchedulingClass", ctypes.c_ulong),
-    ]
-
-
-class _IoCounters(ctypes.Structure):
-    _fields_ = [
-        ("ReadOperationCount", ctypes.c_ulonglong),
-        ("WriteOperationCount", ctypes.c_ulonglong),
-        ("OtherOperationCount", ctypes.c_ulonglong),
-        ("ReadTransferCount", ctypes.c_ulonglong),
-        ("WriteTransferCount", ctypes.c_ulonglong),
-        ("OtherTransferCount", ctypes.c_ulonglong),
-    ]
-
-
-class _JobExtendedLimits(ctypes.Structure):
-    _fields_ = [
-        ("BasicLimitInformation", _JobBasicLimits),
-        ("IoInfo", _IoCounters),
-        ("ProcessMemoryLimit", ctypes.c_size_t),
-        ("JobMemoryLimit", ctypes.c_size_t),
-        ("PeakProcessMemoryUsed", ctypes.c_size_t),
-        ("PeakJobMemoryUsed", ctypes.c_size_t),
-    ]
-
-
-class _WindowsJob:
-    """包装一个启用 KILL_ON_JOB_CLOSE 的 Windows Job Object。"""
-
-    def __init__(self, handle: int) -> None:
-        self._handle: int | None = handle
-
-    @classmethod
-    def attach(cls, pid: int) -> _WindowsJob | None:
-        if os.name != "nt":
-            return None
-        try:
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        except (AttributeError, OSError):
-            return None
-
-        kernel32.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
-        kernel32.CreateJobObjectW.restype = ctypes.c_void_p
-        kernel32.SetInformationJobObject.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_int,
-            ctypes.c_void_p,
-            ctypes.c_ulong,
-        ]
-        kernel32.SetInformationJobObject.restype = ctypes.c_int
-        kernel32.OpenProcess.argtypes = [
-            ctypes.c_ulong,
-            ctypes.c_int,
-            ctypes.c_ulong,
-        ]
-        kernel32.OpenProcess.restype = ctypes.c_void_p
-        kernel32.AssignProcessToJobObject.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-        ]
-        kernel32.AssignProcessToJobObject.restype = ctypes.c_int
-        kernel32.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-        kernel32.TerminateJobObject.restype = ctypes.c_int
-        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-        kernel32.CloseHandle.restype = ctypes.c_int
-
-        job_handle = kernel32.CreateJobObjectW(None, None)
-        if not job_handle:
-            return None
-        try:
-            limits = _JobExtendedLimits()
-            limits.BasicLimitInformation.LimitFlags = (
-                _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            )
-            if not kernel32.SetInformationJobObject(
-                job_handle,
-                _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
-                ctypes.byref(limits),
-                ctypes.sizeof(limits),
-            ):
-                raise OSError(ctypes.get_last_error(), "SetInformationJobObject failed")
-            access = (
-                _PROCESS_SET_QUOTA
-                | _PROCESS_TERMINATE
-                | _PROCESS_QUERY_LIMITED_INFORMATION
-            )
-            process_handle = kernel32.OpenProcess(access, 0, pid)
-            if not process_handle:
-                raise OSError(ctypes.get_last_error(), "OpenProcess failed")
-            try:
-                if not kernel32.AssignProcessToJobObject(job_handle, process_handle):
-                    raise OSError(
-                        ctypes.get_last_error(), "AssignProcessToJobObject failed"
-                    )
-            finally:
-                kernel32.CloseHandle(process_handle)
-        except OSError as exc:
-            kernel32.CloseHandle(job_handle)
-            logger.debug(f"窗口节点加入 Job Object 失败，回退 taskkill: {exc}")
-            return None
-        return cls(int(job_handle))
-
-    def terminate(self) -> None:
-        if self._handle is None or os.name != "nt":
-            return
-        try:
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel32.TerminateJobObject.argtypes = [ctypes.c_void_p, ctypes.c_uint]
-            kernel32.TerminateJobObject.restype = ctypes.c_int
-            kernel32.TerminateJobObject(self._handle, 1)
-        except (AttributeError, OSError):
-            logger.debug("TerminateJobObject 失败", exc_info=True)
-
-    def close(self) -> None:
-        handle, self._handle = self._handle, None
-        if handle is None or os.name != "nt":
-            return
-        try:
-            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-            kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
-            kernel32.CloseHandle.restype = ctypes.c_int
-            kernel32.CloseHandle(handle)
-        except (AttributeError, OSError):
-            logger.debug("关闭 Job Object 句柄失败", exc_info=True)
-
-
-def _taskkill_tree(pid: int) -> None:
-    """没有 Job Object 时的 Windows 进程树兜底。"""
-    try:
-        subprocess.run(
-            ["taskkill", "/PID", str(pid), "/T", "/F"],
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            timeout=10,
-            check=False,
-            creationflags=_CREATE_NO_WINDOW,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        logger.debug("taskkill 失败", exc_info=True)
-
-
-def _kill_posix_group(pid: int, sig: int) -> None:
-    killpg = getattr(os, "killpg", None)
-    if not callable(killpg):
-        return
-    try:
-        killpg(pid, sig)
-    except ProcessLookupError:
-        pass
-    except OSError:
-        logger.debug(f"向进程组 {pid} 发送信号 {sig} 失败", exc_info=True)
 
 
 def _read_handshake_line(stream: Any, timeout: float) -> str | None:
