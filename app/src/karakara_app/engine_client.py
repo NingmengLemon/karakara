@@ -160,12 +160,9 @@ class EngineClient:
     def _url(self, path: str) -> str:
         return f"{self.base_url}{path}"
 
-    def _json(self, response: requests.Response) -> dict[str, Any]:
+    def _raise_for_error(self, response: requests.Response) -> None:
         if response.ok:
-            try:
-                return response.json()
-            except ValueError as exc:
-                raise EngineError("engine 返回了非 JSON 响应") from exc
+            return
         try:
             payload = response.json()
         except ValueError:
@@ -177,6 +174,13 @@ class EngineClient:
             detail=payload.get("detail"),
             remediation=payload.get("remediation"),
         )
+
+    def _json(self, response: requests.Response) -> dict[str, Any]:
+        self._raise_for_error(response)
+        try:
+            return response.json()
+        except ValueError as exc:
+            raise EngineError("engine 返回了非 JSON 响应") from exc
 
     def health(self) -> dict[str, Any]:
         return self._json(self.session.get(self._url("/v1/health"), timeout=5.0))
@@ -310,20 +314,7 @@ class EngineClient:
     def artifact(self, job_id: str, name: str) -> bytes:
         url = self._url(f"/v1/jobs/{job_id}/artifacts/{quote(name, safe='')}")
         response = self.session.get(url, timeout=max(self.timeout, 120.0))
-        if not response.ok:
-            try:
-                payload = response.json()
-            except ValueError:
-                payload = {}
-            message = str(
-                payload.get("message") or payload.get("detail") or response.text
-            )
-            raise EngineError(
-                f"engine HTTP {response.status_code}: {message}",
-                code=payload.get("code"),
-                detail=payload.get("detail"),
-                remediation=payload.get("remediation"),
-            )
+        self._raise_for_error(response)
         return response.content
 
     def job(self, job_id: str) -> dict[str, Any]:

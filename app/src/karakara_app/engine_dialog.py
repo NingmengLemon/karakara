@@ -1,10 +1,18 @@
-"""engine 实例管理对话框：探测、预热、查看与停止本地受管实例。"""
+"""engine 实例管理对话框：探测、预热、查看与停止本地受管实例。
+
+所有网络请求都在后台 ``QThread`` 中执行，通过信号回写 UI，不阻塞 Qt 主线程。
+"""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QShowEvent
+import time
+from collections.abc import Callable
+from typing import Any
+
+from PySide6.QtCore import Qt, QThread, Signal
+from PySide6.QtGui import QCloseEvent, QShowEvent
 from PySide6.QtWidgets import (
+    QApplication,
     QDialog,
     QDialogButtonBox,
     QHBoxLayout,
@@ -22,6 +30,34 @@ from karakara_app.engine_client import DEFAULT_ENGINE_URL, EngineClient
 from karakara_app.i18n import tr
 
 
+class _EngineRequestThread(QThread):
+    """在后台线程执行一次 EngineClient 调用并把结果或错误发回主线程。"""
+
+    succeeded = Signal(object)
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        url: str,
+        work: Callable[[EngineClient], Any],
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self._url = url
+        self._work = work
+
+    def run(self) -> None:
+        client = EngineClient(self._url)
+        try:
+            result = self._work(client)
+        except Exception as exc:  # noqa: BLE001 - 后台线程错误经信号展示在 UI
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+        else:
+            self.succeeded.emit(result)
+        finally:
+            client.close()
+
+
 class EngineDialog(QDialog):
     """读取 manifest 特性位后决定可用操作；engine 不可用时只报告状态。"""
 
@@ -37,6 +73,8 @@ class EngineDialog(QDialog):
         self.capabilities: set[str] = set()
         self.instances: list[dict[str, object]] = []
         self.last_error: str | None = None
+        self._active_task: _EngineRequestThread | None = None
+        self._busy = False
         self.setWindowTitle(tr("engine.title"))
         self.setMinimumWidth(620)
         layout = QVBoxLayout(self)
@@ -100,15 +138,17 @@ class EngineDialog(QDialog):
         layout.addLayout(bottom)
         self._apply_capabilities()
 
-    def _client(self) -> EngineClient:
-        return EngineClient(self.url.text().strip() or DEFAULT_ENGINE_URL)
+    def _base_url(self) -> str:
+        return self.url.text().strip() or DEFAULT_ENGINE_URL
 
     def _set_status(self, text: str) -> None:
         self.status.setText(text)
 
     def _apply_capabilities(self) -> None:
-        has_instances = "instances" in self.capabilities
-        has_shutdown = "shutdown" in self.capabilities
+        enabled = not self._busy
+        has_instances = enabled and "instances" in self.capabilities
+        has_shutdown = enabled and "shutdown" in self.capabilities
+        self.refresh_button.setEnabled(enabled)
         for button in (
             self.warm_separator_button,
             self.warm_aligner_button,
@@ -118,27 +158,93 @@ class EngineDialog(QDialog):
             button.setEnabled(has_instances)
         self.shutdown_button.setEnabled(has_shutdown)
 
+    def _start_task(
+        self,
+        work: Callable[[EngineClient], Any],
+        *,
+        on_success: Callable[[Any], None],
+        on_error: Callable[[str], None],
+    ) -> None:
+        if self._active_task is not None and self._active_task.isRunning():
+            return
+        self._busy = True
+        self._apply_capabilities()
+        task = _EngineRequestThread(self._base_url(), work, parent=self)
+        self._active_task = task
+
+        def _finish() -> None:
+            if self._active_task is task:
+                self._active_task = None
+                self._busy = False
+                self._apply_capabilities()
+            task.deleteLater()
+
+        def _handle_success(result: Any) -> None:
+            _finish()
+            on_success(result)
+
+        def _handle_error(error: str) -> None:
+            _finish()
+            on_error(error)
+
+        task.succeeded.connect(_handle_success)
+        task.failed.connect(_handle_error)
+        task.start()
+
+    def wait_for_idle(self, timeout_ms: int = 5000) -> bool:
+        """等待当前后台请求及后续刷新结束（主要用于测试）。"""
+        deadline = time.monotonic() + timeout_ms / 1000.0
+        app = QApplication.instance()
+        while time.monotonic() < deadline:
+            if app is not None:
+                app.processEvents()
+            task = self._active_task
+            if task is None or not task.isRunning():
+                if app is not None:
+                    app.processEvents()
+                if self._active_task is None:
+                    return True
+            time.sleep(0.01)
+        return self._active_task is None
+
     def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         self.refresh()
 
+    def closeEvent(self, event: QCloseEvent) -> None:
+        task = self._active_task
+        if task is not None and task.isRunning():
+            task.wait(1000)
+        super().closeEvent(event)
+
     def refresh(self) -> None:
-        client = self._client()
-        try:
+        def _work(client: EngineClient) -> dict[str, Any]:
             health = client.health()
             manifest = client.manifest()
-            capabilities = manifest.get("capabilities")
-            self.capabilities = (
-                {str(item) for item in capabilities}
-                if isinstance(capabilities, list)
+            raw_caps = manifest.get("capabilities")
+            caps = (
+                {str(item) for item in raw_caps}
+                if isinstance(raw_caps, list)
                 else set()
             )
+            items = (
+                [item for item in client.instances() if isinstance(item, dict)]
+                if "instances" in caps
+                else []
+            )
+            return {
+                "health": health,
+                "manifest": manifest,
+                "capabilities": caps,
+                "instances": items,
+            }
+
+        def _on_success(payload: dict[str, Any]) -> None:
+            health = payload["health"]
+            manifest = payload["manifest"]
+            self.capabilities = payload["capabilities"]
+            self.instances = payload["instances"]
             self.last_error = None
-            if "instances" in self.capabilities:
-                items = client.instances()
-                self.instances = [item for item in items if isinstance(item, dict)]
-            else:
-                self.instances = []
             self._apply_capabilities()
             self._populate()
             pool = health.get("pool") if isinstance(health, dict) else None
@@ -151,15 +257,16 @@ class EngineDialog(QDialog):
                     ),
                 )
             )
-        except Exception as exc:  # noqa: BLE001 - UI 只显示错误
-            self.last_error = f"{type(exc).__name__}: {exc}"
+
+        def _on_error(error: str) -> None:
+            self.last_error = error
             self.capabilities = set()
             self.instances = []
             self._apply_capabilities()
             self.table.setRowCount(0)
             self._set_status(tr("engine.unavailable", error=self.last_error))
-        finally:
-            client.close()
+
+        self._start_task(_work, on_success=_on_success, on_error=_on_error)
 
     def _populate(self) -> None:
         self.table.setRowCount(len(self.instances))
@@ -194,48 +301,53 @@ class EngineDialog(QDialog):
         self._warm("aligner", self.settings.aligner_backend, None)
 
     def _warm(self, capability: str, backend: str, model: str | None) -> None:
-        client = self._client()
-        try:
-            self._set_status(tr("engine.warming", capability=capability))
-            client.warm_instance(
+        self._set_status(tr("engine.warming", capability=capability))
+
+        def _work(client: EngineClient) -> dict[str, Any]:
+            return client.warm_instance(
                 capability,
                 backend,
                 model=model,
                 wait_ready=True,
                 timeout_s=60.0,
             )
-        except Exception as exc:  # noqa: BLE001
-            self.last_error = f"{type(exc).__name__}: {exc}"
+
+        def _on_success(_result: Any) -> None:
+            self.refresh()
+
+        def _on_error(error: str) -> None:
+            self.last_error = error
             self._set_status(tr("engine.error", error=self.last_error))
-            return
-        finally:
-            client.close()
-        self.refresh()
+
+        self._start_task(_work, on_success=_on_success, on_error=_on_error)
 
     def stop_selected(self, mode: str) -> None:
         instance_id = self._selected_id()
         if instance_id is None:
             self._set_status(tr("engine.no_selection"))
             return
-        client = self._client()
-        try:
-            client.stop_instance(instance_id, mode=mode)
-        except Exception as exc:  # noqa: BLE001
-            self.last_error = f"{type(exc).__name__}: {exc}"
+
+        def _work(client: EngineClient) -> dict[str, Any]:
+            return client.stop_instance(instance_id, mode=mode)
+
+        def _on_success(_result: Any) -> None:
+            self.refresh()
+
+        def _on_error(error: str) -> None:
+            self.last_error = error
             self._set_status(tr("engine.error", error=self.last_error))
-            return
-        finally:
-            client.close()
-        self.refresh()
+
+        self._start_task(_work, on_success=_on_success, on_error=_on_error)
 
     def shutdown_engine(self) -> None:
-        client = self._client()
-        try:
-            client.shutdown()
-        except Exception as exc:  # noqa: BLE001
-            self.last_error = f"{type(exc).__name__}: {exc}"
+        def _work(client: EngineClient) -> dict[str, Any]:
+            return client.shutdown()
+
+        def _on_success(_result: Any) -> None:
+            self._set_status(tr("engine.shutdown_sent"))
+
+        def _on_error(error: str) -> None:
+            self.last_error = error
             self._set_status(tr("engine.error", error=self.last_error))
-            return
-        finally:
-            client.close()
-        self._set_status(tr("engine.shutdown_sent"))
+
+        self._start_task(_work, on_success=_on_success, on_error=_on_error)

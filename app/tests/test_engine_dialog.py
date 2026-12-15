@@ -5,17 +5,20 @@ from typing import Any, ClassVar
 import karakara_app.engine_dialog as engine_dialog
 import pytest
 from karakara_app.align_dialog import AlignSettings
+from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QApplication
 
 
 class _FakeDialogClient:
     calls: ClassVar[list[tuple[str, tuple[Any, ...], dict[str, Any]]]] = []
+    threads: ClassVar[list[QThread | None]] = []
     capabilities: ClassVar[list[str]] = ["instances", "shutdown"]
 
     def __init__(self, base_url: str) -> None:
         self.base_url = base_url
 
     def health(self) -> dict[str, Any]:
+        type(self).threads.append(QThread.currentThread())
         return {
             "status": "ok",
             "version": "0.1.0",
@@ -37,14 +40,17 @@ class _FakeDialogClient:
         ]
 
     def warm_instance(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        type(self).threads.append(QThread.currentThread())
         type(self).calls.append(("warm", args, kwargs))
         return {"instance_id": "i1"}
 
     def stop_instance(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        type(self).threads.append(QThread.currentThread())
         type(self).calls.append(("stop", args, kwargs))
         return {"instance_id": "i1"}
 
     def shutdown(self) -> dict[str, Any]:
+        type(self).threads.append(QThread.currentThread())
         type(self).calls.append(("shutdown", (), {}))
         return {"status": "stopping"}
 
@@ -52,10 +58,11 @@ class _FakeDialogClient:
         pass
 
 
-def test_engine_dialog_reads_capabilities_and_issues_operations(
+def test_engine_dialog_reads_capabilities_and_issues_operations_off_ui_thread(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _FakeDialogClient.calls.clear()
+    _FakeDialogClient.threads.clear()
     _FakeDialogClient.capabilities = ["instances", "shutdown"]
     monkeypatch.setattr(engine_dialog, "EngineClient", _FakeDialogClient)
     dialog = engine_dialog.EngineDialog(
@@ -64,6 +71,7 @@ def test_engine_dialog_reads_capabilities_and_issues_operations(
     )
 
     dialog.refresh()
+    assert dialog.wait_for_idle()
 
     assert dialog.capabilities == {"instances", "shutdown"}
     assert dialog.warm_separator_button.isEnabled()
@@ -74,14 +82,21 @@ def test_engine_dialog_reads_capabilities_and_issues_operations(
     assert cell.text() == "separator"
 
     dialog.warm_separator()
+    assert dialog.wait_for_idle()
     assert any(call[0] == "warm" for call in _FakeDialogClient.calls)
 
     dialog.table.selectRow(0)
     dialog.stop_selected("graceful")
+    assert dialog.wait_for_idle()
     assert any(call[0] == "stop" for call in _FakeDialogClient.calls)
 
     dialog.shutdown_engine()
+    assert dialog.wait_for_idle()
     assert any(call[0] == "shutdown" for call in _FakeDialogClient.calls)
+
+    # 所有网络操作都在后台 QThread 中执行，不阻塞 Qt 主线程。
+    assert _FakeDialogClient.threads
+    assert all(thread is not qapp.thread() for thread in _FakeDialogClient.threads)
 
 
 def test_engine_dialog_disables_operations_when_manifest_lacks_features(
@@ -92,6 +107,7 @@ def test_engine_dialog_disables_operations_when_manifest_lacks_features(
     dialog = engine_dialog.EngineDialog(engine_url="http://engine.test")
 
     dialog.refresh()
+    assert dialog.wait_for_idle()
 
     assert not dialog.warm_separator_button.isEnabled()
     assert not dialog.stop_graceful_button.isEnabled()
