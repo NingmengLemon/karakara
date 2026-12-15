@@ -1,10 +1,9 @@
 """engine 的进程配置：只从环境变量读，不从命令行读。
 
 命令行只负责拉起 uvicorn（``karakara-engine`` / ``python -m karakara_engine``），
-业务参数全部来自环境变量。默认只监听 localhost；监听 ``0.0.0.0`` 时没有鉴权，
-必须由使用者明确设置，见 :class:`Settings` 的注释。
-
-设计依据见 ``docs/design/2026-12-08-engine-app-refactor.md`` §6.5。
+业务参数全部来自环境变量。app 控制面只允许绑定本机回环地址；需要接入远程节点时，
+通过 ``KARAKARA_NODE_HOST`` / ``KARAKARA_NODE_PORT`` 与 ``KARAKARA_NODE_TOKEN``
+显式开启独立的节点面。
 """
 
 from __future__ import annotations
@@ -86,13 +85,11 @@ class Settings:
     """engine 的启动配置。
 
     Attributes:
-        host: uvicorn 绑定地址；默认 ``127.0.0.1``。改成 ``0.0.0.0`` 等于把无鉴权
-            的计算接口暴露到网络，必须由部署方显式承担。
+        host: app 控制面绑定地址；只能是回环地址（``127.0.0.1`` / ``::1`` /
+            ``localhost``），显式配置非回环地址时启动直接失败。
         port: uvicorn 端口；默认 8790。
         temp_dir: job 临时目录的根；``None`` 用系统临时目录下的 ``karakara-engine``。
         aligner_url: engine 连接的对齐服务地址；HTTP 请求不能覆盖。
-        aligner_allowed_hosts: 旧版客户端 aligner_url 白名单遗留字段；HTTP 请求
-            现在不接受 aligner_url，保留字段仅为配置兼容。
         concurrency: 同时执行的 job 数；默认 1（GPU 分离/对齐会抢显存）。
         job_ttl_s: job 结束后临时产物保留秒数；默认 1800。
         max_active_jobs: queued + running 的 job 上限；超出直接 429，不无限排队。
@@ -114,7 +111,6 @@ class Settings:
     port: int = DEFAULT_PORT
     temp_dir: Path | None = None
     aligner_url: str | None = None
-    aligner_allowed_hosts: frozenset[str] = frozenset()
     concurrency: int = DEFAULT_CONCURRENCY
     job_ttl_s: float = DEFAULT_JOB_TTL_S
     max_active_jobs: int = DEFAULT_MAX_ACTIVE_JOBS
@@ -145,13 +141,18 @@ class Settings:
         return self.node_host is not None and self.node_port is not None
 
     def allowed_node_hosts(self) -> frozenset[str]:
-        hosts = {"127.0.0.1", "localhost", "::1", *self.node_allowed_hosts}
+        hosts = {
+            "127.0.0.1",
+            "localhost",
+            "::1",
+            *(item.lower() for item in self.node_allowed_hosts),
+        }
         if self.aligner_url:
             host = urlsplit(self.aligner_url).hostname
             if host:
-                hosts.add(host)
+                hosts.add(host.lower())
         if self.node_host and self.node_host not in {"0.0.0.0", "::"}:
-            hosts.add(self.node_host)
+            hosts.add(self.node_host.lower())
         return frozenset(hosts)
 
     @classmethod
@@ -172,7 +173,7 @@ class Settings:
         )
         allowed_raw = os.environ.get("KARAKARA_NODE_ALLOWED_HOSTS", "")
         allowed = frozenset(
-            item.strip() for item in allowed_raw.split(",") if item.strip()
+            item.strip().lower() for item in allowed_raw.split(",") if item.strip()
         )
         aligner_cmd_raw = os.environ.get("KARAKARA_ALIGNER_CMD", "").strip()
         aligner_cmd = (
@@ -196,13 +197,6 @@ class Settings:
             ),
             temp_dir=Path(temp_raw) if temp_raw else None,
             aligner_url=_env_text("KARAKARA_ALIGNER_URL", "") or None,
-            aligner_allowed_hosts=frozenset(
-                part.strip().lower()
-                for part in os.environ.get("KARAKARA_ALIGNER_ALLOWED_HOSTS", "").split(
-                    ","
-                )
-                if part.strip()
-            ),
             concurrency=_env_int(
                 "KARAKARA_CONCURRENCY", DEFAULT_CONCURRENCY, minimum=1
             ),
@@ -237,13 +231,3 @@ class Settings:
         if self.temp_dir is not None:
             return self.temp_dir
         return Path(tempfile.gettempdir()) / "karakara-engine"
-
-    def allowed_aligner_hosts(self) -> frozenset[str]:
-        """允许的 aligner host；回环地址始终允许，另加配置的 host。"""
-        hosts = {"127.0.0.1", "localhost", "::1"}
-        hosts.update(self.aligner_allowed_hosts)
-        if self.aligner_url:
-            hostname = urlsplit(self.aligner_url).hostname
-            if hostname:
-                hosts.add(hostname.lower())
-        return frozenset(hosts)

@@ -15,6 +15,7 @@ from fastapi import Depends, FastAPI, Request
 from karakara_core.adapters import DefaultRegistry
 from karakara_core.compute import EndpointSpec, Pool
 from karakara_core.compute.errors import ComputeError
+from karakara_runtime.node import PROTOCOL_VERSION, verify_bearer_token
 
 from karakara_engine.app.error_handlers import install_error_handlers
 from karakara_engine.config import Settings
@@ -29,8 +30,9 @@ logger = logging.getLogger(__name__)
 
 def _authorize(request: Request, settings: Settings) -> None:
     token = settings.node_token
-    expected = f"Bearer {token}" if token else None
-    if expected is None or request.headers.get("authorization") != expected:
+    if not token or not verify_bearer_token(
+        request.headers.get("authorization"), token
+    ):
         raise ApiError(
             401,
             "unauthorized",
@@ -103,11 +105,11 @@ def create_node_app(pool: Pool, settings: Settings) -> FastAPI:
 
         from karakara_engine.security import validate_node_url
 
-        if body.protocol != 1:
+        if body.protocol != PROTOCOL_VERSION:
             raise ApiError(
                 400,
                 "protocol_mismatch",
-                f"节点协议版本不匹配: 期望 1，收到 {body.protocol}",
+                f"节点协议版本不匹配: 期望 {PROTOCOL_VERSION}，收到 {body.protocol}",
                 remediation="升级节点或 engine 到同一协议版本。",
             )
         registry = (
@@ -138,7 +140,7 @@ def create_node_app(pool: Pool, settings: Settings) -> FastAPI:
                 "registration_rejected",
                 f"远程节点 health 状态异常: {health.get('status')!r}",
             )
-        if info.get("protocol") != 1:
+        if info.get("protocol") != PROTOCOL_VERSION:
             raise ApiError(
                 400,
                 "protocol_mismatch",

@@ -105,13 +105,14 @@ def test_instances_warm_list_idempotent_and_stop(tmp_path: Path) -> None:
         response = client.post("/v1/instances", json=body)
         assert response.status_code == 202, response.text
         first = response.json()
-        assert first["state"] == "ready"
+        assert first["state"] in ("starting", "ready")
         assert first["managed"] is True
         assert first["instance_id"]
 
-        again = client.post("/v1/instances", json=body)
-        assert again.status_code == 202
+        again = client.post("/v1/instances", params={"wait": "ready"}, json=body)
+        assert again.status_code == 200
         assert again.json()["instance_id"] == first["instance_id"]
+        assert again.json()["state"] == "ready"
 
         listed = client.get("/v1/instances", params={"capability": "separator"})
         assert listed.status_code == 200

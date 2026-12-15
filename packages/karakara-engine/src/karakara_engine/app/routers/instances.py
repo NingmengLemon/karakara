@@ -2,17 +2,18 @@
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
-from karakara_core.compute import EndpointSpec, Pool, StopMode
+from karakara_core.backends import validate_separator_model
+from karakara_core.compute import EndpointSpec, InstanceState, Pool, StopMode
 from karakara_core.compute.errors import ComputeError, NotManaged
+from karakara_core.errors import InvalidOptions
 
 from karakara_engine.app.dependencies import get_pool, get_settings
 from karakara_engine.config import Settings
-from karakara_engine.errors import ApiError
+from karakara_engine.errors import ApiError, remediation_for_compute_code
 from karakara_engine.schemas import InstanceStatusResponse, InstanceWarmRequest
 
 router = APIRouter(tags=["instances"])
@@ -25,8 +26,14 @@ _COMPUTE_STATUS: dict[str, int] = {
     "protocol_mismatch": 422,
     "executable_missing": 422,
     "not_implemented": 422,
+    "decode_failed": 422,
+    "cancelled": 409,
     "spawn_failed": 500,
+    "node_exited": 502,
+    "crashed": 502,
     "node_unreachable": 502,
+    "timeout": 504,
+    "out_of_memory": 503,
     "pool_closed": 503,
     "busy_timeout": 503,
 }
@@ -40,7 +47,7 @@ def _compute_api_error(exc: ComputeError) -> ApiError:
         str(exc),
         retryable=exc.retryable,
         detail=type(exc).__name__,
-        remediation="检查计算节点是否已同步/已启动，以及模型与设备配置。",
+        remediation=remediation_for_compute_code(exc.code),
     )
 
 
@@ -75,6 +82,16 @@ def _require_pool(pool: Pool | None) -> Pool:
 def _spec_from_request(
     request: InstanceWarmRequest, settings: Settings
 ) -> EndpointSpec:
+    if request.capability == "separator":
+        try:
+            validate_separator_model(request.model)
+        except InvalidOptions as exc:
+            raise ApiError(
+                422,
+                "invalid_request",
+                str(exc),
+                remediation=remediation_for_compute_code("invalid_request"),
+            ) from exc
     command = (
         settings.separator_cmd
         if request.capability == "separator"
@@ -95,37 +112,6 @@ def _spec_from_request(
             else settings.aligner_timeout_s
         ),
     )
-
-
-def _synthetic_starting(
-    request: InstanceWarmRequest,
-    status_obj: Any | None,
-    *,
-    managed: bool,
-) -> InstanceStatusResponse:
-    if status_obj is not None:
-        return _status_response(status_obj)
-    return InstanceStatusResponse(
-        instance_id="",
-        capability=request.capability,
-        backend=request.backend,
-        model=request.model,
-        device=request.device,
-        model_dir=request.model_dir,
-        state="starting",
-        managed=managed,
-        active_leases=0,
-    )
-
-
-def _is_managed_spec(spec: EndpointSpec) -> bool:
-    if spec.url is not None:
-        return False
-    if spec.command is not None:
-        return True
-    # 未显式配置 command/url 时沿用 Registry 的默认：分离默认拉本地节点，
-    # 对齐默认连已有外部服务。
-    return spec.capability == "separator"
 
 
 @router.get("/instances", response_model=list[InstanceStatusResponse])
@@ -154,40 +140,23 @@ def warm_instance(
     """预热一个本地受管实例；同 spec 幂等。"""
     resolved = _require_pool(pool)
     spec = _spec_from_request(request, settings)
-    if wait != "ready":
-        try:
-            status_obj = resolved.warm(spec)
-        except ComputeError as exc:
-            raise _compute_api_error(exc) from exc
-        return _status_response(status_obj)
-    box: dict[str, Any] = {}
-    error_box: list[BaseException] = []
-
-    def _warm() -> None:
-        try:
-            box["status"] = resolved.warm(spec)
-        except BaseException as exc:  # noqa: BLE001 - 传回请求线程
-            error_box.append(exc)
-
-    thread = threading.Thread(target=_warm, name="karakara-warm-instance", daemon=True)
-    thread.start()
-    effective_timeout = timeout_s if timeout_s is not None else DEFAULT_WAIT_TIMEOUT_S
-    thread.join(effective_timeout)
-    if not thread.is_alive():
-        if error_box:
-            exc = error_box[0]
-            if isinstance(exc, ComputeError):
-                raise _compute_api_error(exc) from exc
-            raise exc
-        response.status_code = 200
-        return _status_response(box["status"])
-    # 超时：返回当前状态，后台线程继续把实例带就绪。
-    current = None
-    for item in resolved.list(capability=request.capability):
-        if item.spec.key() == spec.key():
-            current = item
-            break
-    return _synthetic_starting(request, current, managed=_is_managed_spec(spec))
+    wait_ready = wait == "ready"
+    effective_timeout = (
+        (timeout_s if timeout_s is not None else DEFAULT_WAIT_TIMEOUT_S)
+        if wait_ready
+        else None
+    )
+    try:
+        status_obj = resolved.warm(
+            spec,
+            wait_ready=wait_ready,
+            timeout_s=effective_timeout,
+        )
+    except ComputeError as exc:
+        raise _compute_api_error(exc) from exc
+    if wait_ready and status_obj.state is not InstanceState.STARTING:
+        response.status_code = status.HTTP_200_OK
+    return _status_response(status_obj)
 
 
 @router.get("/instances/{instance_id}", response_model=InstanceStatusResponse)
@@ -221,7 +190,7 @@ def stop_instance(
             409,
             "not_managed",
             str(exc),
-            remediation="外部节点由它自己的宿主关闭，engine 只清理本地句柄。",
+            remediation=remediation_for_compute_code("not_managed"),
         ) from exc
     except ComputeError as exc:
         if exc.code == "invalid_request":
