@@ -25,9 +25,9 @@
 | 分离 | 从混音里取出人声轨，写 32 位浮点 WAV 到临时目录 | `karakara_core/adapters/separator_http.py`，worker 见 `workers/separator-*/` |
 | 预处理 | 响度归一化（默认开）、颤音抑制（默认开）、动态范围压缩（默认关） | `karakara_core/preprocess.py` |
 | 全局偏移 | 估计一个常量偏移，过不了校验就不动 | `karakara_core/offset.py`，现状见 [offset.md](offset.md) |
-| 逐行切段 | 每行取 `[本行起点, 行尾)`；无显式行尾时取下一行起点 | `karakara_core.core._line_sample_range` |
+| 逐行切段 | 每行取 `[本行起点, 行尾)`；无显式行尾时取下一行起点 | `karakara_core.pipeline._line_sample_range` |
 | 对齐 | 音频片段 + 行文本 → 逐单元 `(文本, 起, 止)` | `karakara_core/adapters/aligner_http.py`，现状见 [aligner.md](aligner.md) |
-| 产物 | 合并零长度单元后序列化，foobar2000 兼容的逐字标签、3 位小数 | `karakara_core/utils/lrc.py`、`karakara_core.core._merge_zero_length_tokens` |
+| 产物 | 合并零长度单元后序列化，foobar2000 兼容的逐字标签、3 位小数 | `karakara_core/utils/lrc.py`、`karakara_core.pipeline._merge_zero_length_tokens` |
 
 ## 为什么要拆成两个独立进程
 
@@ -127,7 +127,7 @@ CLI 只做参数解析与装配，流水线逻辑在 core，批处理发现与�
 |---|---|
 | `karakara_core/cli/cli.py` | 子命令（align/batch/doctor/version）、参数表与编排 |
 | `karakara_core/cli/__main__.py` | `python -m karakara_core.cli` 入口 |
-| `karakara_core/core.py` | 流水线主体：预处理 → 偏移 → 逐行切段 → 对齐 → 产物 |
+| `karakara_core/pipeline.py` | 流水线主体：预处理 → 偏移 → 逐行切段 → 对齐 → 产物 |
 | `karakara_core/service.py` | 服务层：`KaraokeService.align`、`AlignOptions`、`AlignResult` |
 | `karakara_core/reports.py` | 进度事件与逐行/整次运行报告 |
 | `karakara_core/errors.py`、`karakara_core/cancel.py` | 服务错误类型与取消协议 |

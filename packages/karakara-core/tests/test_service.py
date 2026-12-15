@@ -12,8 +12,8 @@ import pytest
 import soundfile as sf
 from karakara_core.cancel import Cancellation
 from karakara_core.capability import AlignedWord, LangCode
-from karakara_core.core import ExistingBywordPolicy
 from karakara_core.errors import Cancelled, InvalidOptions, NoWordTimingError
+from karakara_core.pipeline import ExistingBywordPolicy
 from karakara_core.preprocess import AudioPreprocessConfig
 from karakara_core.reports import ProgressEvent, RunCounts
 from karakara_core.service import AlignOptions, KaraokeService

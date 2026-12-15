@@ -54,7 +54,7 @@ LOG_DATE_FORMAT = "%H:%M:%S"
 #:
 #: 测量：一首 62 行的歌在 `--log-level debug` 下共 582 行 DEBUG，其中 256 行（44%）是
 #: ``lemony_lrc_parser.parser`` 的逐行内部动作，对排查没有增量信息（同一个文件里
-#: `karakara_core.core` 已经把每行的文本、时间窗与对齐结果都打出来了）。它的告警不受影响。
+#: `karakara_core.pipeline` 已经把每行的文本、时间窗与对齐结果都打出来了）。它的告警不受影响。
 THIRD_PARTY_NOISE = (
     "PIL",
     "audio_separator",

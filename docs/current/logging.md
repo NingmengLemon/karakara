@@ -37,7 +37,7 @@ CLI（`karakara`）用 `add_logging_arguments` 的公共定义；三个 worker /
 ## 一行日志长什么样
 
 ```
-10:46:03 INFO    [main] karakara_core.core: aligning line 12: sample_point[1234567, 2345678] '……'
+10:46:03 INFO    [main] karakara_core.pipeline: aligning line 12: sample_point[1234567, 2345678] '……'
 ```
 
 格式是 `时间 级别 [进程标签] logger 名: 消息`，定义在

@@ -12,7 +12,6 @@ from logging import INFO, WARNING
 import numpy as np
 import pytest
 from karakara_core import offset as offset_module
-from karakara_core.core import _apply_offset, _check_alignment_health
 from karakara_core.offset import (
     detect_first_vocal_onset,
     estimate_offset,
@@ -20,6 +19,7 @@ from karakara_core.offset import (
     suggest_offset_from_onset,
     validate_estimated_offset,
 )
+from karakara_core.pipeline import _apply_offset, _check_alignment_health
 from karakara_core.utils.metadata import MetadataFilter
 from lemony_lrc_parser import Lyrics
 from lemony_lrc_parser.offset import iter_all_timestamps
@@ -367,9 +367,9 @@ def test_auto_offset_is_dropped_when_it_fails_validation(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """自动估计不能盲信：行区间对比度没变好就退回不偏移，并明确告警。"""
-    from karakara_core import core
+    from karakara_core import pipeline
 
-    monkeypatch.setattr(core, "estimate_offset", lambda *_a, **_k: -2000.0)
+    monkeypatch.setattr(pipeline, "estimate_offset", lambda *_a, **_k: -2000.0)
     energy = _energy_with_band(100, 200)
     lyrics = Lyrics.loads(TWO_LINES)
 
@@ -414,9 +414,9 @@ def test_auto_offset_is_applied_when_it_passes_validation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """两道校验都通过时才真的施加：这里 +5000ms 既提升对比度，又与首次人声锚点一致。"""
-    from karakara_core import core
+    from karakara_core import pipeline
 
-    monkeypatch.setattr(core, "estimate_offset", lambda *_a, **_k: 5000.0)
+    monkeypatch.setattr(pipeline, "estimate_offset", lambda *_a, **_k: 5000.0)
     energy = _energy_with_band(200, 300)  # 人声在 10s–15s
     lyrics = Lyrics.loads("[00:05.000]a\n[00:10.000]b")  # 加 +5000 正好对上
 
@@ -441,9 +441,9 @@ def test_auto_offset_is_dropped_when_the_vocal_anchor_disagrees(
     真实场景就是这一条救下的：某首歌的 LRC 与音频属于不同剪辑（需要 +17 秒），
     而能量判据给出 −600ms —— 两者无法调和，此时**任何**全局常量偏移都不成立。
     """
-    from karakara_core import core
+    from karakara_core import pipeline
 
-    monkeypatch.setattr(core, "estimate_offset", lambda *_a, **_k: 5000.0)
+    monkeypatch.setattr(pipeline, "estimate_offset", lambda *_a, **_k: 5000.0)
     energy = _energy_with_band(200, 300)  # 人声在 10s，即锚点指向 +10000ms
     lyrics = Lyrics.loads("[00:00.000]a\n[00:05.000]b")
 
@@ -471,12 +471,12 @@ def test_estimation_is_off_by_default(
     实测自动估计误判偏多（两条能量判据各自都会错、且错在不同的歌上），所以默认按不偏移
     处理。这里把估计器换成一个「一调用就炸」的替身：只要默认路径碰它，用例立刻失败。
     """
-    from karakara_core import core
+    from karakara_core import pipeline
 
     def explode(*_args: object, **_kwargs: object) -> float:
         raise AssertionError("默认路径不该调用 estimate_offset")
 
-    monkeypatch.setattr(core, "estimate_offset", explode)
+    monkeypatch.setattr(pipeline, "estimate_offset", explode)
     lyrics = Lyrics.loads(TWO_LINES)
 
     with caplog.at_level(INFO):

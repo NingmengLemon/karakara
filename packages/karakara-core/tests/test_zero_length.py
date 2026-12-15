@@ -24,7 +24,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 from karakara_core.capability import AlignedWord, Aligner, LangCode
-from karakara_core.core import ExistingBywordPolicy, _merge_zero_length_tokens
+from karakara_core.pipeline import ExistingBywordPolicy, _merge_zero_length_tokens
 from karakara_core.postprocess import (
     DEGENERATE_RATIO_WARN,
     count_zero_length,
