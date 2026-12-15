@@ -48,6 +48,7 @@ from karakara_app.audio import (
     output_devices,
 )
 from karakara_app.engine_dialog import EngineDialog
+from karakara_app.engine_launcher import EngineLauncher, EngineSession
 from karakara_app.i18n import current_language, set_language, tr
 from karakara_app.lrc import (
     PLACEHOLDER_LINE_MS,
@@ -184,6 +185,8 @@ class MainWindow(QMainWindow):
         self._draft_dirty = False
         self._tap_workspace: TapWorkspace | None = None
         self._shutting_down = False
+        self._engine_launcher = EngineLauncher()
+        self._engine_session: EngineSession | None = None
         self._action_keys: list[tuple[QAction, str]] = []
         self._language_actions: dict[str, QAction] = {}
         # audio 是派生值，唯一 owner 是 audios + project.audio_tracks。
@@ -1052,6 +1055,8 @@ class MainWindow(QMainWindow):
         settings: SeparateSettings,
         source_id: str,
     ) -> None:
+        if not self._ensure_engine(settings.resolved_engine_url()):
+            return
         thread = QThread(self)
         worker = SeparateWorker(source, dest, settings)
         worker.moveToThread(thread)
@@ -1775,7 +1780,33 @@ class MainWindow(QMainWindow):
         index = track.lines.index(line)
         self.open_align_dialog(only_lines=(index,))
 
+    def _ensure_engine(self, engine_url: str | None = None) -> bool:
+        """确保目标 engine 可用：已有健康的作为 attached，缺失时拉起 owned。"""
+        url = engine_url or self._last_align_settings.resolved_engine_url()
+        try:
+            session = self._engine_launcher.ensure_running(
+                url, existing=self._engine_session
+            )
+        except Exception as exc:  # noqa: BLE001 - 计算不可用时明确报错
+            QMessageBox.critical(self, tr("dialog.engine_unavailable"), str(exc))
+            self.statusBar().showMessage(tr("status.engine_unavailable", error=exc))
+            return False
+        if self._engine_session is not None and session is not self._engine_session:
+            self._engine_launcher.close(self._engine_session)
+        self._engine_session = session
+        return True
+
+    def _shutdown_engine(self) -> None:
+        session, self._engine_session = self._engine_session, None
+        if session is not None:
+            try:
+                self._engine_launcher.close(session)
+            except Exception:  # noqa: BLE001 - 退出路径不再弹窗
+                pass
+
     def open_engine_instances(self) -> None:
+        if not self._ensure_engine():
+            return
         dialog = EngineDialog(
             self,
             engine_url=self._last_align_settings.resolved_engine_url(),
@@ -1821,6 +1852,8 @@ class MainWindow(QMainWindow):
     def _start_align(
         self, audio_path: Path, lyrics: Lyrics, settings: AlignSettings
     ) -> None:
+        if not self._ensure_engine(settings.resolved_engine_url()):
+            return
         thread = QThread(self)
         worker = AlignWorker(audio_path, lyrics, settings)
         worker.moveToThread(thread)
@@ -2476,6 +2509,11 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(tr("status.redo", label=tr(label)))
 
     # -------------------------------------------------------------------- close
+    def _finish_close(self) -> None:
+        self._shutting_down = True
+        self._shutdown_engine()
+        self.player.close()
+
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._align_thread is not None:
             QMessageBox.information(
@@ -2506,8 +2544,7 @@ class MainWindow(QMainWindow):
                 for track in self.project.lyric_tracks
             )
         ):
-            self._shutting_down = True
-            self.player.close()
+            self._finish_close()
             event.accept()
             return
         answer = QMessageBox.question(
@@ -2520,14 +2557,12 @@ class MainWindow(QMainWindow):
         )
         if answer == QMessageBox.StandardButton.Save:
             if self.save_project():
-                self._shutting_down = True
-                self.player.close()
+                self._finish_close()
                 event.accept()
             else:
                 event.ignore()
         elif answer == QMessageBox.StandardButton.Discard:
-            self._shutting_down = True
-            self.player.close()
+            self._finish_close()
             event.accept()
         else:
             event.ignore()

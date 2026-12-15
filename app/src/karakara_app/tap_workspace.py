@@ -416,6 +416,8 @@ class TapWorkspace(QDialog):
         self._start_gap_align(audio, specs)
 
     def _start_whole_align(self, audio: AudioTrack) -> None:
+        if not self.main_window._ensure_engine():
+            return
         try:
             lyrics = draft_to_alignment_lyrics(
                 self.draft, duration_ms=max(1.0, audio.duration_ms)
@@ -466,6 +468,8 @@ class TapWorkspace(QDialog):
         thread.start()
 
     def _start_gap_align(self, audio: AudioTrack, specs: list[DraftGapSpec]) -> None:
+        if not self.main_window._ensure_engine():
+            return
         worker = DraftGapWorker(
             self.main_window._audio_file_path(audio.path),
             specs,

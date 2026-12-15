@@ -64,18 +64,22 @@ LRC、SRT 和 WebVTT，纯文本进入 TextDraft；LRC 导出走与 CLI 相同�
 - 自动保存还没有；关闭有未保存改动会提示。
 
 app 自身的对齐、草稿缺口对齐与显式分离全部经 karakara-engine 的 HTTP job；Engine URL
-留空时连默认本机 `http://127.0.0.1:8790`。engine 需要先启动，对齐服务（默认 hfa）也要先起；
-分离节点由 engine 的计算池按后端拉起：
+留空时使用默认本机 `http://127.0.0.1:8790`。首次需要计算时 app 先探测该地址：已有健康
+engine 则作为 attached 连接（退出时保留），没有则直接执行已同步 venv 的
+`karakara-engine` 拉起 **owned** 子进程（退出时先 `/v1/shutdown`，必要时终止进程树）；
+非回环地址不会自动启动。对齐服务（默认 hfa）仍需手动先起，分离节点由 engine 的计算池按
+后端拉起：
 
 ```bash
 uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
+# 可选：用户自己启动 attached engine
 uv run karakara-engine
 ```
 
 ## 还没有
 
-- app 用 job 轮询而不是 SSE；显式分离目前没有取消入口；`/v1/analyze` 与 app 自动拉起
-  engine 还没做（engine 仍需外部启动）。
+- app 用 job 轮询而不是 SSE；显式分离目前没有取消入口；`/v1/analyze` 尚未实现。
+  同机多 app 的 owned engine 只靠端口健康探测复用，没有额外单实例锁。
 - 对齐报告有逐行表格，双击可定位到时间轴；失败时只有错误弹窗，没有把失败报告保存下来。
 - 还没有行/词多选批量编辑、吸附与循环播放；拆行暂不支持已有词级时间的行。
 - 多歌手还没有专门工作流；现在能增删/排序多条歌词轨、绑定歌手/语言/对齐音频、混音多条音频轨和

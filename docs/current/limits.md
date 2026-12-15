@@ -60,9 +60,11 @@
   进程树；单次对齐请求仍只能等返回或超时。job 表在内存里，重启或 TTL 过期后旧 job 会丢。
   控制面只能绑定回环地址；远程节点通过显式开启的节点面和预共享令牌注册，app 不接触
   pid/argv/端口。见 [engine README](../../packages/karakara-engine/README.md)。
-- **app 启动/连接 engine 仍由用户外部启动（owned/attached 启动器尚未实现）。** 当前 app
-  通过 Engine URL 连接已启动的 engine，并可在 Engine 菜单查看与管理实例；退出时不会
-  关闭外部 engine。
+- **app 支持 owned 与 attached 两种 engine。** 目标 URL 已有健康 engine 时按 attached
+  连接、退出保留；本机回环地址没有 engine 时 app 直接拉起已同步 venv 的
+  `karakara-engine` 作为 owned 子进程，退出时请求 `/v1/shutdown` 并等待/清理进程树；
+  非回环地址只连接不启动。同机多实例只靠健康探测与端口占用避免重复，没有额外单实例锁；owned
+  engine 默认继承 app 的 stderr（GUI 无控制台时需自行配置日志）。
 - **本地节点直接执行已同步 venv 的 console script 或显式 command，运行时不同步 uv 环境。**
   缺少入口会报 `executable_missing`；Windows 用 Job Object（失败回退 taskkill）清理进程树，
   POSIX 用独立进程组。worker 环境要在安装/开发阶段手动 `uv sync --project ...`，见
