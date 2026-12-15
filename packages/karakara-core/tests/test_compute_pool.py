@@ -599,3 +599,50 @@ def test_registry_rejects_unknown_backend() -> None:
 def test_local_launch_spec_uses_explicit_command(tmp_path: Path) -> None:
     spec = separator_spec(model_dir=tmp_path)
     assert spec.model_dir == tmp_path
+
+
+def test_cancelled_external_node_is_retired_and_not_reused() -> None:
+    """外部节点取消是协作式的：取消后移出池，不假装远端立刻空闲。"""
+    registry = FakeRegistry(managed=lambda _spec: False)
+    pool = Pool(registry=registry)
+    spec = aligner_spec()
+    token = Cancellation()
+    try:
+        with pool.acquire(spec, cancel=token) as lease:
+            first_id = lease.instance_id
+            token.cancel()
+        assert pool.get(first_id) is None
+        assert registry.created[0].closed is True
+        with pool.acquire(spec) as second:
+            assert second.instance_id != first_id
+    finally:
+        pool.close()
+
+
+def test_async_warm_returns_starting_with_real_id_and_supports_stop() -> None:
+    """wait_ready=False 立即返回 STARTING + 真实 id，且可按 id 停止。"""
+    gate = threading.Event()
+
+    class SlowStartWorker(FakeWorker):
+        def info(self) -> dict[str, Any]:
+            gate.wait(timeout=5.0)
+            return super().info()
+
+    registry = FakeRegistry(SlowStartWorker)
+    pool = Pool(registry=registry)
+    spec = separator_spec()
+    try:
+        starting = pool.warm(spec, wait_ready=False)
+        assert starting.instance_id
+        assert starting.state is InstanceState.STARTING
+        timed_out = pool.warm(spec, wait_ready=True, timeout_s=0.05)
+        assert timed_out.instance_id == starting.instance_id
+        assert timed_out.state is InstanceState.STARTING
+
+        stopping = pool.stop(starting.instance_id, StopMode.FORCE)
+        assert stopping.state is InstanceState.STOPPING
+        gate.set()
+        wait_until(lambda: pool.get(starting.instance_id) is None)
+    finally:
+        gate.set()
+        pool.close()

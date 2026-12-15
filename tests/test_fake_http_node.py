@@ -199,3 +199,147 @@ def test_fake_node_spawns_grandchild_with_pid_file(tmp_path: Path) -> None:
             )
         else:
             os.kill(grandchild_pid, 9)
+
+
+def test_aligner_cancel_unblocks_client_without_killing_server() -> None:
+    """对齐请求中取消：客户端线程立刻退出，服务端不受影响。"""
+    import threading
+
+    from karakara_core.adapters.aligner_http_client import HttpAlignerClient
+    from karakara_core.compute.errors import Stopped
+
+    with running_fake_node("--capability", "aligner", "--request-delay", "3.0") as (
+        _,
+        handshake,
+    ):
+        client = HttpAlignerClient(_base_url(handshake), timeout=10.0)
+        try:
+            errors: list[BaseException] = []
+
+            def _run() -> None:
+                try:
+                    client.align_bytes(b"RIFFfake", "hello", language="en")
+                except BaseException as exc:  # noqa: BLE001 - 记录供主线程断言
+                    errors.append(exc)
+
+            started = time.monotonic()
+            worker = threading.Thread(target=_run)
+            worker.start()
+            time.sleep(0.15)
+            client.cancel()
+            worker.join(timeout=1.5)
+            elapsed = time.monotonic() - started
+            assert not worker.is_alive()
+            assert elapsed < 1.5
+            assert errors and isinstance(errors[0], Stopped)
+            assert client.health(timeout=5.0)["status"] == "ok"
+        finally:
+            client.close()
+
+
+def test_http_clients_map_mid_request_disconnect_to_crashed(tmp_path: Path) -> None:
+    """请求中途连接断开应映射为 Crashed，而不是 NodeUnreachable。"""
+    import socket
+    import threading
+
+    from karakara_core.adapters.aligner_http_client import HttpAlignerClient
+    from karakara_core.adapters.separator_http_client import HttpSeparator
+    from karakara_core.compute.errors import Crashed
+
+    def _run_drop_server() -> tuple[int, threading.Thread]:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(4)
+        port = int(sock.getsockname()[1])
+
+        def _serve() -> None:
+            try:
+                for _ in range(2):
+                    conn, _ = sock.accept()
+                    conn.recv(1024)
+                    conn.close()
+            finally:
+                sock.close()
+
+        thread = threading.Thread(target=_serve, daemon=True)
+        thread.start()
+        return port, thread
+
+    port, server_thread = _run_drop_server()
+    base = f"http://127.0.0.1:{port}"
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"RIFFfake")
+
+    sep = HttpSeparator(base, request_timeout_s=5.0)
+    aligner = HttpAlignerClient(base, timeout=5.0)
+    try:
+        with pytest.raises(Crashed) as sep_exc:
+            sep.separate(audio, tmp_path / "out")
+        assert sep_exc.value.code == "crashed"
+
+        with pytest.raises(Crashed) as al_exc:
+            aligner.align_bytes(b"RIFFfake", "hi", language="en")
+        assert al_exc.value.code == "crashed"
+    finally:
+        sep.close()
+        aligner.close()
+        server_thread.join(timeout=2.0)
+
+
+def test_local_separator_cancel_kills_process_within_two_seconds(
+    tmp_path: Path,
+) -> None:
+    """延迟 30s 的本地受管分离节点取消后，2 秒内进程消失，不依赖 grace_s。"""
+    import threading
+
+    from karakara_core.adapters import DefaultRegistry
+    from karakara_core.cancel import Cancellation
+    from karakara_core.compute import EndpointSpec, Pool
+
+    fake_node = Path(__file__).resolve().parent / "support" / "fake_http_node.py"
+    audio = tmp_path / "song.wav"
+    audio.write_bytes(b"RIFFfake")
+    spec = EndpointSpec(
+        capability="separator",
+        backend="demucs",
+        command=(
+            sys.executable,
+            str(fake_node),
+            "--capability",
+            "separator",
+            "--backend",
+            "demucs",
+            "--request-delay",
+            "30.0",
+        ),
+        request_timeout_s=40.0,
+    )
+    pool = Pool(grace_s=30.0, registry=DefaultRegistry())
+    token = Cancellation()
+    errors: list[BaseException] = []
+    try:
+        with pool.acquire(spec, cancel=token) as lease:
+            instance_id = lease.instance_id
+
+            def _run() -> None:
+                try:
+                    lease.capability.separate(audio, tmp_path / "out")
+                except BaseException as exc:  # noqa: BLE001 - 记录取消引发的中断
+                    errors.append(exc)
+
+            worker = threading.Thread(target=_run)
+            worker.start()
+            time.sleep(0.25)
+            t0 = time.monotonic()
+            token.cancel()
+            worker.join(timeout=2.0)
+            elapsed = time.monotonic() - t0
+            assert not worker.is_alive()
+            assert elapsed < 2.0
+            assert errors
+            deadline = time.monotonic() + 2.0
+            while pool.get(instance_id) is not None and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert pool.get(instance_id) is None
+    finally:
+        pool.close()

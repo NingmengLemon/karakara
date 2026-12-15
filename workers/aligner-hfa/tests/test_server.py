@@ -609,3 +609,15 @@ def test_missing_upstream_code_reports_the_submodule_command(
 
     with pytest.raises(Exception, match=r"git submodule update --init"):
         inference._load_inference()
+
+
+def test_validation_error_uses_unified_error_envelope() -> None:
+    """缺必填字段触发 422 时返回统一节点错误信封，而非 FastAPI 默认 detail。"""
+    from fastapi.testclient import TestClient
+
+    with TestClient(server.app) as client:
+        response = client.post("/v1/align", data={})
+        assert response.status_code == 422
+        body = response.json()
+        assert body["error"]["code"] == "invalid_request"
+        assert body["error"]["retryable"] is False

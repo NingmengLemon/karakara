@@ -46,6 +46,7 @@ class Config:
     fail_message: str
     record_file: Path | None
     env_dump_file: Path | None
+    missing_model: bool = False
 
 
 class FakeServer(ThreadingHTTPServer):
@@ -178,8 +179,8 @@ class FakeHandler(BaseHTTPRequestHandler):
             return
         body = self._read_body()
         if self.path in ("/v1/info", "/info"):
-            self._maybe_delay()
             request = self._json_or_empty(body)
+            missing = ["model:missing"] if self.server.config.missing_model else []
             self._send_json(
                 200,
                 {
@@ -188,8 +189,8 @@ class FakeHandler(BaseHTTPRequestHandler):
                     "backend": self.server.config.backend,
                     "model": request.get("model"),
                     "device": request.get("device"),
-                    "model_available": True,
-                    "missing": [],
+                    "model_available": not missing,
+                    "missing": missing,
                 },
             )
             return
@@ -372,6 +373,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fail-message", default="模型不存在")
     parser.add_argument("--record-file", type=Path, default=None)
     parser.add_argument("--env-dump-file", type=Path, default=None)
+    parser.add_argument("--missing-model", action="store_true")
     return parser
 
 
@@ -398,6 +400,7 @@ def main(argv: list[str] | None = None) -> int:
         fail_message=args.fail_message,
         record_file=args.record_file,
         env_dump_file=args.env_dump_file,
+        missing_model=args.missing_model,
     )
     if config.pid_file is not None:
         config.pid_file.write_text(str(os.getpid()), encoding="utf-8")

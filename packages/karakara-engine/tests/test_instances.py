@@ -286,3 +286,104 @@ def test_settings_reject_bad_control_and_node_plane_config(tmp_path: Path) -> No
             node_port=0,
             node_token=None,
         )
+
+
+def test_instances_reject_unsafe_separator_model(tmp_path: Path) -> None:
+    settings = Settings(
+        temp_dir=tmp_path / "engine",
+        separator_cmd=(sys.executable, str(FAKE_SEPARATOR)),
+    )
+    app = create_app(settings=settings)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        for bad_model in ("hf://org/model", "../escape", "a/b"):
+            response = client.post(
+                "/v1/instances",
+                json={
+                    "capability": "separator",
+                    "backend": "demucs",
+                    "model": bad_model,
+                },
+            )
+            assert response.status_code == 422
+            assert response.json()["code"] == "invalid_request"
+
+
+def test_instances_wait_ready_reports_model_missing_as_422(tmp_path: Path) -> None:
+    fake_node = FAKE_SEPARATOR.parent / "fake_http_node.py"
+    settings = Settings(
+        temp_dir=tmp_path / "engine",
+        separator_cmd=(
+            sys.executable,
+            str(fake_node),
+            "--capability",
+            "separator",
+            "--backend",
+            "demucs",
+            "--missing-model",
+        ),
+    )
+    app = create_app(settings=settings)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post(
+            "/v1/instances",
+            params={"wait": "ready"},
+            json={"capability": "separator", "backend": "demucs"},
+        )
+        assert response.status_code == 422
+        body = response.json()
+        assert body["code"] == "model_missing"
+        assert body["retryable"] is False
+        assert body["remediation"]
+
+
+def test_compute_error_mapping_covers_all_protocol_codes() -> None:
+    from karakara_core.compute.errors import ComputeError
+    from karakara_engine.errors import (
+        COMPUTE_ERROR_REMEDIATIONS,
+        failure_from_exception,
+    )
+
+    for code in COMPUTE_ERROR_REMEDIATIONS:
+        failure = failure_from_exception(
+            ComputeError(f"boom {code}", code=code, retryable=(code == "out_of_memory"))
+        )
+        assert failure.code == code
+        assert failure.remediation == COMPUTE_ERROR_REMEDIATIONS[code]
+        assert failure.retryable is (code == "out_of_memory")
+
+
+def test_shutdown_cancels_running_job_during_lifespan(tmp_path: Path) -> None:
+    import threading
+
+    from karakara_core.errors import Cancelled
+    from karakara_engine.jobs.runner import ServiceHandle
+
+    started = threading.Event()
+    cancelled_seen = threading.Event()
+
+    class BlockingService:
+        def align(self, *_args: Any, **kwargs: Any) -> Any:
+            started.set()
+            token = kwargs["cancel"]
+            if token.wait(timeout=5.0):
+                cancelled_seen.set()
+                raise Cancelled("align")
+            raise AssertionError("expected shutdown to cancel running job")
+
+    app = create_app(
+        settings=Settings(temp_dir=tmp_path / "engine", shutdown_grace_s=0.3),
+        service_factory=lambda _options: ServiceHandle(
+            service=BlockingService(), close=lambda: None
+        ),
+    )
+    with TestClient(app, raise_server_exceptions=False) as client:
+        submitted = client.post(
+            "/v1/align",
+            data={"lyrics": "[00:00.00]hello\n"},
+            files={"vocals": ("vocals.wav", _wav_bytes(), "audio/wav")},
+        )
+        assert submitted.status_code == 202
+        assert started.wait(timeout=3.0)
+        resp = client.post("/v1/shutdown")
+        assert resp.status_code == 202
+    assert cancelled_seen.is_set()
