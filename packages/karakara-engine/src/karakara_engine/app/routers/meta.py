@@ -58,6 +58,7 @@ def version(
 
 @router.get("/engine_manifest", response_model=EngineManifestResponse)
 def engine_manifest(
+    request: Request,
     manifest: Annotated[EngineManifestResponse, Depends(get_manifest)],
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> EngineManifestResponse:
@@ -71,7 +72,13 @@ def engine_manifest(
             "shutdown_grace_s": settings.shutdown_grace_s,
         }
     )
-    return manifest.model_copy(update={"port": settings.port, "defaults": defaults})
+    actual_port = getattr(request.app.state, "actual_port", None)
+    port = (
+        actual_port
+        if isinstance(actual_port, int) and actual_port > 0
+        else settings.port
+    )
+    return manifest.model_copy(update={"port": port, "defaults": defaults})
 
 
 @router.post(

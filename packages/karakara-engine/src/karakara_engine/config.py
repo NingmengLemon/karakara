@@ -80,6 +80,13 @@ def _env_float(name: str, default: float, *, minimum: float = 0.0) -> float:
     return value
 
 
+def _env_bool(name: str, default: bool = False) -> bool:
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
 @dataclass(frozen=True)
 class Settings:
     """engine 的启动配置。
@@ -109,6 +116,7 @@ class Settings:
 
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
+    port_fallback: bool = False
     temp_dir: Path | None = None
     aligner_url: str | None = None
     concurrency: int = DEFAULT_CONCURRENCY
@@ -192,9 +200,10 @@ class Settings:
             port=_env_int(
                 "KARAKARA_ENGINE_PORT",
                 DEFAULT_PORT,
-                minimum=1,
+                minimum=0,
                 maximum=65535,
             ),
+            port_fallback=_env_bool("KARAKARA_ENGINE_PORT_FALLBACK", False),
             temp_dir=Path(temp_raw) if temp_raw else None,
             aligner_url=_env_text("KARAKARA_ALIGNER_URL", "") or None,
             concurrency=_env_int(

@@ -298,6 +298,7 @@ def create_app(
     app.state.node_server = None
     app.state.node_plane_port = None
     app.state.uvicorn_server = None
+    app.state.actual_port = None
 
     if max_body_size is not None:
         app.add_middleware(_BodyLimitMiddleware, max_body_size=max_body_size)
