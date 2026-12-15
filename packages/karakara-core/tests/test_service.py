@@ -5,17 +5,17 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 import pytest
 import soundfile as sf
-from karakara_core.aligner.abc import AbstractAligner, AlignedWord, LangCode
 from karakara_core.cancel import Cancellation
+from karakara_core.capability import AlignedWord, LangCode
 from karakara_core.core import ExistingBywordPolicy
 from karakara_core.errors import Cancelled, InvalidOptions, NoWordTimingError
 from karakara_core.preprocess import AudioPreprocessConfig
 from karakara_core.reports import ProgressEvent, RunCounts
-from karakara_core.separator.abc import AbstractStemSeparator
 from karakara_core.service import AlignOptions, KaraokeService
 from karakara_core.trim import TailTrimConfig
 from karakara_core.utils.metadata import MetadataFilter
@@ -25,8 +25,10 @@ from lemony_lrc_parser import BasicLyricLine, LyricLine, Lyrics, LyricToken
 TEST_SAMPLE_RATE = 10
 
 
-class FakeSeparator(AbstractStemSeparator):
+class FakeSeparator:
     """把预先准备好的数组写成 WAV 当作人声轨，并记录调用。"""
+
+    VOCAL_STEM_NAME: ClassVar[str] = "vocals"
 
     def __init__(self, vocal: np.ndarray) -> None:
         self._vocal = vocal
@@ -49,7 +51,7 @@ class FakeSeparator(AbstractStemSeparator):
         return {self.VOCAL_STEM_NAME: path}
 
 
-class FakeAligner(AbstractAligner):
+class FakeAligner:
     """按文本决定对齐结果；记录收到的文本与音频。"""
 
     def __init__(self, impl: Callable[[str], list[AlignedWord]]) -> None:
@@ -245,7 +247,9 @@ def test_only_lines_rejects_out_of_range() -> None:
         service.align("ignored.wav", lyrics, options=_options(only_lines=(1,)))
 
 
-class _SlowSeparator(AbstractStemSeparator):
+class _SlowSeparator:
+    VOCAL_STEM_NAME: ClassVar[str] = "vocals"
+
     def __init__(self) -> None:
         self.started = threading.Event()
         self.release = threading.Event()

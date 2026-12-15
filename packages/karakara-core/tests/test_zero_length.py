@@ -1,6 +1,6 @@
 """零长度词的处理：统计、可选细分、以及产物里不出现重复时间标签。
 
-背景见 :mod:`karakara_core.aligner.postprocess`：对齐器的边界量化到 10ms
+背景见 :mod:`karakara_core.postprocess`：对齐器的边界量化到 10ms
 （HubertFA 的帧移），时长不足一帧的单元会拿到 ``start == end``；实测日文约 1.9%。
 
 这里盯三件事：
@@ -18,18 +18,18 @@ import itertools
 import re
 from collections.abc import Sequence
 from pathlib import Path
+from typing import ClassVar
 
 import numpy as np
 import pytest
 import soundfile as sf
-from karakara_core.aligner.abc import AbstractAligner, AlignedWord, LangCode
-from karakara_core.aligner.postprocess import (
+from karakara_core.capability import AlignedWord, Aligner, LangCode
+from karakara_core.core import ExistingBywordPolicy, _merge_zero_length_tokens
+from karakara_core.postprocess import (
     DEGENERATE_RATIO_WARN,
     count_zero_length,
     refine_collapsed_words,
 )
-from karakara_core.core import ExistingBywordPolicy, _merge_zero_length_tokens
-from karakara_core.separator.abc import AbstractStemSeparator
 from karakara_core.typ import NpAudioData, NpAudioSamples
 from karakara_core.utils.io import DEFAULT_SAMPLE_RATE
 from karakara_core.utils.metadata import MetadataFilter
@@ -262,7 +262,7 @@ def test_merge_is_a_no_op_without_zero_length_tokens() -> None:
 # --------------------------------------------------------------------------
 
 
-class ZeroLengthAligner(AbstractAligner):
+class ZeroLengthAligner:
     """对每一行都返回「词 + 零长度词 + 词」的对齐器替身。"""
 
     def align(
@@ -281,7 +281,7 @@ class ZeroLengthAligner(AbstractAligner):
         )
 
 
-class NoCollapseAligner(AbstractAligner):
+class NoCollapseAligner:
     """所有单元都有正时长。"""
 
     def align(
@@ -296,7 +296,7 @@ class NoCollapseAligner(AbstractAligner):
         return words((text[:1], 0, 200), (text[1:], 200, 600))
 
 
-class PartialAligner(AbstractAligner):
+class PartialAligner:
     """只认开头一个字符，剩下的文本留给 `_build_aligned_content` 当尾部 token。"""
 
     def align(
@@ -311,8 +311,10 @@ class PartialAligner(AbstractAligner):
         return words((text[:1], 0, 500))
 
 
-class FixedSeparator(AbstractStemSeparator):
+class FixedSeparator:
     """把一段静音写成 32 位浮点 WAV 当作人声轨。"""
+
+    VOCAL_STEM_NAME: ClassVar[str] = "vocals"
 
     def separate(
         self,
@@ -329,7 +331,7 @@ class FixedSeparator(AbstractStemSeparator):
 
 
 def _run(
-    aligner: AbstractAligner,
+    aligner: Aligner,
     lyrics_text: str,
     *,
     refine: bool,

@@ -10,14 +10,8 @@ from lemony_lrc_parser import BasicLyricLine, LyricLine, Lyrics, LyricToken
 from lemony_lrc_parser.offset import apply_delta
 from numpy.typing import NDArray
 
-from karakara_core.aligner.abc import AbstractAligner, AlignedWord, LangCode
-from karakara_core.aligner.postprocess import (
-    DEGENERATE_RATIO_WARN,
-    ZeroLengthStats,
-    count_zero_length,
-    refine_collapsed_words,
-)
 from karakara_core.cancel import CancelToken
+from karakara_core.capability import AlignedWord, Aligner, LangCode, StemSeparator
 from karakara_core.debug import AudioDumper
 from karakara_core.errors import Cancelled, NoWordTimingError
 from karakara_core.offset import (
@@ -26,13 +20,18 @@ from karakara_core.offset import (
     suggest_offset_from_onset,
     validate_estimated_offset,
 )
+from karakara_core.postprocess import (
+    DEGENERATE_RATIO_WARN,
+    ZeroLengthStats,
+    count_zero_length,
+    refine_collapsed_words,
+)
 from karakara_core.preprocess import (
     AudioPreprocessConfig,
     compress_dynamic_range,
     normalize_loudness,
     suppress_vibrato,
 )
-from karakara_core.separator.abc import AbstractStemSeparator
 from karakara_core.typ import AUDIO_NDIM
 from karakara_core.utils.io import load_audio_native, ms2sample
 from karakara_core.utils.lang import detect_lang
@@ -52,7 +51,7 @@ ExistingBywordPolicy = Literal["realign", "preserve"]
 def _separate_vocals(
     audio: str | Path,
     *,
-    separator: AbstractStemSeparator | None,
+    separator: StemSeparator | None,
     dumper: AudioDumper,
     separate_work_dir: str | Path | None = None,
     vocals: str | Path | None = None,
@@ -164,7 +163,7 @@ def _apply_audio_preprocess(
 def _preprocess_vocals(
     audio: str | Path,
     *,
-    separator: AbstractStemSeparator,
+    separator: StemSeparator,
     config: AudioPreprocessConfig,
     dumper: AudioDumper,
     separate_work_dir: str | Path | None = None,
@@ -673,7 +672,7 @@ def _align_line(
     index: int,
     audio: NDArray,
     sample_rate: int,
-    aligner: AbstractAligner,
+    aligner: Aligner,
     dumper: AudioDumper,
     language: LangCode | None,
     ja_granularity: str | None = None,
@@ -687,7 +686,7 @@ def _align_line(
     ``None``，同样按单行失败计。
 
     ``refine_collapsed`` 打开时，对齐器返回的零长度单元会被摊进其后的空隙
-    （见 :func:`karakara_core.aligner.postprocess.refine_collapsed_words`）；无论开关与否，
+    （见 :func:`karakara_core.postprocess.refine_collapsed_words`）；无论开关与否，
     零长度单元的文本都会在 ``_build_aligned_content`` 里被并进相邻 token。
 
     ``ja_granularity`` 原样转给对齐器：它只改变后端**把モーラ归回哪一段**，不改变
@@ -760,7 +759,7 @@ def _report_zero_length(stats: ZeroLengthStats) -> None:
     零长度单元在播放器里无法单独高亮，而它有多少取决于**后端的帧移**：HubertFA
     是 10ms，实测日文只有 1.9%。这是一个「这首歌有没有顶到当前后端的能力边界」的
     信号，而不是跨后端可比的绝对刻度。
-    根因与实测数据见 :mod:`karakara_core.aligner.postprocess`。
+    根因与实测数据见 :mod:`karakara_core.postprocess`。
     """
     if not stats.units:
         return

@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from karakara_core.aligner import HttpAligner
+from karakara_core.adapters import HttpAligner, SubprocessStemSeparator
 from karakara_core.backends import (
     build_separator,
     resolve_aligner_url,
@@ -20,7 +20,6 @@ from karakara_core.backends import (
 )
 from karakara_core.cancel import CancelToken
 from karakara_core.reports import ProgressCallback
-from karakara_core.separator import SubprocessStemSeparator
 from karakara_core.service import AlignOptions, AlignResult, KaraokeService
 from karakara_core.utils.lrc import Lyrics
 

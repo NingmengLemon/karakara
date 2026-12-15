@@ -1,0 +1,23 @@
+"""计算能力的传输适配器。
+
+这里只放 HTTP 客户端与节点拉起的实现细节；业务层只依赖
+:mod:`karakara_core.capability` 中的协议。
+"""
+
+from .aligner_http import AlignerProtocolError, HttpAligner, extract_words
+from .aligner_http_client import (
+    AlignedWordPayload,
+    AlignResponsePayload,
+    HttpAlignerClient,
+)
+from .separator_http import SubprocessStemSeparator
+
+__all__ = [
+    "AlignResponsePayload",
+    "AlignedWordPayload",
+    "AlignerProtocolError",
+    "HttpAligner",
+    "HttpAlignerClient",
+    "SubprocessStemSeparator",
+    "extract_words",
+]

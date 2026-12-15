@@ -69,10 +69,10 @@ def test_projects_depend_on_the_shared_runtime_by_path(
 
 
 def test_independent_projects_stay_out_of_the_workspace() -> None:
-    """workspace 只收四个可一起开发的成员。
+    """workspace 收 app、core、engine、runtime；只有重依赖 worker 留在外面。
 
     worker 混进 workspace 会让根 `.venv` 里出现 torch（且 numpy 诉求互相冲突）；
-    `packages/karakara-engine` 有自己的 lock 与 FastAPI 依赖，同理不能收进来。
+    engine 的 Web 服务栈不重，与其它成员共享根环境。
     """
     root = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
 
@@ -80,15 +80,15 @@ def test_independent_projects_stay_out_of_the_workspace() -> None:
     assert match is not None, "根 pyproject 里没有 members 列表"
     assert re.findall(r'"([^"]+)"', match.group(1)) == [
         "app",
-        "packages/karakara-cli",
         "packages/karakara-core",
+        "packages/karakara-engine",
         "packages/karakara-runtime",
     ]
     assert "workers" not in match.group(1), (
         "workers/ 不该出现在 workspace 的 members 里"
     )
-    assert "karakara-engine" not in match.group(1), (
-        "engine 是独立 project，不是 workspace 成员"
+    assert "packages/karakara-engine" in match.group(1), (
+        "engine 应与 app/core/runtime 共享根环境"
     )
 
 

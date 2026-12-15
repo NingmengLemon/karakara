@@ -1,22 +1,26 @@
-"""CLI 入口：只做参数解析与装配，逻辑在 :mod:`karakara_core` 包里。
+"""``karakara`` 命令行入口。
 
-这里刻意保留三样东西：参数解析器、两个运行模式（单文件/批处理）的**编排**、
-以及仓库自带配置文件的定位。真正的逻辑（发现配对、跑一组输入、后端登记表、
-文件对话框）都在 ``karakara_core`` / ``karakara_cli`` 里，可以被直接测试。
-
-命令名 ``karakara``（``[project.scripts]``），也可以用 ``python -m karakara_cli``。
+命令集刻意收窄为 ``align`` / ``batch`` / ``doctor`` / ``version``：把行级 LRC
+加上音频跑成逐字 LRC，或在本地检查环境。文件选择与时间轴编辑属于 app，不在这里。
+旧调用 ``karakara -l ... -a ...`` 在迁移期保留为 ``align`` 的别名。
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import sys
 from collections.abc import Iterable
-from dataclasses import replace
+from dataclasses import asdict, replace
+from importlib.metadata import PackageNotFoundError, version
 from logging import DEBUG, getLogger
 from pathlib import Path
 
+from karakara_runtime.logging import add_logging_arguments, setup_logging
+from karakara_runtime.paths import REPO_ROOT, repo_file
+
 from karakara_core import backends
-from karakara_core.aligner import HttpAligner
+from karakara_core.adapters import HttpAligner, SubprocessStemSeparator
 from karakara_core.backends import (
     ALIGNER_BACKENDS,
     DEFAULT_ALIGNER_BACKEND,
@@ -25,22 +29,18 @@ from karakara_core.backends import (
     UnsupportedAlignerGranularity,
     UnsupportedAlignerLanguage,
 )
-from karakara_core.errors import InvalidOptions
-from karakara_core.preprocess import AudioPreprocessConfig
-from karakara_core.separator import SubprocessStemSeparator
-from karakara_core.service import AlignOptions, KaraokeService
-from karakara_core.trim import TailTrimConfig
-from karakara_core.utils.metadata import MetadataFilter
-from karakara_runtime.logging import add_logging_arguments, setup_logging
-from karakara_runtime.paths import repo_file
-
-from karakara_cli.batch import (
+from karakara_core.cli.batch import (
     BatchJob,
     discover_batch_jobs,
     process_job,
     release_item_resources,
 )
-from karakara_cli.interactive import ask_for_input_file
+from karakara_core.errors import InvalidOptions
+from karakara_core.preprocess import AudioPreprocessConfig
+from karakara_core.reports import RunReport
+from karakara_core.service import AlignOptions, KaraokeService
+from karakara_core.trim import TailTrimConfig
+from karakara_core.utils.metadata import MetadataFilter
 
 logger = getLogger(__name__)
 
@@ -48,6 +48,7 @@ logger = getLogger(__name__)
 #: 定位（走 `paths.repo_file`），而不是 CWD，也不是包目录。
 _DEFAULT_METADATA_FILTER = repo_file("metadata_filter.toml")
 _SKIPPED_PREVIEW_LIMIT = 10
+_COMMANDS = ("align", "batch", "doctor", "version")
 
 
 def _describe(descriptions: Iterable[str]) -> str:
@@ -55,40 +56,10 @@ def _describe(descriptions: Iterable[str]) -> str:
     return "；".join(descriptions)
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """构建命令行参数解析器。"""
-    parser = argparse.ArgumentParser(
-        # prog 写死：argparse 缺省取 sys.argv[0]，`python -m karakara_cli` 时会渲染成
-        # "__main__.py"，与命令行上的 `karakara` 看起来像两个程序。
-        prog="karakara",
-        description="Karaoke lyrics alignment tool — 根据音频和行级 LRC 歌词生成词级逐字歌词",
-    )
-    input_group = parser.add_mutually_exclusive_group()
-    input_group.add_argument(
-        "--lyrics",
-        "-l",
-        help="单文件模式：LRC 歌词文件路径（未提供时进入交互模式）",
-    )
-    input_group.add_argument(
-        "--batch-dir",
-        type=Path,
-        help="批处理模式：递归查找同目录同名的 .lrc 与音频文件",
-    )
-    parser.add_argument(
-        "--audio",
-        "-a",
-        help="单文件模式：音频文件路径（支持 wav/mp3/flac/m4a；未提供时进入交互模式）",
-    )
-    parser.add_argument(
-        "--output",
-        "-o",
-        help="单文件模式：输出 .lrc 文件路径（默认为输入歌词同目录下的 .kara.lrc）",
-    )
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        help="批处理模式：输出根目录；默认与每个输入 LRC 同目录",
-    )
+def _add_alignment_options(
+    parser: argparse.ArgumentParser, *, json_output: bool
+) -> None:
+    """align 与 batch 共用的对齐/分离选项。"""
     parser.add_argument(
         "--dump-dir",
         "-d",
@@ -109,11 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     offset_group.add_argument(
         "--estimate-offset",
         action="store_true",
-        help=(
-            "显式要求自动估计全局偏移（默认关闭）。实测误判偏多：两条能量判据各自都会错、"
-            "且错在不同的歌上，而错一次会把整首歌的切段推离人声。开启后估计值还要过两道"
-            "互相独立的校验，任一不通过仍按不偏移处理"
-        ),
+        help="显式要求自动估计全局偏移（默认关闭）。估计值还要过两道校验",
     )
     parser.add_argument(
         "--aligner-backend",
@@ -143,16 +110,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--metadata-filter",
         type=Path,
         default=_DEFAULT_METADATA_FILTER,
-        help=f"元数据行过滤配置（默认: {_DEFAULT_METADATA_FILTER.name}，随本文件定位）",
-    )
-    parser.add_argument(
-        "--strict-pairs",
-        action="store_true",
-        help="批处理时遇到无法配对的 LRC 立即失败（默认跳过并汇总）",
+        help=f"元数据行过滤配置（默认: {_DEFAULT_METADATA_FILTER.name}，随仓库定位）",
     )
     parser.add_argument(
         "--aligner-language",
-        # 选项集合来自登记表的语言能力；HFA 目前只支持 zh/ja/en。
         choices=("auto", "zh", "ja", "en"),
         default="auto",
         help=(
@@ -162,17 +123,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--aligner-ja-granularity",
-        # 不传表示"用该后端自己的默认值"，默认值按后端定（见
-        # backends.AlignerBackend.default_granularity）。
         choices=("word", "char"),
         default=None,
         help=(
             "日文片段的粒度：word=按 pykakasi 的分词，char=细到字符。不指定时用后端自己的"
-            "默认值（hfa 是 char）。对齐器给的是モーラ级区间，char 只是"
-            "把モーラ归回每个字符，送进模型的内容完全相同，所以对齐质量与耗时不变，只是"
-            "产物里的单元更多（25 首实测里每首中位 202 -> 423 个）。代价是有短单元：逐字下"
-            "每首约 6%% 的单元短于 30ms（按词约 1%%），高亮时会一闪而过；两种粒度都不会"
-            "产生零长度单元。只对日文有效"
+            "默认值（hfa 是 char）。只对日文有效"
         ),
     )
     parser.add_argument(
@@ -205,24 +160,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--refine-collapsed-words",
         action="store_true",
-        help=(
-            "把对齐器返回的零长度词摊进其后的空隙（默认关闭）。时长不足一个对齐"
-            "帧的词会拿到 start==end，在播放器里无法单独高亮：HubertFA 的帧移是 10ms，"
-            "实测约 1.9%%。打开后按文本长度加权"
-            "把它摊进后面的空隙，且不改动任何被模型报告过的边界。这是**推断值**，"
-            "所以默认关闭"
-        ),
+        help="把对齐器返回的零长度词摊进其后的空隙（默认关闭，属于推断值）",
     )
     parser.add_argument(
         "--trim-line-tail",
         action="store_true",
-        help=(
-            "把每行的音频窗口右端（下一行起点，或显式行尾）提前到「人声结束 + 300ms」"
-            "（默认关闭）。一行的窗口常常包含唱完之后的整段间奏，而对齐器的输出是对整段的连续划分，"
-            "最后一个单元会把这段间奏吃掉、把行尾拖进间奏里（实测 1.5%% 的行晚于 1s，"
-            "最严重 88s，最后一行尤其容易）。判据有一个已知失败模式：安静间隙之后的短促"
-            "人声可能被漏掉，因此带了一道守卫（裁剪点之后仍有活跃人声就不裁）"
-        ),
+        help="把每行音频窗口右端提前到「人声结束 + 300ms」（默认关闭）",
     )
     parser.add_argument(
         "--existing-byword-policy",
@@ -235,8 +178,8 @@ def build_parser() -> argparse.ArgumentParser:
         choices=tuple(SEPARATOR_BACKENDS),
         default=DEFAULT_SEPARATOR_BACKEND,
         help=(
-            f"分离后端（默认: {DEFAULT_SEPARATOR_BACKEND}）。两者都是独立 worker 进程，"
-            f"主环境都不需要 torch："
+            f"分离后端（默认: {DEFAULT_SEPARATOR_BACKEND}）。两者都通过 HTTP 节点执行，"
+            f"主环境不需要 torch："
             f"{_describe(b.description for b in SEPARATOR_BACKENDS.values())}"
         ),
     )
@@ -244,15 +187,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--separator-cmd",
         nargs="+",
         default=None,
-        help="自定义 worker 启动命令，优先级最高（缺省按 --separator-backend 选择脚本）",
+        help="自定义 worker 启动命令，优先级最高（缺省按 --separator-backend 选择）",
     )
     parser.add_argument(
         "--separator-model",
         default=None,
-        help=(
-            "分离模型名（默认交给 worker；Demucs 后端为 UVR_Demucs_Model_1，"
-            "可用脚本的 --info 查看本地仓库里全部可选模型）"
-        ),
+        help="分离模型名（默认交给 worker；可用 worker 的 --info 查看本地模型）",
     )
     parser.add_argument(
         "--separator-device",
@@ -269,11 +209,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--separator-timeout",
         type=float,
         default=900.0,
-        help=(
-            "单次分离请求超时秒数（默认: 900）。默认有限是刻意的：批处理里一个卡住的"
-            "worker 不该让主程序永久挂住。首次运行还要等 uv 准备 worker 环境，"
-            "必要时把它调大；0 或负数表示不超时"
-        ),
+        help="单次分离请求超时秒数（默认: 900；0 或负数表示不超时）",
     )
     parser.add_argument(
         "--sep-work-dir",
@@ -281,14 +217,89 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         help="分离中间产物目录（默认用系统临时目录；每首歌用完即删）",
     )
+    if json_output:
+        parser.add_argument(
+            "--json",
+            action="store_true",
+            help="把运行报告按 JSON 输出到 stdout（批次每项一行 JSON）",
+        )
+    add_logging_arguments(parser)
+
+
+def _add_io_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--lyrics",
+        "-l",
+        required=True,
+        help="行级 LRC 歌词文件路径",
+    )
+    parser.add_argument(
+        "--audio",
+        "-a",
+        required=True,
+        help="音频文件路径（支持 wav/mp3/flac/m4a）",
+    )
+    parser.add_argument(
+        "--output",
+        "-o",
+        default=None,
+        help="输出 .lrc 路径（默认为输入歌词同目录下的 <名字>.kara.lrc）",
+    )
+
+
+def _add_batch_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "patterns",
+        nargs="+",
+        metavar="GLOB",
+        help='输入 glob 模式（程序自己递归展开，如 "songs/**/*.lrc"）',
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        help="输出根目录；默认与每个输入 LRC 同目录（给出时保留相对目录结构）",
+    )
+    parser.add_argument(
+        "--strict-pairs",
+        action="store_true",
+        help="遇到无法配对的 LRC 立即失败（默认跳过并汇总）",
+    )
     parser.add_argument(
         "--fail-fast",
         action="store_true",
         help="批处理时遇到第一个失败任务立即停止",
     )
-    # 日志开关在包本体里定义（`karakara_runtime.logging.add_logging_arguments`），
-    # worker 与服务复用同一份 `--log-file` / `-v` 语义。
-    add_logging_arguments(parser)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """构建命令行参数解析器。"""
+    parser = argparse.ArgumentParser(
+        prog="karakara",
+        description="Karaoke lyrics alignment tool — 根据音频和行级 LRC 歌词生成逐字歌词",
+    )
+    subparsers = parser.add_subparsers(
+        dest="command", metavar="{align,batch,doctor,version}"
+    )
+
+    align_parser = subparsers.add_parser(
+        "align",
+        help="单文件：LRC + 音频 -> 逐字 LRC",
+        description="对单个音频与行级 LRC 做逐字对齐。",
+    )
+    _add_io_options(align_parser)
+    _add_alignment_options(align_parser, json_output=True)
+
+    batch_parser = subparsers.add_parser(
+        "batch",
+        help="批处理：按 input glob 配对 LRC 与同名音频",
+        description="展开 input glob，按同目录同 stem 配对 LRC 与音频并逐项对齐。",
+    )
+    _add_batch_options(batch_parser)
+    _add_alignment_options(batch_parser, json_output=True)
+
+    subparsers.add_parser("doctor", help="检查模型、worker 项目与配置路径")
+    subparsers.add_parser("version", help="打印 core/CLI 版本")
     return parser
 
 
@@ -327,33 +338,20 @@ def build_trim_config(args: argparse.Namespace) -> TailTrimConfig | None:
 
 
 def resolve_offset(args: argparse.Namespace) -> float | None:
-    """CLI 的**手动**偏移；没给就是 ``None``（表示不偏移）。
-
-    是否自动估计是另一件事，由 ``args.estimate_offset`` 单独传给流水线——两者互斥
-    （``--offset`` 与 ``--estimate-offset`` 在同一个互斥组里）。
-    """
+    """CLI 的**手动**偏移；没给就是 ``None``（表示不偏移）。"""
     offset = args.offset
     return offset if isinstance(offset, float) else None
 
 
 def resolve_ja_granularity(args: argparse.Namespace) -> str:
-    """实际要送给对齐器的日文粒度。
-
-    命令行上是 ``None``（表示"不指定"），这里换成该后端自己的默认值。解析成具体值之后再
-    往上传：与 ``--aligner-language auto`` 一样，产物不该取决于服务端的默认值，否则换个
-    服务版本就会改变同一条命令的结果。
-    """
+    """实际要送给对齐器的日文粒度。"""
     return backends.resolve_granularity(
         args.aligner_backend, args.aligner_ja_granularity
     )
 
 
 def build_align_options(args: argparse.Namespace) -> AlignOptions:
-    """把命令行上的对齐相关选项收成一个 :class:`AlignOptions`。
-
-    CLI 只负责解析与装配：所有默认值、预处理配置、元数据过滤器与偏移都在这里落成
-    服务层入参，``process_job`` 不再逐项拼参数。
-    """
+    """把命令行上的对齐相关选项收成一个 :class:`AlignOptions`。"""
     return AlignOptions(
         aligner_language=args.aligner_language,
         target_lang=args.target_lang,
@@ -374,28 +372,38 @@ def build_align_options(args: argparse.Namespace) -> AlignOptions:
     )
 
 
+def _report_json(report: RunReport) -> str:
+    return json.dumps(asdict(report), ensure_ascii=False)
+
+
 def run_batch(args: argparse.Namespace) -> int:
-    """批量执行任务，共享模型和 HTTP 客户端，逐项回收临时对象。"""
-    assert args.batch_dir is not None
-    input_dir = args.batch_dir.resolve()
+    """展开 input glob 并批量执行，共享模型、客户端与连接池。"""
     output_dir = args.output_dir.resolve() if args.output_dir is not None else None
-    discovery = discover_batch_jobs(input_dir, output_dir, strict=args.strict_pairs)
+    try:
+        discovery = discover_batch_jobs(
+            args.patterns, output_dir, strict=args.strict_pairs
+        )
+    except ValueError as exc:
+        print(f"batch discovery failed: {exc}", file=sys.stderr)
+        return 1
     jobs = discovery.jobs
-    if discovery.skipped:
+    json_mode = bool(getattr(args, "json", False))
+    if discovery.skipped and not json_mode:
         print(
             f"Skipped {len(discovery.skipped)} LRC file(s) without a unique "
             f"same-name audio (use --strict-pairs to fail instead):"
         )
         for item in discovery.skipped[:_SKIPPED_PREVIEW_LIMIT]:
-            relative = item.lyrics_path.relative_to(input_dir)
-            print(f"  - {relative} (found: {item.reason})")
+            print(f"  - {item.lyrics_path} (found: {item.reason})")
         if len(discovery.skipped) > _SKIPPED_PREVIEW_LIMIT:
             print(f"  ... and {len(discovery.skipped) - _SKIPPED_PREVIEW_LIMIT} more")
     if not jobs:
-        print(f"No matching LRC/audio pairs found under: {input_dir}")
-        print(
-            f"Batch finished: 0 succeeded, 0 failed, {len(discovery.skipped)} skipped"
-        )
+        if not json_mode:
+            print(f"No matching LRC/audio pairs found for: {' '.join(args.patterns)}")
+            print(
+                f"Batch finished: 0 succeeded, 0 failed, "
+                f"{len(discovery.skipped)} skipped"
+            )
         return 1
 
     options = build_align_options(args)
@@ -405,13 +413,13 @@ def run_batch(args: argparse.Namespace) -> int:
     failures = 0
     try:
         for index, job in enumerate(jobs, start=1):
-            relative = job.lyrics_path.relative_to(input_dir)
             item_dump_dir = (
-                args.dump_dir / relative.with_suffix("") if args.dump_dir else None
+                args.dump_dir / job.lyrics_path.stem if args.dump_dir else None
             )
-            print(f"[{index}/{len(jobs)}] {relative}")
+            if not json_mode:
+                print(f"[{index}/{len(jobs)}] {job.lyrics_path}")
             try:
-                process_job(
+                result = process_job(
                     job,
                     service=service,
                     options=replace(options, dump_dir=item_dump_dir),
@@ -419,34 +427,47 @@ def run_batch(args: argparse.Namespace) -> int:
             except Exception as exc:
                 failures += 1
                 # 逐项失败是**诊断**，不是结果：走日志（stderr + --log-file），
-                # 不再 print。这样 `--log-level debug` 时还能拿到完整回溯。
+                # 不 print。这样 `--log-level debug` 时还能拿到完整回溯。
                 logger.error(
-                    f"FAILED {relative}: {exc}",
+                    f"FAILED {job.lyrics_path}: {exc}",
                     exc_info=logger.isEnabledFor(DEBUG),
                 )
                 if args.fail_fast:
                     raise
+            else:
+                if json_mode:
+                    print(
+                        json.dumps(
+                            {
+                                "lyrics": str(job.lyrics_path),
+                                "audio": str(job.audio_path),
+                                "output": str(job.output_path),
+                                "report": asdict(result.report),
+                            },
+                            ensure_ascii=False,
+                        )
+                    )
+                else:
+                    print(f"saved: {job.output_path}")
             finally:
                 release_item_resources()
     finally:
         aligner.close()
         separator.close()
 
-    print(f"Batch finished: {len(jobs) - failures} succeeded, {failures} failed")
+    if not json_mode:
+        print(f"Batch finished: {len(jobs) - failures} succeeded, {failures} failed")
     return 1 if failures else 0
 
 
 def run_single(args: argparse.Namespace) -> int:
-    """交互式或显式路径的单文件处理入口。"""
-    lyrics_src = (
-        args.lyrics or input("lyrics: ").strip() or ask_for_input_file("lyrics")
-    )
-    audio_src = (
-        args.audio or input("audio file: ").strip() or ask_for_input_file("audio")
-    )
-    output_src = args.output
-    if not output_src:
-        output_src = str(Path(lyrics_src).with_suffix(".kara.lrc"))
+    """执行单个 LRC + 音频的对齐并写出产物。"""
+    lyrics_src = getattr(args, "lyrics", None)
+    audio_src = getattr(args, "audio", None)
+    if not lyrics_src or not audio_src:
+        print("align requires both --lyrics and --audio.", file=sys.stderr)
+        return 1
+    output_src = args.output or str(Path(lyrics_src).with_suffix(".kara.lrc"))
     if Path(output_src).resolve() == Path(lyrics_src).resolve():
         print("Output path must differ from the input LRC.")
         return 1
@@ -457,20 +478,93 @@ def run_single(args: argparse.Namespace) -> int:
     separator = build_separator(args)
     service = KaraokeService(aligner=aligner, separator=separator)
     try:
-        process_job(job, service=service, options=options)
+        result = process_job(job, service=service, options=options)
     finally:
         aligner.close()
         separator.close()
-    print(f"saved: {job.output_path}")
+    if getattr(args, "json", False):
+        print(_report_json(result.report))
+    else:
+        print(f"saved: {job.output_path}")
     return 0
 
 
-def main(argv: list[str] | None = None) -> None:
-    """解析 CLI 参数后执行单文件或批量对齐。"""
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    # 日志必须在 parse_args **之后**配置：级别与文件都是参数。
-    setup_logging(args.log_level, log_file=args.log_file)
+def _doctor_checks() -> list[tuple[str, bool, str]]:
+    """返回 (检查项, 是否通过, 缺失时的提示) 列表。"""
+    checks: list[tuple[str, bool, str]] = []
+    metadata = _DEFAULT_METADATA_FILTER
+    checks.append(
+        (
+            f"metadata filter: {metadata}",
+            metadata.is_file(),
+            "检查仓库里的 metadata_filter.toml",
+        )
+    )
+    for name, entry in SEPARATOR_BACKENDS.items():
+        project = REPO_ROOT / entry.project
+        ok = (project / "pyproject.toml").is_file()
+        checks.append(
+            (
+                f"separator worker {name}: {entry.project}",
+                ok,
+                f"uv sync --project {entry.project}",
+            )
+        )
+    for name, entry in ALIGNER_BACKENDS.items():
+        project = REPO_ROOT / entry.project
+        ok = (project / "pyproject.toml").is_file()
+        checks.append(
+            (
+                f"aligner worker {name}: {entry.project}",
+                ok,
+                f"uv sync --project {entry.project}",
+            )
+        )
+    model = REPO_ROOT / "models" / "aligner" / "HubertFA" / "model.onnx"
+    checks.append(
+        (
+            f"HFA model: {model}",
+            model.is_file(),
+            "模型下载与目录说明见 models/aligner/HubertFA/SOURCE.md",
+        )
+    )
+    upstream = REPO_ROOT / "third_party" / "HubertFA"
+    checks.append(
+        (
+            f"HFA upstream code: {upstream}",
+            upstream.is_dir(),
+            "git submodule update --init third_party/HubertFA",
+        )
+    )
+    return checks
+
+
+def run_doctor(args: argparse.Namespace) -> int:
+    """检查模型、worker 项目与配置路径；不自动安装任何东西。"""
+    del args
+    results = _doctor_checks()
+    for label, ok, hint in results:
+        if ok:
+            print(f"[ok] {label}")
+        else:
+            print(f"[missing] {label}；{hint}")
+    return 0 if all(ok for _, ok, _ in results) else 1
+
+
+def run_version(args: argparse.Namespace) -> int:
+    """打印唯一的 core/CLI 版本。"""
+    del args
+    try:
+        package_version = version("karakara-core")
+    except PackageNotFoundError:
+        package_version = "unknown"
+    print(f"karakara {package_version}")
+    return 0
+
+
+def _validate_alignment_arguments(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
     try:
         backends.validate_separator_model(args.separator_model)
     except InvalidOptions as exc:
@@ -487,6 +581,38 @@ def main(argv: list[str] | None = None) -> None:
         )
     except (UnsupportedAlignerLanguage, UnsupportedAlignerGranularity) as exc:
         parser.error(str(exc))
-    if args.batch_dir is not None:
-        raise SystemExit(run_batch(args))
-    raise SystemExit(run_single(args))
+
+
+def main(argv: list[str] | None = None) -> None:
+    """解析子命令并执行；无参数时只打印帮助。"""
+    parser = build_parser()
+    raw = list(sys.argv[1:] if argv is None else argv)
+    if not raw:
+        parser.print_help()
+        raise SystemExit(0)
+    if (
+        raw[0] not in _COMMANDS
+        and raw[0].startswith("-")
+        and raw[0]
+        not in (
+            "-h",
+            "--help",
+        )
+    ):
+        print(
+            "Warning: bare `karakara -l ... -a ...` is deprecated; use `karakara align ...`.",
+            file=sys.stderr,
+        )
+        raw = ["align", *raw]
+    args = parser.parse_args(raw)
+    command = getattr(args, "command", None)
+    if command in ("align", "batch"):
+        setup_logging(args.log_level, log_file=args.log_file)
+        _validate_alignment_arguments(parser, args)
+        raise SystemExit(run_single(args) if command == "align" else run_batch(args))
+    if command == "doctor":
+        raise SystemExit(run_doctor(args))
+    if command == "version":
+        raise SystemExit(run_version(args))
+    parser.print_help()
+    raise SystemExit(0)

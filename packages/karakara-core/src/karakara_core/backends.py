@@ -23,8 +23,8 @@ from pathlib import Path
 
 from karakara_runtime.paths import uv_project_command
 
+from .adapters import SubprocessStemSeparator
 from .errors import InvalidOptions
-from .separator import SubprocessStemSeparator
 
 
 @dataclass(frozen=True)

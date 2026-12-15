@@ -6,7 +6,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from karakara_core.aligner import HttpAligner
+from karakara_core.adapters import HttpAligner
 from karakara_core.cancel import Cancellation
 from karakara_core.errors import Cancelled, NoWordTimingError
 from karakara_core.reports import ProgressEvent, RunReport

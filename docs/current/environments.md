@@ -5,20 +5,17 @@
 | 谁 | 环境从哪来 | 需要 torch 吗 |
 |---|---|---|
 | 纯后端 `karakara-core` | 根 `.venv`（`uv sync`，editable） | **不需要** |
-| CLI `karakara-cli` | 同上 | **不需要** |
+| CLI（`karakara_core.cli` 子包） | 根 `.venv`（随 `karakara-core`） | **不需要** |
 | 共用底座 `karakara-runtime` | 同上（只有标准库） | **不需要** |
-| 引擎 `karakara-engine` | `packages/karakara-engine` 自己的 `.venv`（`uv sync --project packages/karakara-engine`） | **不需要** |
+| 引擎 `karakara-engine` | 根 `.venv`（`uv sync`，editable） | **不需要** |
 | 打轴 app `karakara-app` | 根 `.venv`（`uv sync`，editable） | **不需要** |
 | 分离 worker（`demucs`） | `workers/separator-demucs` 自己的 `.venv` | 需要（CUDA 版） |
 | 分离 worker（`audio-separator`） | `workers/separator-audio-separator` 自己的 `.venv` | 需要（**CPU** 版） |
 | 对齐服务（`hfa`） | `workers/aligner-hfa` 自己的 `.venv` | **不需要**：走 onnxruntime，且是 **CPU** 版 |
 
 - **workspace 的成员在根 `pyproject.toml` 里明确列成四个**：`app`、
-  `packages/karakara-core`、`packages/karakara-cli`、`packages/karakara-runtime`，
-  共享一个 lockfile 与一个根 `.venv`。
-- **`packages/karakara-engine` 不是成员**，是独立的 FastAPI project：自己的
-  `pyproject.toml`、`uv.lock`、`.venv`。它只依赖 core/runtime 与 FastAPI，测试要启动
-  TestClient，不应该把 FastAPI/uvicorn 塞进根环境。
+  `packages/karakara-core`、`packages/karakara-engine`、`packages/karakara-runtime`，
+  共享一个 lockfile 与一个根 `.venv`。CLI 不是独立包，是 `karakara_core` 的 `cli` 子包。
 - **`workers/*` 不是成员**，各自一个独立 project：自己的 `pyproject.toml`、自己的
   `uv.lock`、自己的 `.venv`。原因很硬：workspace 是单一 lockfile + 一个 `.venv`，而三个
   worker 环境的 numpy 就不一样（实测 `separator-demucs` 是 1.26.4、`separator-audio-separator`
@@ -26,10 +23,10 @@
   就是「用带路径依赖的独立 project」。
 
 根 `pyproject.toml` 是**虚拟根**（`[tool.uv] package = false`）：它靠
-`dependencies = ["karakara-app", "karakara-cli", "karakara-core", "karakara-runtime"]`
+`dependencies = ["karakara-app", "karakara-core", "karakara-engine", "karakara-runtime"]`
 把四个成员拉进根 `.venv`，自己不产出分发包。工作区根上的 `[tool.uv.sources]` 与
 `[[tool.uv.index]]` 对成员生效，所以成员里不用各写一份（`lemony_lrc_parser` 只发在 PyPI
-这件事只声明了一次）。
+这件事只声明了一次）。engine 的 FastAPI/uvicorn 与测试用的 httpx 因此在根环境里。
 
 ## 怎么跑起来
 
@@ -39,15 +36,14 @@
 主程序、打轴 app 与引擎：
 
 ```bash
-uv sync                          # 装四个成员
-uv run karakara -l song.lrc -a song.flac -o song.kara.lrc
+uv sync                          # 装四个成员（app / core / engine / runtime）
+uv run karakara align -l song.lrc -a song.flac -o song.kara.lrc
 
 # app 骨架：与根 workspace 共用环境
 uv run karakara-app --audio song.flac --lyrics song.lrc
 
-# engine：独立 project，第一次要 sync；默认 127.0.0.1:8790
-uv sync --project packages/karakara-engine
-uv run --project packages/karakara-engine karakara-engine
+# engine：与根 workspace 共用环境；默认 127.0.0.1:8790
+uv run karakara-engine
 ```
 
 worker 与服务：它们不在根 `.venv` 里，所以命令要带 `--project`：
@@ -68,14 +64,15 @@ uv --project workers/separator-audio-separator run python -m karakara_sep_audio_
 
 ## 依赖改动之后要 `uv lock`
 
-每个 project 的依赖被自己的 `uv.lock` 钉住。改了 `pyproject.toml`（加包、换索引、改版本）
-之后：
+workspace 根的依赖由根 `uv.lock` 钉住，每个 worker project 由自己的 `uv.lock` 钉住。
+改了 `pyproject.toml`（加包、换索引、改版本）之后：
 
 ```bash
-uv lock --project workers/separator-demucs     # 或该目录下 uv lock
+uv lock                                        # workspace 成员（app/core/engine/runtime）
+uv lock --project workers/separator-demucs     # 或该 worker 目录下 uv lock
 ```
 
-主程序会在下次 `uv --project … run` 时按 lock 同步环境（几毫秒；wheel 已在缓存里，
+主程序会在下次 `uv --project … run` 时按 lock 同步 worker 环境（几毫秒；wheel 已在缓存里，
 同盘是硬链，不重复占空间）。**没有锁住的部分**只有开发工具那点东西。
 
 **为什么要限定平台**：三个 worker 的 `[tool.uv]` 都写了
@@ -139,7 +136,7 @@ uv --project workers/separator-demucs run python -m karakara_sep_demucs --info  
 （`karakara_sep_demucs` 等），所以最省事的用法是指向另一个 project 的 `.venv`：
 
 ```bash
-uv run karakara --batch-dir ... \
+uv run karakara batch "songs/**/*.lrc" \
   --separator-cmd workers/separator-demucs/.venv/Scripts/python.exe -m karakara_sep_demucs
 ```
 
@@ -155,8 +152,9 @@ uv run karakara --batch-dir ... \
 av / karakara-runtime / lemony-lrc-parser / numpy / requests / typing-extensions
 ```
 
-开发工具（`ruff` / `ty` / `pytest`）在虚拟根的 dev 依赖组里；`ruff` 由根环境统一跑全仓库，
-三个 worker project 与 engine 各自带 `ty` 与 `pytest`（这样每个环境能自己跑类型检查与测试）；app 跟随根环境。
+开发工具（`ruff` / `ty` / `pytest` 与 engine 测试用的 `httpx`）在虚拟根的 dev 依赖组里；
+`ruff` 由根环境统一跑全仓库，三个 worker project 各自带 `ty` 与 `pytest`（这样每个环境能
+自己跑类型检查与测试）；app 与 engine 跟随根环境。
 
 一次跑完所有环境的检查：
 

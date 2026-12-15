@@ -33,6 +33,10 @@ class NoWordTimingError(KaraokeError, RuntimeError):
         self.report = report
 
 
+class StemSeparationError(RuntimeError):
+    """音轨分离失败。"""
+
+
 class Cancelled(KaraokeError):
     """调用方在阶段之间或行之间取消了这次运行。"""
 

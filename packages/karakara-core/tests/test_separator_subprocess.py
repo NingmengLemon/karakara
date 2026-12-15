@@ -13,7 +13,8 @@ import time
 from pathlib import Path
 
 import pytest
-from karakara_core.separator import StemSeparationError, SubprocessStemSeparator
+from karakara_core.adapters import SubprocessStemSeparator
+from karakara_core.errors import StemSeparationError
 from karakara_runtime.logging import setup_logging
 from karakara_runtime.paths import REPO_ROOT
 

@@ -48,7 +48,7 @@ CLI（`karakara`）用 `add_logging_arguments` 的公共定义；三个 worker /
 
 | 标签 | 谁 |
 |---|---|
-| `main` | `karakara-cli`（`karakara_cli.cli`） |
+| `main` | CLI（`karakara_core.cli.cli`） |
 | `demucs` / `audio-sep` | 两个分离 worker |
 | `hfa` | 对齐服务 |
 
@@ -124,9 +124,9 @@ DEBUG [main] karakara_core.loss_report: wrote tmp\e2e_rc1.lrc: 37 structural not
 | `worker_env` | 父进程算给子进程的环境变量 |
 | `add_logging_arguments` / `add_log_file_argument` | 两边的 argparse 开关 |
 
-放在 `karakara-runtime` 而不是核心包里的原因：worker 装不下整个核心栈（`karakara-core` +
-`karakara-cli`；numpy 的版本诉求与分离侧相反），但这个格式必须与主进程一致，否则同一个
-终端里两边的行没法一起读。这个包只有标准库，塞进任何一个重环境都几乎免费。
+放在 `karakara-runtime` 而不是核心包里的原因：worker 装不下整个核心栈（`karakara-core`；
+numpy 的版本诉求与分离侧相反），但这个格式必须与主进程一致，否则同一个终端里两边的行没法
+一起读。这个包只有标准库，塞进任何一个重环境都几乎免费。
 
 `setup_*` 都是**幂等**的：重复调用会先摘掉上一次装的 handler。不这么做，每调一次就多打
 一行，而症状（输出翻倍）离原因很远。

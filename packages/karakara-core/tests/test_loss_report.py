@@ -236,8 +236,8 @@ def test_process_job_reports_both_sides(
     把服务层换成直通，于是这个用例只考「有没有把报告接出去」，不碰音频链路。
     摘掉 ``process_job`` 里任何一半报告调用都会红。
     """
-    from karakara_cli import batch
     from karakara_core.cancel import CancelToken
+    from karakara_core.cli import batch
     from karakara_core.reports import ProgressCallback, RunReport
     from karakara_core.service import AlignOptions, AlignResult
     from karakara_core.utils.metadata import MetadataFilter

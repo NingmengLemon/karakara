@@ -50,9 +50,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from karakara_core import backends
-from karakara_core.aligner import HttpAligner
+from karakara_core.adapters import HttpAligner, SubprocessStemSeparator
 from karakara_core.core import _line_sample_range
-from karakara_core.separator import SubprocessStemSeparator
 from karakara_core.typ import NpAudioData
 from karakara_core.utils.io import load_audio, save_audio
 from karakara_core.utils.lang import detect_dominant_lang

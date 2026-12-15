@@ -7,7 +7,7 @@
 * :mod:`karakara_runtime.node` —— 计算节点的公共协议常量、错误信封与启动握手
 
 为什么单独一个包：worker 跑在自己的环境里（torch / onnxruntime），装不下整个
-核心栈（`karakara-core` + `karakara-cli`；它的 numpy 版本诉求与分离侧相反），但它们确实
+核心栈（`karakara-core`；CLI 是它的 `cli` 子包，numpy 的版本诉求与分离侧相反），但它们确实
 要跟主程序共用这套约定。
 这个包**只有标准库**，装进任何一个环境都不增加负担。
 """

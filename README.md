@@ -31,8 +31,8 @@ CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
 下面是 CLI 的用法；app 骨架的用法见下文。
 
 需要 `uv`、一块能跑 Demucs 的机器（CPU 也行，慢），以及对齐服务要用的模型。
-仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好四个包
-（app / core / cli / runtime；engine 与三个 worker 各有自己的环境，由 uv 按需准备）。
+仓库是 uv workspace 管理的 monorepo：命令从仓库根跑，`uv sync` 一次装好四个成员
+（app / core / engine / runtime；三个重依赖 worker 各有自己的环境，由 uv 按需准备）。
 
 ```bash
 # ① 起对齐服务（默认后端 hfa → 127.0.0.1:8788）
@@ -40,11 +40,11 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 # 首次使用 HubertFA 还要准备模型与上游代码：
 #   git submodule update --init third_party/HubertFA   （模型来源见 models/aligner/HubertFA/SOURCE.md）
 
-# ② 单文件
-uv run karakara -l song.lrc -a song.flac -o song.kara.lrc
+# ② 单文件（旧写法 `karakara -l ... -a ...` 仍作为迁移期别名保留）
+uv run karakara align -l song.lrc -a song.flac -o song.kara.lrc
 
-# ③ 批量：递归找同目录同名的 lrc/音频对；配不上对的 LRC 跳过并汇总
-uv run karakara --batch-dir /path/to/album --output-dir /path/to/out
+# ③ 批量：展开 input glob，按同目录同 stem 配对；配不上对的 LRC 跳过并汇总
+uv run karakara batch "/path/to/album/**/*.lrc" --output-dir /path/to/out
 ```
 
 worker 与服务都在自己的 uv project 里，都可以单独自检，不需要主程序：
@@ -57,7 +57,7 @@ uv --project workers/separator-audio-separator run python -m karakara_sep_audio_
 时间轴整体偏了（自动估计不可靠、需要人工判断），用 `--offset` 手动给全局偏移；app 里
 也可以先对照波形逐行微调。`uv run karakara --help` 是 CLI 完整的开关清单。
 
-app 是 workspace 成员，和 core/cli/runtime 共用根 `.venv`：
+app 是 workspace 成员，和 core/engine/runtime 共用根 `.venv`：
 
 ```bash
 uv run karakara-app --audio song.flac --lyrics song.lrc
@@ -73,8 +73,9 @@ uv run karakara-app --audio song.flac --lyrics song.lrc
 
 | 开关 | 说明 |
 |---|---|
-| `--lyrics/-l`、`--audio/-a`、`--output/-o` | 单文件模式的输入输出 |
-| `--batch-dir`、`--output-dir` | 批处理的输入目录与输出根目录 |
+| `align -l/--lyrics`、`-a/--audio`、`-o/--output` | 单文件模式的输入输出（默认输出 `<lyrics>.kara.lrc`） |
+| `batch <glob>...`、`--output-dir` | 批处理的 input glob 与输出根目录 |
+| `doctor`、`version`、`--json` | 检查模型/worker/配置、打印版本、输出 JSON 报告 |
 | `--separator-backend {demucs,audio-separator}`、`--separator-model` | 用哪个分离 worker、哪个模型（默认 `demucs` + `UVR_Demucs_Model_1`） |
 | `--separator-device`、`--separator-model-dir`、`--separator-timeout` | 分离设备、模型仓库目录、单次请求超时（默认 900s） |
 | `--aligner-backend {hfa}`、`--aligner-url`、`--aligner-timeout` | 对齐后端（默认 `hfa`）、地址、超时（默认 120s） |
@@ -125,8 +126,8 @@ uv run karakara-app --audio song.flac --lyrics song.lrc
 常用命令记在仓库根的 [justfile](justfile) 里（`just` 列出全部）：
 
 ```bash
-just sync                      # 把四个工作区成员装进根 .venv（editable）
-just check                     # 全部环境：ruff 全仓库 + 每个环境各自的 ty 与 pytest
+just sync                      # 把四个工作区成员（app/core/engine/runtime）装进根 .venv
+just check                     # 全部环境：ruff 全仓库 + 根环境 + 三个 worker 的 ty 与 pytest
 just lint                      # 或者分开跑
 just typecheck
 just test -q tests/test_docs.py
@@ -134,24 +135,23 @@ just test -q tests/test_docs.py
 
 不想装 `just` 就直接照抄它里面的命令，两边是一回事。
 
-仓库没有 CI，这几件事都是手动跑。workspace 有四个包：app、core、cli、runtime，
-engine 是独立工程；测试跟着包/工程走：
+仓库没有 CI，这几件事都是手动跑。workspace 成员是 app、core、engine、runtime，
+三个重依赖 worker 各自独立；测试跟着包/工程走：
 
 | 位置 | 内容 |
 |---|---|
-| `packages/karakara-core/` | 纯后端（导入名 `karakara_core`）：流水线、服务、报告、后端客户端 |
-| `packages/karakara-cli/` | CLI（导入名 `karakara_cli`，命令名 `karakara`）：参数、批处理、交互模式 |
+| `packages/karakara-core/` | 纯后端（导入名 `karakara_core`）：流水线、服务、报告、后端适配器、CLI 子包 |
 | `packages/karakara-runtime/` | 核心与 worker 共用的底座：仓库定位、日志配置、节点协议数据 |
 | `app/` | PySide6 打轴 app 骨架（`uv run karakara-app`） |
-| `packages/karakara-engine/` | 无状态 align job HTTP 后端（`uv --project packages/karakara-engine run karakara-engine`） |
+| `packages/karakara-engine/` | 无状态 align job HTTP 后端（`uv run karakara-engine`） |
 | `workers/*/` | 三个重依赖的 worker / 服务，**各自一个 uv project**（自己的 lock 与 `.venv`） |
-| `packages/karakara-core/tests/`、`packages/karakara-cli/tests/` | 各包自己的测试 |
+| `packages/karakara-core/tests/`、`packages/karakara-engine/tests/` | 各包自己的测试 |
 | `tests/` | 仓库级检查：文档链接、入口一致性、worker project 的结构闸门 |
 | `scripts/`、`third_party/`、`models/`、`samples/`、`docs/` | 开发脚本、上游代码、模型、样本、文档 |
 
-上表是现状：workspace 成员是 app / core / cli / runtime 四个包，engine 有独立的
-uv project；CLI 入口是 `karakara` 或 `python -m karakara_cli`。目标结构与
-剩余阶段见 [docs/design/2026-12-08-engine-app-refactor.md](docs/design/2026-12-08-engine-app-refactor.md)。
+CLI 入口是 `karakara` 或 `python -m karakara_core.cli`；旧调用 `uv run karakara -l ... -a ...`
+保留为 `align` 的迁移期别名。目标结构与剩余阶段见
+[docs/design/2026-12-08-engine-app-refactor.md](docs/design/2026-12-08-engine-app-refactor.md)。
 
 为什么这么分、每个环境从哪来，见 [docs/current/environments.md](docs/current/environments.md)。
 

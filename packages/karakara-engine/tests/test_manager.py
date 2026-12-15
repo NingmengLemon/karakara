@@ -11,7 +11,8 @@ from karakara_engine.schemas import AlignOptionsModel
 
 
 class _Runner:
-    def run(self, _job: Job, _progress: object) -> JobOutcome:
+    def run(self, job: Job, progress: object) -> JobOutcome:
+        del job, progress
         return JobOutcome(result={}, artifacts={})
 
 

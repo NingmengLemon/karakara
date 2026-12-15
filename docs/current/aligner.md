@@ -19,10 +19,10 @@
 uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 
 # 主程序：地址按后端缺省，也可以直接指地址
-uv run karakara -l song.lrc -a song.flac
-uv run karakara -l song.lrc -a song.flac --aligner-url http://other-host:9000
+uv run karakara align -l song.lrc -a song.flac
+uv run karakara align -l song.lrc -a song.flac --aligner-url http://other-host:9000
 # 日文逐字（默认就是 char，这里显式写出；退回按 pykakasi 分词用 word）
-uv run karakara -l song.lrc -a song.flac --aligner-ja-granularity char
+uv run karakara align -l song.lrc -a song.flac --aligner-ja-granularity char
 ```
 
 对齐后端目前只有 HFA。CLI 的 `--aligner-language` 固定接受 `auto` / `zh` / `ja` / `en`；
@@ -148,7 +148,7 @@ HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不�
 超过本行正常跨度的中位数。分配按文本长度加权。默认关闭的原因是这是**推断值**：模型只说了
 「这两个边界落在同一帧里」，我们不知道该往哪边分。
 
-实现：`karakara_core/aligner/postprocess.py`（统计与细分）+
+实现：`karakara_core/postprocess.py`（统计与细分）+
 `karakara_core.core._merge_zero_length_tokens`（合并）。
 
 ## 行尾拖进间奏（`--trim-line-tail`）

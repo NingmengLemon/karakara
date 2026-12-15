@@ -20,7 +20,7 @@ default:
 
 # ── 环境 ────────────────────────────────────────────────────────────────────
 
-# 把四个工作区成员装进根 .venv（engine 与三个 worker 的环境由 uv 按需准备，各自一个 .venv）
+# 把四个工作区成员（app/core/engine/runtime）装进根 .venv（三个 worker 各自一个 .venv）
 sync:
     uv sync
 
@@ -53,15 +53,15 @@ worker project module *args:
 
 # ── 闸门 ────────────────────────────────────────────────────────────────────
 
-# 全部环境：ruff 全仓库 + 每个环境各自的 ty 与 pytest（12 步）
+# 全部环境：ruff 全仓库 + 根环境（含 app/engine）+ 三个 worker 的 ty 与 pytest（10 步）
 check:
     uv run python scripts/check_all.py
 
-# 只跑包侧（app + core + cli + runtime）：改文档或核心时的快速循环
+# 只跑根环境（app + core + engine + runtime）：改文档或核心时的快速循环
 check-pkg:
     uv run python scripts/check_all.py --only packages
 
-# 只跑 engine（独立 FastAPI project）
+# 只跑 engine 的测试（仍使用根环境）
 check-engine:
     uv run python scripts/check_all.py --only engine
 

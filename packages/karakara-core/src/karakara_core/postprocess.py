@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from karakara_core.aligner.abc import AlignedWord
+from karakara_core.capability import AlignedWord
 
 #: 零长度占比超过这个值就告警。HFA 正常只有 1.9%，所以这条线更像是「后端在这首歌上
 #: 塌了」的兜底信号，而不是质量门槛。

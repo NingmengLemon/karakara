@@ -8,18 +8,21 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from karakara_cli import cli as cli_module
+from karakara_core.cli import cli as cli_module
 
 
 def test_cli_offers_the_shared_logging_switches() -> None:
     parser = cli_module.build_parser()
+    base = ["align", "-l", "a.lrc", "-a", "a.flac"]
 
-    defaults = parser.parse_args([])
+    defaults = parser.parse_args(base)
     assert defaults.log_level == "info"
     assert defaults.log_file is None
 
-    assert parser.parse_args(["-v"]).log_level == "debug"
+    assert parser.parse_args([*base, "-v"]).log_level == "debug"
 
-    configured = parser.parse_args(["--log-level", "warning", "--log-file", "r.log"])
+    configured = parser.parse_args(
+        [*base, "--log-level", "warning", "--log-file", "r.log"]
+    )
     assert configured.log_level == "warning"
     assert configured.log_file == Path("r.log")

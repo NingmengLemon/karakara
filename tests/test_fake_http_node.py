@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import pytest
 import requests
-from karakara_core.aligner import HttpAligner
+from karakara_core.adapters import HttpAligner
 from karakara_runtime.paths import REPO_ROOT
 
 FAKE_NODE = REPO_ROOT / "tests" / "support" / "fake_http_node.py"

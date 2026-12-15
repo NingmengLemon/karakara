@@ -12,5 +12,8 @@ dependencies = [
     "typing-extensions>=4.15.0",
 ]
 
+[project.scripts]
+karakara = "karakara_core.cli.cli:main"
+
 [tool.uv]
 package = true

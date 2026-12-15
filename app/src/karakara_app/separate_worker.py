@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from karakara_core.adapters import SubprocessStemSeparator
 from karakara_core.backends import build_separator
-from karakara_core.separator import SubprocessStemSeparator
 from PySide6.QtCore import QObject, Signal, Slot
 
 from karakara_app.separate_dialog import SeparateSettings

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-from karakara_core.aligner.http.impl import (
+from karakara_core.adapters.aligner_http import (
     AlignerProtocolError,
     HttpAligner,
     extract_words,

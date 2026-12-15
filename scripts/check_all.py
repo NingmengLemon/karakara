@@ -1,19 +1,19 @@
 """一次跑完所有环境的闸门。
 
-仓库是 uv workspace + 三个 worker、一个 engine **独立 project**，所以「检查」
-不再是一条命令能覆盖的：
+仓库是 uv workspace（app / core / engine / runtime）+ 三个重依赖 worker **独立 project**，
+所以「检查」不再是一条命令能覆盖的：
 
 * ruff 与 import 解析无关，一条命令扫全仓库；
-* ty 与 pytest 都要在**对的环境**里跑（worker 的 torch / onnxruntime 不在根环境里，
-  engine 的 FastAPI 也不在根环境里，而根测试又要 core 与 app 的依赖）。每个 project
-  各自跑一遍，跑哪些 project 由**目录扫描**决定，这样新加一个 worker 会被自动带上，
-  不需要谁来记得改这里。
+* 根环境的 ty 与 pytest 覆盖四个 workspace 成员；
+* worker 的 torch / onnxruntime 不在根环境里，必须在各自环境里跑 ty 与 pytest，跑哪些
+  project 由**目录扫描**决定，这样新加一个 worker 会被自动带上。
 
 用法::
 
-    uv run python scripts/check_all.py              # ruff + ty + pytest（12 步）
-    uv run python scripts/check_all.py --only packages  # 只看根环境（含 app，快速循环）
-    uv run python scripts/check_all.py --only engine    # 只看 engine
+    uv run python scripts/check_all.py              # ruff + ty + pytest（10 步）
+    uv run python scripts/check_all.py --only packages  # 根环境（含 app/engine，快速循环）
+    uv run python scripts/check_all.py --only engine    # 只跑 engine 的测试
+    uv run python scripts/check_all.py --only workers   # 只跑三个 worker
 """
 
 from __future__ import annotations
@@ -56,16 +56,33 @@ def _worker_projects() -> list[Path]:
     )
 
 
-def _engine_project() -> Path | None:
-    """`packages/karakara-engine` 是独立的 FastAPI uv project（不是 workspace 成员）。"""
-    path = ROOT / "packages" / "karakara-engine"
-    return path if (path / "pyproject.toml").is_file() else None
+def _root_steps(*, only: str | None) -> list[Step]:
+    """根环境（app / core / engine / runtime）的检查。"""
+    if only == "engine":
+        return [
+            Step("ty check（根环境）", ["uv", "run", "ty", "check"], ROOT),
+            Step(
+                "pytest（engine）",
+                [
+                    "uv",
+                    "run",
+                    "pytest",
+                    "-q",
+                    "packages/karakara-engine/tests",
+                ],
+                ROOT,
+            ),
+        ]
+    if only in (None, "packages"):
+        return [
+            Step("ty check（根环境）", ["uv", "run", "ty", "check"], ROOT),
+            Step("pytest（根环境）", ["uv", "run", "pytest", "-q"], ROOT),
+        ]
+    return []
 
 
 def build_steps(*, only: str | None) -> list[Step]:
     steps: list[Step] = []
-    if only == "engine" and _engine_project() is None:
-        return steps
     if only == "workers" and not _worker_projects():
         return steps
 
@@ -81,10 +98,7 @@ def build_steps(*, only: str | None) -> list[Step]:
         )
     )
 
-    if only not in ("workers", "engine"):
-        # 根环境：app + core + cli + runtime 的测试，以及全仓库的类型检查。
-        steps.append(Step("ty check（根环境）", ["uv", "run", "ty", "check"], ROOT))
-        steps.append(Step("pytest（根环境）", ["uv", "run", "pytest", "-q"], ROOT))
+    steps.extend(_root_steps(only=only))
 
     if only not in ("packages", "engine"):
         for project in _worker_projects():
@@ -123,42 +137,6 @@ def build_steps(*, only: str | None) -> list[Step]:
                     ROOT,
                 )
             )
-
-    engine_project = _engine_project()
-    if engine_project is not None and only in (None, "engine"):
-        relative = engine_project.relative_to(ROOT)
-        steps.append(
-            Step(
-                "ty check（engine）",
-                [
-                    "uv",
-                    "--project",
-                    str(relative),
-                    "run",
-                    "ty",
-                    "check",
-                    str(relative / "src"),
-                ],
-                ROOT,
-            )
-        )
-        steps.append(
-            Step(
-                "pytest（engine）",
-                [
-                    "uv",
-                    "--project",
-                    str(relative),
-                    "run",
-                    "pytest",
-                    "-q",
-                    "-c",
-                    str(relative / "pyproject.toml"),
-                    str(relative / "tests"),
-                ],
-                ROOT,
-            )
-        )
 
     return steps
 

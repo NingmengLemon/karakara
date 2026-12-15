@@ -17,7 +17,7 @@
   （:func:`worker_env` 产出），脚本自己的 ``-v`` 只是兜底。
 
 放在 `karakara_runtime` 而不是核心包里的原因：worker 跑在自己的环境里，装不下整个
-核心栈（`karakara-core` + `karakara-cli`；numpy 的版本诉求与分离侧相反），但日志格式
+核心栈（`karakara-core`；CLI 是它的 `cli` 子包，numpy 的版本诉求与分离侧相反），但日志格式
 必须与主进程一致，否则同一个终端里两边的行没法一起读。
 """
 

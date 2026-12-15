@@ -15,23 +15,9 @@ dependencies = [
 [project.scripts]
 karakara-engine = "karakara_engine.__main__:main"
 
-[dependency-groups]
-dev = [
-    "httpx>=0.28",
-    "pytest>=8.4.2",
-    "ty>=0.0.80",
-]
-
-[tool.uv.sources]
-karakara-core = { path = "../karakara-core", editable = true }
-karakara-runtime = { path = "../karakara-runtime", editable = true }
-
 [tool.uv]
-# 不是 workspace 成员：engine 是 app 的后端进程，自己有 lock 与 .venv，
-# 与根环境分开升级。见 docs/current/environments.md。
+# workspace 成员：与 app/core/runtime 共享根环境；Web 栈不算重依赖。
 package = true
-# 与仓库根同一个理由：`uv lock` 默认按所有平台解一遍，本项目只在 Windows 上跑。
-environments = ["sys_platform == \"win32\""]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

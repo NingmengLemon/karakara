@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 from io import BytesIO
-from typing import Any, override
+from typing import Any
 
 import numpy as np
 import requests
 
+from karakara_core.adapters.aligner_http_client import (
+    AlignedWordPayload,
+    HttpAlignerClient,
+)
+from karakara_core.capability import AlignedWord, LangCode
 from karakara_core.typ import AUDIO_NDIM, NpAudioData, NpAudioSamples
 from karakara_core.utils.io import DEFAULT_SAMPLE_RATE, save_audio
-
-from ..abc import AbstractAligner, AlignedWord, LangCode
-from .client import AlignedWordPayload, HttpAlignerClient
 
 #: 服务端 ``language`` 字段的默认值。HFA 同时接受 ``Chinese`` 与 ``zh``。
 DEFAULT_LANGUAGE = "zh"
@@ -53,7 +55,7 @@ def extract_words(response: Any) -> list[AlignedWordPayload]:
     )
 
 
-class HttpAligner(AbstractAligner):
+class HttpAligner:
     """通过 HTTP `/v1/align` 契约访问对齐服务的适配器。
 
     HFA 与其它同契约服务都由 ``karakara --aligner-backend`` /
@@ -83,7 +85,6 @@ class HttpAligner(AbstractAligner):
         """关闭底层 HTTP 会话并释放连接池。"""
         self._client.close()
 
-    @override
     def align(
         self,
         audio: NpAudioData | NpAudioSamples,

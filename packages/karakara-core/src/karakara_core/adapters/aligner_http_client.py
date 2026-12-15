@@ -28,7 +28,7 @@ class AlignedWordPayload(TypedDict):
 
 
 class AlignResponsePayload(TypedDict):
-    """POST /align 的 JSON 响应体。"""
+    """POST /v1/align 的 JSON 响应体。"""
 
     words: list[AlignedWordPayload]
 

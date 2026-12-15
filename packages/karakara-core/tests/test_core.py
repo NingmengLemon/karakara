@@ -4,14 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal
 
 import numpy as np
 import pytest
 import soundfile as sf
-from karakara_core.aligner.abc import AbstractAligner, AlignedWord, LangCode
+from karakara_core.capability import AlignedWord, LangCode
 from karakara_core.preprocess import AudioPreprocessConfig
-from karakara_core.separator.abc import AbstractStemSeparator
 from karakara_core.trim import TailTrimConfig
 from karakara_core.utils.metadata import MetadataFilter
 from lemony_lrc_parser import Lyrics
@@ -22,14 +21,14 @@ from support import run_core
 TEST_SAMPLE_RATE = 10
 
 
-class FakeSeparator(AbstractStemSeparator):
+class FakeSeparator:
     """把预先准备好的数组写成 32 位浮点 WAV 当作人声轨。
 
     接口是「文件进、文件出」，所以假实现也必须真的落盘——这样 `_preprocess_vocals`
     的读取路径（含采样率嗅探）才真的被覆盖到。
     """
 
-    VOCAL_STEM_NAME = "vocals"
+    VOCAL_STEM_NAME: ClassVar[str] = "vocals"
 
     def __init__(self, vocal: np.ndarray) -> None:
         self._vocal = vocal
@@ -56,7 +55,7 @@ class FakeSeparator(AbstractStemSeparator):
         return {self.VOCAL_STEM_NAME: path}
 
 
-class FakeAligner(AbstractAligner):
+class FakeAligner:
     def __init__(
         self, align_impl: Callable[[np.ndarray, str], list[AlignedWord]]
     ) -> None:

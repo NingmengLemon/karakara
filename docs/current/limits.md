@@ -61,11 +61,11 @@
   等返回或超时，不能中断远端推理。
   job 表在内存里，重启或 TTL 过期后旧 job 会丢。见
   [engine README](../../packages/karakara-engine/README.md)。
-- **CLI 命令集还没收缩。** 入口是 `karakara` 或 `python -m karakara_cli`；CLI 仍保留
-  完整的参数表与交互模式。旧 `karakara-gui` 已删除，当前唯一桌面端是 `app/`。目标形态见
-  [拆分稿](../design/2026-12-08-engine-app-refactor.md)。
+- **CLI 已收缩为 `align` / `batch` / `doctor` / `version`。** 入口是 `karakara` 或
+  `python -m karakara_core.cli`；旧的无子命令调用仍是 `align` 的迁移期别名。
+  旧 `karakara-gui` 已删除，当前唯一桌面端是 `app/`。
 - **没有 CI。** `ruff` / `ty` / `pytest` 都配好了，一次跑完用 `just check`（它调
-  `scripts/check_all.py`，覆盖 5 个环境共 12 步），但仓库里没有 workflow，
+  `scripts/check_all.py`，覆盖根环境与三个 worker 共 10 步），但仓库里没有 workflow，
   所以每次都得手动触发。
 - **`samples/` 下有音频二进制入库**（约 19MB），版权归各自的原始创作者所有。
 - **`audio-separator` 后端的模型清单查询要联网**：`--list-models` 需要访问

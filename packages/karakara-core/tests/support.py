@@ -9,9 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from karakara_core.aligner.abc import AbstractAligner, LangCode
+from karakara_core.capability import Aligner, LangCode, StemSeparator
 from karakara_core.preprocess import AudioPreprocessConfig
-from karakara_core.separator.abc import AbstractStemSeparator
 from karakara_core.service import AlignOptions, KaraokeService
 from karakara_core.trim import TailTrimConfig
 from karakara_core.utils.metadata import MetadataFilter
@@ -23,8 +22,8 @@ ExistingBywordPolicy = Literal["realign", "preserve"]
 def run_core(
     lyrics: Lyrics,
     audio: str | Path,
-    aligner: AbstractAligner,
-    separator: AbstractStemSeparator,
+    aligner: Aligner,
+    separator: StemSeparator,
     *,
     metadata_filter: MetadataFilter,
     target_lang: LangCode | None = None,

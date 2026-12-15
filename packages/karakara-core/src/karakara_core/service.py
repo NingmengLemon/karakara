@@ -20,10 +20,9 @@ from typing import Literal, Protocol
 
 from lemony_lrc_parser import LyricLine, Lyrics
 
-from karakara_core.aligner.abc import AbstractAligner, LangCode
-from karakara_core.aligner.postprocess import DEGENERATE_RATIO_WARN, ZeroLengthStats
 from karakara_core.backends import validate_separator_model
 from karakara_core.cancel import CancelToken
+from karakara_core.capability import Aligner, LangCode, StemSeparator
 from karakara_core.core import (
     FAILURE_WARN_MIN_ATTEMPTED,
     FAILURE_WARN_RATIO,
@@ -41,6 +40,7 @@ from karakara_core.core import (
 from karakara_core.debug import AudioDumper
 from karakara_core.errors import Cancelled, InvalidOptions, NoWordTimingError
 from karakara_core.offset import build_energy_curve, score_vocal_activity
+from karakara_core.postprocess import DEGENERATE_RATIO_WARN, ZeroLengthStats
 from karakara_core.preprocess import AudioPreprocessConfig
 from karakara_core.reports import (
     LineReport,
@@ -50,7 +50,6 @@ from karakara_core.reports import (
     RunCounts,
     RunReport,
 )
-from karakara_core.separator.abc import AbstractStemSeparator
 from karakara_core.trim import TRIM_WINDOW_MS, TailTrimConfig, trim_window_end
 from karakara_core.utils.io import ms2sample
 from karakara_core.utils.lang import detect_dominant_lang
@@ -256,8 +255,8 @@ class KaraokeService:
     def __init__(
         self,
         *,
-        aligner: AbstractAligner,
-        separator: AbstractStemSeparator | None = None,
+        aligner: Aligner,
+        separator: StemSeparator | None = None,
     ) -> None:
         self._aligner = aligner
         self._separator = separator

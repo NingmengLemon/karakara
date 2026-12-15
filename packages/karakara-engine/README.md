@@ -10,13 +10,13 @@
 
 ## 环境与启动
 
-engine 是**独立 uv project**（不是 workspace 成员），有自己的 `uv.lock` 与 `.venv`：
+engine 是 **workspace 成员**，与 app/core/runtime 共享根 `.venv`：
 
 ```bash
-uv sync --project packages/karakara-engine
-uv run --project packages/karakara-engine karakara-engine
+uv sync
+uv run karakara-engine
 # 等价于
-uv --project packages/karakara-engine run python -m karakara_engine
+uv run python -m karakara_engine
 ```
 
 默认 `127.0.0.1:8790`。跨机监听 `0.0.0.0` 等于暴露无鉴权的计算接口，需自行承担。

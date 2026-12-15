@@ -15,7 +15,7 @@ from typing import Any
 import numpy as np
 import pytest
 import soundfile as sf
-from karakara_cli import cli as cli_module
+from karakara_core.cli import cli as cli_module
 from karakara_runtime.paths import REPO_ROOT
 
 FAKE_NODE = REPO_ROOT / "tests" / "support" / "fake_http_node.py"
@@ -75,6 +75,7 @@ def test_cli_align_through_fake_http_node(tmp_path: Path) -> None:
         with pytest.raises(SystemExit) as excinfo:
             cli_module.main(
                 [
+                    "align",
                     "--lyrics",
                     str(lyrics),
                     "--audio",

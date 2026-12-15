@@ -4,7 +4,7 @@ HTTP 层统一返回 ``{"code", "message", "detail", "remediation"}``；job 失�
 结构也写进 ``JobState.error``。core 的异常类型目前只有
 :class:`karakara_core.errors.InvalidOptions` / :class:`karakara_core.errors.NoWordTimingError`
 / :class:`karakara_core.errors.Cancelled` 与分离器的
-:class:`karakara_core.separator.abc.StemSeparationError`；设计稿里提到的
+:class:`karakara_core.errors.StemSeparationError`；设计稿里提到的
 ``ModelMissing`` / ``WorkerUnavailable`` 尚未在 core 落地，这里先按类名兼容，
 等 core 补上具体类型时不需要再改 engine 的 runner。
 """
@@ -14,9 +14,13 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from karakara_core.errors import Cancelled, InvalidOptions, NoWordTimingError
+from karakara_core.errors import (
+    Cancelled,
+    InvalidOptions,
+    NoWordTimingError,
+    StemSeparationError,
+)
 from karakara_core.reports import RunReport
-from karakara_core.separator.abc import StemSeparationError
 
 
 #: 失败 job 在 ``JobState.error`` 里使用的形状。

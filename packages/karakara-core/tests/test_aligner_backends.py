@@ -10,12 +10,12 @@
 
 from __future__ import annotations
 
+import argparse
 import ast
 from pathlib import Path
 from typing import Any
 
 import pytest
-from karakara_cli import cli as main_module
 from karakara_core import backends
 from karakara_core.backends import (
     ALIGNER_BACKENDS,
@@ -26,6 +26,7 @@ from karakara_core.backends import (
     resolve_timeout,
     validate_separator_model,
 )
+from karakara_core.cli import cli as main_module
 from karakara_core.errors import InvalidOptions
 from karakara_runtime.paths import REPO_ROOT as _ROOT
 
@@ -57,9 +58,18 @@ def _granularity_choices(main_module: Any) -> tuple[str, ...]:
     return _choices(main_module, "aligner_ja_granularity")
 
 
+def _align_parser(main_module: Any) -> argparse.ArgumentParser:
+    """取 ``align`` 子命令的解析器；选项和能力都在它上面。"""
+    parser = main_module.build_parser()
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action.choices["align"]
+    raise AssertionError("顶层 parser 没有子命令")
+
+
 def _choices(main_module: Any, dest: str) -> tuple[str, ...]:
     action = next(
-        action for action in main_module.build_parser()._actions if action.dest == dest
+        action for action in _align_parser(main_module)._actions if action.dest == dest
     )
     return tuple(action.choices or ())
 
@@ -219,7 +229,7 @@ def test_every_cli_language_choice_has_at_least_one_backend() -> None:
 
 def test_default_backend_is_registered() -> None:
     """CLI 的默认后端必须真的在登记表里（help 里的默认值与实现不能脱节）。"""
-    parser = main_module.build_parser()
+    parser = _align_parser(main_module)
     assert parser.get_default("aligner_backend") in ALIGNER_BACKENDS
     assert parser.get_default("separator_backend") in SEPARATOR_BACKENDS
 
@@ -230,7 +240,7 @@ def test_default_backend_is_registered() -> None:
 
 
 def test_hfa_server_declares_the_expected_form_fields() -> None:
-    """客户端的 `data` 与 HFA 的 `/align` 表单字段必须一一对应。
+    """客户端的 `data` 与 HFA 的 `/v1/align` 表单字段必须一一对应。
 
     FastAPI 会静默丢掉未声明的表单字段，表现为「参数给了但没生效」。断言精确集合
     而不是包含关系：加字段时客户端与服务端必须一起改。
@@ -269,7 +279,7 @@ def test_every_cli_granularity_choice_has_at_least_one_backend() -> None:
 
 def test_granularity_default_is_per_backend() -> None:
     """命令行上「不指定」是 ``None``，实际用哪个由该后端自己的默认值决定。"""
-    assert main_module.build_parser().get_default("aligner_ja_granularity") is None
+    assert _align_parser(main_module).get_default("aligner_ja_granularity") is None
     for name, backend in ALIGNER_BACKENDS.items():
         assert backend.default_granularity in backend.granularities, name
 

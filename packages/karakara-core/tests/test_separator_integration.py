@@ -6,7 +6,7 @@
     $env:KARAKARA_RUN_INTEGRATION = "1"
     uv run pytest -m integration
 
-这里测的是**客户端**（`karakara_core.separator.SubprocessStemSeparator`），所以它住在核心的
+这里测的是**客户端**（`karakara_core.adapters.SubprocessStemSeparator`），所以它住在核心的
 测试里：worker 自己跑在 `workers/separator-demucs` 那个环境里，根环境不需要 torch。
 若已经有一个装好 demucs 的解释器，可以显式传入命令跳过 uv 准备环境这一步（那个
 解释器的环境里要有 ``karakara_sep_demucs``）：
@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf
-from karakara_core.separator import SubprocessStemSeparator
+from karakara_core.adapters import SubprocessStemSeparator
 from karakara_core.utils.io import load_audio_native
 
 pytestmark = pytest.mark.integration

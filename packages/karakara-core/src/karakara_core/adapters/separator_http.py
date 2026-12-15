@@ -19,14 +19,14 @@ import uuid
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from queue import Empty, Queue
-from typing import Any
+from typing import Any, ClassVar
 
 import requests
 from karakara_runtime.logging import worker_env
 from karakara_runtime.node import Handshake, parse_error_body
 from karakara_runtime.paths import uv_project_command
 
-from karakara_core.separator.abc import AbstractStemSeparator, StemSeparationError
+from karakara_core.errors import StemSeparationError
 
 logger = logging.getLogger(__name__)
 
@@ -77,12 +77,14 @@ def _read_handshake_line(stream: Any, timeout: float) -> str | None:
         raise TimeoutError("等待分离 worker 启动握手超时") from None
 
 
-class SubprocessStemSeparator(AbstractStemSeparator):
+class SubprocessStemSeparator:
     """本地 HTTP 分离节点的拉起点与客户端。
 
     构造时不启动进程；首次请求或 ``info()`` 时拉起节点、读取启动握手，再把音频上传
     到节点、下载产物到本地 ``dest_dir``。
     """
+
+    VOCAL_STEM_NAME: ClassVar[str] = "vocals"
 
     def __init__(
         self,
