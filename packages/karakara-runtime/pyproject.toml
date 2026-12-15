@@ -1,7 +1,7 @@
 [project]
 name = "karakara-runtime"
 version = "0.1.0"
-description = "核心与 worker 共用的底座：仓库内定位、诊断日志配置、行协议服务端"
+description = "核心与 worker 共用的底座：仓库内定位、诊断日志配置、计算节点协议数据"
 requires-python = "==3.12.*"
 # 刻意**只有标准库**：它要能装进每一个重环境的 worker（torch / onnxruntime
 # 那几个），多一个依赖就是给三个环境都加一份。`tests/` 里钉住了这件事。

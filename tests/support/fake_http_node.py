@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from email.parser import BytesParser
 from email.policy import default as email_policy
@@ -40,6 +41,11 @@ class Config:
     spawn_grandchild: bool
     grandchild_pid_file: Path | None
     pid_file: Path | None
+    separate_stem: str
+    fail_separate: bool
+    fail_message: str
+    record_file: Path | None
+    env_dump_file: Path | None
 
 
 class FakeServer(ThreadingHTTPServer):
@@ -53,22 +59,33 @@ class FakeServer(ThreadingHTTPServer):
     ) -> None:
         super().__init__(address, FakeHandler)
         self.config = config
+        self.lock = threading.Lock()
+        self.requests: dict[str, dict[str, tuple[str, bytes]]] = {}
 
 
-def _read_text_field(body: bytes, content_type: str) -> str | None:
-    """从 multipart/form-data 里取出名为 ``text`` 的文本字段。"""
+def _parse_multipart(
+    body: bytes, content_type: str
+) -> tuple[dict[str, str], dict[str, tuple[str, bytes]]]:
+    """把 multipart 拆成普通字段与文件（文件名, 字节）。"""
     header = (f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n").encode()
     message = BytesParser(policy=email_policy).parsebytes(header + body)
+    fields: dict[str, str] = {}
+    files: dict[str, tuple[str, bytes]] = {}
     if not message.is_multipart():
-        return None
+        return fields, files
     for part in message.iter_parts():
-        if part.get_param("name", header="content-disposition") != "text":
+        name = part.get_param("name", header="content-disposition")
+        if not isinstance(name, str):
             continue
         payload = part.get_payload(decode=True)
         if not isinstance(payload, bytes):
-            return None
-        return payload.decode("utf-8")
-    return None
+            continue
+        filename = part.get_filename()
+        if filename is not None:
+            files[name] = (filename, payload)
+        else:
+            fields[name] = payload.decode("utf-8")
+    return fields, files
 
 
 class FakeHandler(BaseHTTPRequestHandler):
@@ -92,6 +109,13 @@ class FakeHandler(BaseHTTPRequestHandler):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def _send_bytes(self, status: int, data: bytes) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", "application/octet-stream")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -135,6 +159,9 @@ class FakeHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        artifacts = self._artifact_response()
+        if artifacts is not None:
+            return
         self._send_json(
             404,
             {
@@ -170,7 +197,8 @@ class FakeHandler(BaseHTTPRequestHandler):
             self._maybe_delay()
             self._maybe_crash()
             content_type = self.headers.get("Content-Type", "")
-            text = _read_text_field(body, content_type)
+            fields, _files = _parse_multipart(body, content_type)
+            text = fields.get("text")
             if text is None:
                 self._send_json(
                     400,
@@ -196,6 +224,72 @@ class FakeHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if self.path == "/v1/separate":
+            self._maybe_delay()
+            self._maybe_crash()
+            content_type = self.headers.get("Content-Type", "")
+            fields, files = _parse_multipart(body, content_type)
+            if self.server.config.record_file is not None:
+                with self.server.lock:
+                    with self.server.config.record_file.open(
+                        "a", encoding="utf-8"
+                    ) as sink:
+                        sink.write(
+                            json.dumps(
+                                {"fields": fields, "files": sorted(files)},
+                                ensure_ascii=False,
+                            )
+                            + "\n"
+                        )
+            if self.server.config.fail_separate:
+                self._send_json(
+                    500,
+                    {
+                        "error": {
+                            "code": "request_failed",
+                            "message": self.server.config.fail_message,
+                            "retryable": False,
+                        }
+                    },
+                )
+                return
+            audio = files.get("audio")
+            if audio is None:
+                self._send_json(
+                    400,
+                    {
+                        "error": {
+                            "code": "invalid_request",
+                            "message": "audio required",
+                            "retryable": False,
+                        }
+                    },
+                )
+                return
+            request_id = self.headers.get("x-karakara-request-id") or uuid.uuid4().hex
+            filename = Path(audio[0]).name or "audio.bin"
+            suffix = Path(filename).suffix or ".bin"
+            stem = self.server.config.separate_stem
+            artifact_name = f"{stem}{suffix}"
+            with self.server.lock:
+                self.server.requests[request_id] = {stem: (artifact_name, audio[1])}
+            self._send_json(
+                200,
+                {
+                    "request_id": request_id,
+                    "stems": {
+                        stem: {
+                            "filename": artifact_name,
+                            "size": len(audio[1]),
+                        }
+                    },
+                    "samplerate": 44100,
+                    "elapsed_s": 0.0,
+                    "model": fields.get("model"),
+                    "device": fields.get("device"),
+                },
+            )
+            return
         if self.path == "/v1/shutdown":
             self._send_json(200, {"ok": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
@@ -211,12 +305,31 @@ class FakeHandler(BaseHTTPRequestHandler):
             },
         )
 
+    def _artifact_response(self) -> bool:
+        parts = self.path.split("/")
+        if (
+            len(parts) == 6
+            and parts[1:3] == ["v1", "requests"]
+            and parts[4] == "artifacts"
+        ):
+            request_id, name = parts[3], parts[5]
+            with self.server.lock:
+                artifacts = self.server.requests.get(request_id, {})
+            artifact = artifacts.get(name)
+            if artifact is not None:
+                self._send_bytes(200, artifact[1])
+                return True
+        return False
+
     def do_DELETE(self) -> None:
         if self._reject_if_unauthorized():
             return
         self._maybe_delay()
         if self.path.startswith("/v1/requests/"):
-            self._send_json(200, {"ok": True, "cancelled": True})
+            request_id = self.path.split("/", 3)[3]
+            with self.server.lock:
+                existed = self.server.requests.pop(request_id, None) is not None
+            self._send_json(200, {"ok": True, "released": existed})
             return
         self._send_json(
             404,
@@ -254,6 +367,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--spawn-grandchild", action="store_true")
     parser.add_argument("--grandchild-pid-file", type=Path, default=None)
     parser.add_argument("--pid-file", type=Path, default=None)
+    parser.add_argument("--separate-stem", default="vocals")
+    parser.add_argument("--fail-separate", action="store_true")
+    parser.add_argument("--fail-message", default="模型不存在")
+    parser.add_argument("--record-file", type=Path, default=None)
+    parser.add_argument("--env-dump-file", type=Path, default=None)
     return parser
 
 
@@ -269,13 +387,31 @@ def main(argv: list[str] | None = None) -> int:
         crash_on_start=args.crash_on_start,
         crash_on_request=args.crash_on_request,
         exit_code=args.exit_code,
-        token=args.token,
+        token=args.token
+        if args.token is not None
+        else os.environ.get("KARAKARA_NODE_TOKEN"),
         spawn_grandchild=args.spawn_grandchild,
         grandchild_pid_file=args.grandchild_pid_file,
         pid_file=args.pid_file,
+        separate_stem=args.separate_stem,
+        fail_separate=args.fail_separate,
+        fail_message=args.fail_message,
+        record_file=args.record_file,
+        env_dump_file=args.env_dump_file,
     )
     if config.pid_file is not None:
         config.pid_file.write_text(str(os.getpid()), encoding="utf-8")
+    if config.env_dump_file is not None:
+        config.env_dump_file.write_text(
+            json.dumps(
+                {
+                    "log_level": os.environ.get("KARAKARA_LOG_LEVEL", ""),
+                    "log_file": os.environ.get("KARAKARA_LOG_FILE", ""),
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
     if config.startup_delay > 0:
         time.sleep(config.startup_delay)
     if config.crash_on_start:

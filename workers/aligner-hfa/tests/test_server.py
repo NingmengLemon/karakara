@@ -19,6 +19,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 from karakara_align_hfa import inference, languages, server, units
 
 #: 注入的 pykakasi 读音（见模块 docstring）。
@@ -511,6 +512,56 @@ def test_endpoint_is_sync() -> None:
 # --------------------------------------------------------------------------
 # 5. 缺失依赖时的报错必须**可执行**
 # --------------------------------------------------------------------------
+
+
+def test_v1_health_and_info(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("KARAKARA_NODE_TOKEN", raising=False)
+    monkeypatch.setattr(server, "HUBERTFA_ROOT", tmp_path)
+    with TestClient(server.app) as client:
+        health = client.get("/v1/health")
+        assert health.status_code == 200
+        assert health.json()["capability"] == "aligner"
+
+        info = client.post("/v1/info", json={})
+        assert info.status_code == 200
+        payload = info.json()
+        assert payload["protocol"] == 1
+        assert payload["capability"] == "aligner"
+        assert payload["model_available"] is False
+        assert payload["missing"] == ["model.onnx"]
+
+        (tmp_path / "model.onnx").write_bytes(b"stub")
+        info = client.post("/v1/info", json={})
+        assert info.json()["model_available"] is True
+
+
+def test_align_errors_use_the_error_envelope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("KARAKARA_NODE_TOKEN", raising=False)
+    monkeypatch.setattr(server, "align_one", lambda *_a, **_k: [])
+    with TestClient(server.app) as client:
+        response = client.post(
+            "/v1/align",
+            files={"audio": ("clip.wav", b"RIFF", "audio/wav")},
+            data={"text": "안녕", "language": "Korean"},
+        )
+        assert response.status_code == 400
+        error = response.json()["error"]
+        assert error["code"] == "invalid_request"
+        assert "不支持的语言" in error["message"]
+
+
+def test_node_token_is_enforced(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("KARAKARA_NODE_TOKEN", "secret")
+    with TestClient(server.app) as client:
+        assert client.get("/v1/health").status_code == 401
+        assert (
+            client.get(
+                "/v1/health", headers={"Authorization": "Bearer secret"}
+            ).status_code
+            == 200
+        )
 
 
 def test_supported_languages_matches_the_alias_values() -> None:

@@ -27,7 +27,7 @@ dependencies = [
 karakara-align-hfa = "karakara_align_hfa.__main__:main"
 
 [dependency-groups]
-dev = ["pytest>=8.4.2", "ruff>=0.15.8", "ty>=0.0.80"]
+dev = ["httpx>=0.28", "pytest>=8.4.2", "ruff>=0.15.8", "ty>=0.0.80"]
 
 [tool.uv]
 # 不是 workspace 成员：onnxruntime / librosa<0.10 / numpy<2 这一套不该进根环境。

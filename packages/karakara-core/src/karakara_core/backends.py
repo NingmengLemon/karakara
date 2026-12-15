@@ -1,8 +1,8 @@
 """后端登记表：分离与对齐各有哪些后端、默认地址、以及**语言能力**。
 
-主程序只认**命令与地址**、不认后端：两侧都定义了后端无关的契约（分离是行分隔
-JSON 的 stdin/stdout 协议，对齐是 HTTP ``/align``），所以"换后端"在代码路径上
-只是换个命令或换个端口。
+主程序只认**命令与地址**、不认后端：两侧都定义了后端无关的契约（分离是 HTTP
+计算节点，对齐是 HTTP ``/v1/align``），所以"换后端"在代码路径上只是换个命令或
+换个端口。
 
 这张表放在包本体而不是 CLI 里，有两个理由：
 
@@ -55,8 +55,8 @@ class AlignerBackend:
     description: str
 
 
-#: 分离后端 → worker 所在的 project。两者使用同一套行协议（`karakara_runtime.protocol`），
-#: 所以主程序只认命令、不认后端。
+#: 分离后端 → worker 所在的 project。两者使用同一套 HTTP 节点协议
+#: （`karakara_runtime.node`），所以主程序只认命令、不认后端。
 SEPARATOR_BACKENDS: dict[str, SeparatorBackend] = {
     "demucs": SeparatorBackend(
         name="demucs",
@@ -75,7 +75,7 @@ SEPARATOR_BACKENDS: dict[str, SeparatorBackend] = {
 }
 
 #: 对齐后端 → (服务所在的 project, 默认地址, 语言能力, 日文粒度能力)。HFA 提供
-#: ``/align`` 契约，主程序只认地址、不认后端：换后端 = 换个端口，代码路径完全一致。
+#: ``/v1/align`` 契约，主程序只认地址、不认后端：换后端 = 换个端口，代码路径完全一致。
 #:
 #: * ``hfa``  —— HubertFA（歌声专用，10ms 帧，逐字/逐词都有真实时长）。实测在
 #:   歌词被压扁的行上也能给出真实时长，见

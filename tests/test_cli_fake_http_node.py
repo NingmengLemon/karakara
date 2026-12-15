@@ -19,7 +19,7 @@ from karakara_cli import cli as cli_module
 from karakara_runtime.paths import REPO_ROOT
 
 FAKE_NODE = REPO_ROOT / "tests" / "support" / "fake_http_node.py"
-FAKE_SEPARATOR = REPO_ROOT / "tests" / "support" / "fake_stdio_worker.py"
+FAKE_SEPARATOR = REPO_ROOT / "tests" / "support" / "fake_separator_node.py"
 
 
 @contextmanager

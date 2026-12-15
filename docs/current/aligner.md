@@ -6,7 +6,7 @@
 
 ## 一个后端，一套契约
 
-客户端只依赖 `/align` 契约，换服务就是换地址。但「后端」在登记表里不只是个名字：
+客户端只依赖 `/v1/align` 契约，换服务就是换地址。但「后端」在登记表里不只是个名字：
 它决定默认 URL、支持的语言与片段粒度，并参与开跑前的拦截。新增后端要在
 `karakara_core/backends.py` 登记这几样，流水线本身不用改。
 
@@ -29,6 +29,11 @@ uv run karakara -l song.lrc -a song.flac --aligner-ja-granularity char
 `auto` 会在开跑前按整首歌判定，HFA 不支持的语言在**开跑前**报错，而不是等人声分离跑完
 才从服务端拿到 400。后端能力仍登记在 `karakara_core/backends.py`，新增后端时要同步更新
 这里与 app 的语言选项。
+
+对齐服务也实现统一节点接口：`GET /v1/health`、`POST /v1/info`（协议、能力、模型可用性与
+语言/粒度能力，不加载模型）、`POST /v1/shutdown` 与 `DELETE /v1/requests/{request_id}`；
+错误统一为 `{"error": {"code", "message", "retryable"}}`，配置了 `KARAKARA_NODE_TOKEN` 时
+要求 Bearer token。
 
 HubertFA 需要额外的模型与词典（在 `models/aligner/HubertFA/`，不进仓库）与上游代码
 （submodule `third_party/HubertFA`，首次使用需 `git submodule update --init`）。

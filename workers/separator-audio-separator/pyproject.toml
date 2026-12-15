@@ -7,14 +7,17 @@ dependencies = [
     "audio-separator[cpu]>=0.47",
     # librosa 在部分格式/版本下会退回 audioread，缺它会直接 ImportError
     "audioread>=3.0",
+    "fastapi>=0.135.3",
     "karakara-runtime",
+    "python-multipart>=0.0.20",
+    "uvicorn>=0.35.0",
 ]
 
 [project.scripts]
 karakara-sep-audio-separator = "karakara_sep_audio_separator.__main__:main"
 
 [dependency-groups]
-dev = ["pytest>=8.4.2", "ruff>=0.15.8", "ty>=0.0.80"]
+dev = ["httpx>=0.28", "pytest>=8.4.2", "ruff>=0.15.8", "ty>=0.0.80"]
 
 [tool.uv]
 # 不是 workspace 成员：它的 numpy 诉求（>=2）与 demucs 那个 worker（<2）相反，

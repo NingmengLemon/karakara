@@ -1,4 +1,4 @@
-"""`/align` 的 HTTP 服务：HubertFA 后端。
+"""`/v1/align` 的 HTTP 服务：HubertFA 后端。
 
 契约：单文件返回对象、多文件返回数组、`language` 同时接受名字与短代码。客户端与
 服务端的表单字段漂移由
@@ -9,9 +9,14 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import os
+from typing import Any
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.responses import JSONResponse
+from karakara_runtime.node import PROTOCOL_VERSION, Capability, ErrorCode, error_body
 from pydantic import BaseModel
 
 from karakara_align_hfa.inference import align_one
@@ -21,6 +26,7 @@ from karakara_align_hfa.languages import (
     LANGUAGE_ALIASES,
     LanguageError,
 )
+from karakara_align_hfa.paths import HUBERTFA_ROOT
 
 logger = logging.getLogger("karakara.align_hfa.server")
 
@@ -28,7 +34,48 @@ DEFAULT_HOST = "127.0.0.1"
 #: 固定 8788，避开引擎的 8790 与旧服务端口。
 DEFAULT_PORT = 8788
 
-app = FastAPI(title="HubertFA Aligner Service", version="1.0.0")
+
+_HTTP_SERVER_ERROR = 500
+
+
+def _require_token(request: Request) -> None:
+    token = os.environ.get("KARAKARA_NODE_TOKEN")
+    if token and request.headers.get("authorization") != f"Bearer {token}":
+        raise HTTPException(status_code=401, detail="unauthorized")
+
+
+app = FastAPI(
+    title="HubertFA Aligner Service",
+    version="1.0.0",
+    dependencies=[Depends(_require_token)],
+)
+app.state.node_server = None
+
+
+@app.exception_handler(HTTPException)
+async def _http_exception_handler(
+    _request: Request, exc: HTTPException
+) -> JSONResponse:
+    code = (
+        ErrorCode.INVALID_REQUEST
+        if exc.status_code < _HTTP_SERVER_ERROR
+        else ErrorCode.INTERNAL_ERROR
+    )
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=error_body(code, str(exc.detail)),
+    )
+
+
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(
+    _request: Request, exc: Exception
+) -> JSONResponse:
+    logger.exception("对齐节点未处理异常")
+    return JSONResponse(
+        status_code=500,
+        content=error_body(ErrorCode.INTERNAL_ERROR, f"{type(exc).__name__}: {exc}"),
+    )
 
 
 class AlignedWord(BaseModel):
@@ -53,7 +100,7 @@ def _normalise_list(value: list[str] | str, count: int, field: str) -> list[str]
     return values
 
 
-@app.post("/align", response_model=list[AlignResponse] | AlignResponse)
+@app.post("/v1/align", response_model=list[AlignResponse] | AlignResponse)
 def align(
     audio: list[UploadFile] | UploadFile = File(
         ..., description="音频文件 (wav/mp3/flac/m4a)"
@@ -145,11 +192,54 @@ async def supported_languages() -> list[str]:
 
     返回的是**短代码**，即 ``LANGUAGE_ALIASES`` 的值域。主程序侧的语言能力登记表
     与此处的漂移由 ``packages/karakara-core/tests/test_aligner_backends.py`` 机械检查。
-    这个端点不碰推理，保持 ``async``，不会和 ``/align`` 抢线程池。
+    这个端点不碰推理，保持 ``async``，不会和 ``/v1/align`` 抢线程池。
     """
     return _supported_languages()
 
 
-@app.get("/health")
-async def health() -> dict[str, str]:
-    return {"status": "ok"}
+@app.get("/v1/health")
+async def health() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "capability": str(Capability.ALIGNER),
+        "backend": "hfa",
+        "pid": os.getpid(),
+    }
+
+
+@app.post("/v1/info")
+async def info(request: Request) -> dict[str, Any]:
+    raw = await request.body()
+    if raw:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise HTTPException(status_code=400, detail=f"JSON 不合法: {exc}") from exc
+        if not isinstance(data, dict):
+            raise HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+    model_path = HUBERTFA_ROOT / "model.onnx"
+    missing = [] if model_path.is_file() else ["model.onnx"]
+    return {
+        "protocol": PROTOCOL_VERSION,
+        "capability": str(Capability.ALIGNER),
+        "backend": "hfa",
+        "model_available": not missing,
+        "missing": missing,
+        "languages": _supported_languages(),
+        "granularities": list(JA_GRANULARITIES),
+        "default_granularity": DEFAULT_JA_GRANULARITY,
+    }
+
+
+@app.post("/v1/shutdown")
+async def shutdown(request: Request) -> dict[str, bool]:
+    server = getattr(request.app.state, "node_server", None)
+    if server is not None:
+        server.should_exit = True
+    return {"ok": True}
+
+
+@app.delete("/v1/requests/{request_id}")
+async def cancel_request(request_id: str) -> dict[str, Any]:
+    del request_id
+    return {"ok": True, "cancelled": True}

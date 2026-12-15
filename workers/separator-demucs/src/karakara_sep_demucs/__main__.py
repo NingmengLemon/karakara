@@ -1,7 +1,7 @@
-"""命令行入口：常驻子进程 + stdin/stdout 行分隔 JSON 协议。
+"""命令行入口：HTTP 分离节点。
 
-一般不需要手动运行（父进程 ``SubprocessStemSeparator`` 会用 ``uv --project`` 拉起它）。
-自检与手动调试：
+本地节点由宿主拉起时监听回环地址的临时端口，并向 stdout 写一行启动握手；之后所有
+请求走 HTTP，stdout 不再输出其他内容。自检与手动调试：
 
     uv --project workers/separator-demucs run python -m karakara_sep_demucs --info
 """
@@ -10,17 +10,19 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
 from karakara_runtime.logging import add_log_file_argument, setup_worker_logging
-from karakara_runtime.protocol import separator_handler, serve
+from karakara_runtime.node import Capability
 
 from karakara_sep_demucs.backend import (
     DEFAULT_MODEL,
     DEFAULT_MODEL_DIR,
     DemucsBackend,
 )
+from karakara_sep_demucs.server import create_app, run_node
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -44,6 +46,22 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="只打印后端信息后退出（自检用，不需要父进程）",
     )
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="监听地址（本地节点默认只监听回环）",
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="监听端口；0 表示自动分配并在启动握手里报告",
+    )
+    parser.add_argument(
+        "--token",
+        default=None,
+        help="节点 Bearer token；缺省读 KARAKARA_NODE_TOKEN",
+    )
     parser.add_argument("--verbose", "-v", action="store_true", help="调试日志")
     add_log_file_argument(parser)
     return parser
@@ -62,11 +80,20 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.info:
         payload = backend.info(str(model_dir) if model_dir else None)
-        # 自检走 stdout 是给人看的，这里不用协议格式
+        # 自检走 stdout 是给人看的，不启动节点
         sys.stdout.write(json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
         return 0
 
-    return serve(separator_handler(backend), label="demucs separator worker")
+    token = args.token or os.environ.get("KARAKARA_NODE_TOKEN")
+    app = create_app(backend, token=token)
+    return run_node(
+        app,
+        capability=Capability.SEPARATOR,
+        backend=backend.name,
+        host=args.host,
+        port=args.port,
+        label="demucs separator node",
+    )
 
 
 if __name__ == "__main__":

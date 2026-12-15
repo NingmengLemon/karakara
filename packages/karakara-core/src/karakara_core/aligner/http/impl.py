@@ -25,7 +25,7 @@ class AlignerProtocolError(RuntimeError):
 
 
 def extract_words(response: Any) -> list[AlignedWordPayload]:
-    """从 ``/align`` 的响应里取出词列表。
+    """从 ``/v1/align`` 的响应里取出词列表。
 
     契约是「单个文件 → 对象，多个文件 → 数组」。这里同时容忍「长度为 1 的数组」
     ——旧版服务端用联合类型签名时对单文件也会返回数组。这一点必须显式处理而不是
@@ -54,7 +54,7 @@ def extract_words(response: Any) -> list[AlignedWordPayload]:
 
 
 class HttpAligner(AbstractAligner):
-    """通过 HTTP `/align` 契约访问对齐服务的适配器。
+    """通过 HTTP `/v1/align` 契约访问对齐服务的适配器。
 
     HFA 与其它同契约服务都由 ``karakara --aligner-backend`` /
     ``--aligner-url`` 决定连哪个地址。

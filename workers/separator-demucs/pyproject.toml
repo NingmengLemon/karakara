@@ -6,18 +6,21 @@ requires-python = "==3.12.*"
 dependencies = [
     "av>=15.1.0",
     "demucs @ git+https://github.com/adefossez/demucs@eeac1d15891af95b1288d2884b95baa3e5baa96c",
+    "fastapi>=0.135.3",
     # 与主程序共用协议与日志配置。它只有标准库，塞进这个 2.7GB 的环境几乎免费。
     "karakara-runtime",
     "numpy<2",
+    "python-multipart>=0.0.20",
     "soundfile>=0.13.1",
     "torch>=2.9.0",
+    "uvicorn>=0.35.0",
 ]
 
 [project.scripts]
 karakara-sep-demucs = "karakara_sep_demucs.__main__:main"
 
 [dependency-groups]
-dev = ["pytest>=8.4.2", "ruff>=0.15.8", "ty>=0.0.80"]
+dev = ["httpx>=0.28", "pytest>=8.4.2", "ruff>=0.15.8", "ty>=0.0.80"]
 
 [tool.uv]
 # 不是 workspace 成员：它要自己的 .venv（torch 不该进根环境，numpy 的版本诉求还与

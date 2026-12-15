@@ -1,7 +1,7 @@
 """Demucs 分离后端：把混音里的人声轨取出来。
 
 这个模块只管「怎么分离」，不管协议与命令行：请求的解析、计时、错误兜底在
-`karakara_runtime.protocol` 里（两个分离后端共用），命令行在 :mod:`karakara_sep_demucs.__main__`。
+:mod:`karakara_sep_demucs.server` 里，命令行在 :mod:`karakara_sep_demucs.__main__`。
 
 约定
 ----

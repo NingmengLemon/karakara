@@ -141,7 +141,7 @@ engine 是独立工程；测试跟着包/工程走：
 |---|---|
 | `packages/karakara-core/` | 纯后端（导入名 `karakara_core`）：流水线、服务、报告、后端客户端 |
 | `packages/karakara-cli/` | CLI（导入名 `karakara_cli`，命令名 `karakara`）：参数、批处理、交互模式 |
-| `packages/karakara-runtime/` | 核心与 worker 共用的底座：仓库定位、日志配置、行协议 |
+| `packages/karakara-runtime/` | 核心与 worker 共用的底座：仓库定位、日志配置、节点协议数据 |
 | `app/` | PySide6 打轴 app 骨架（`uv run karakara-app`） |
 | `packages/karakara-engine/` | 无状态 align job HTTP 后端（`uv --project packages/karakara-engine run karakara-engine`） |
 | `workers/*/` | 三个重依赖的 worker / 服务，**各自一个 uv project**（自己的 lock 与 `.venv`） |

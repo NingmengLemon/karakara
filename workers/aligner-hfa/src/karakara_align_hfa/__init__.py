@@ -10,7 +10,7 @@ numpy<2 这一套不该进根环境。父进程（或人）用
 * :mod:`karakara_align_hfa.languages` —— G2P（纯函数，最该测的那部分）
 * :mod:`karakara_align_hfa.units` —— TextGrid → 行文本的单元
 * :mod:`karakara_align_hfa.inference` —— 模型加载与单片段推理
-* :mod:`karakara_align_hfa.server` —— `/align` 的 HTTP 服务
+* :mod:`karakara_align_hfa.server` —— `/v1/align` 的 HTTP 服务
 * :mod:`karakara_align_hfa.paths` —— 模型与上游代码在仓库里的位置
 """
 

@@ -1,4 +1,4 @@
-"""对齐服务 `/align` 的轻量 HTTP 客户端。
+"""对齐服务 `/v1/align` 的轻量 HTTP 客户端。
 
 服务端契约是「单个文件返回对象，多个文件返回数组」，语言字段同时接受
 ``Chinese`` 这类名字与 ``zh`` 这类短代码。这个客户端只认地址与响应形状，不绑定
@@ -11,6 +11,7 @@ import io
 import logging
 from os import PathLike
 from pathlib import Path
+from typing import Any
 
 import requests
 from typing_extensions import TypedDict
@@ -61,13 +62,13 @@ class HttpAlignerClient:
         """关闭底层 HTTP 会话并释放连接池。"""
         self.session.close()
 
-    def health(self, timeout: float | None = None) -> dict[str, str]:
+    def health(self, timeout: float | None = None) -> dict[str, Any]:
         """健康检查。
 
         :return: 服务器返回的 JSON（例如 {"status": "ok"}）
         :raises: requests.HTTPError
         """
-        url = f"{self.base_url}/health"
+        url = f"{self.base_url}/v1/health"
         resp = self.session.get(
             url, timeout=(self.timeout if timeout is None else timeout)
         )
@@ -90,7 +91,7 @@ class HttpAlignerClient:
         :return: AlignResponse
         :raises: requests.HTTPError
         """
-        url = f"{self.base_url}/align"
+        url = f"{self.base_url}/v1/align"
         with open(str(audio_path), "rb") as file:
             files = {"audio": (Path(audio_path).name, file)}
             data: dict[str, str] = {"text": text, "language": language}
@@ -124,7 +125,7 @@ class HttpAlignerClient:
         :return: AlignResponse
         :raises: requests.HTTPError
         """
-        url = f"{self.base_url}/align"
+        url = f"{self.base_url}/v1/align"
         bio = io.BytesIO(audio_bytes)
         files = {"audio": (filename, bio)}
         data: dict[str, str] = {"text": text, "language": language}

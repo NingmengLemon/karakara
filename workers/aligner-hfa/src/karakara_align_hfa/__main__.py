@@ -40,7 +40,11 @@ def main(argv: list[str] | None = None) -> int:
             logger.error("预加载模型失败：%s", detail)
             return 1
     logger.info("serving on http://%s:%d", args.host, args.port)
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    server = uvicorn.Server(
+        uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
+    )
+    app.state.node_server = server
+    server.run()
     return 0
 
 

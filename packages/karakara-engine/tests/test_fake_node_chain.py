@@ -22,7 +22,7 @@ from karakara_engine.config import Settings
 
 ROOT = Path(__file__).resolve().parents[3]
 FAKE_NODE = ROOT / "tests" / "support" / "fake_http_node.py"
-FAKE_SEPARATOR = ROOT / "tests" / "support" / "fake_stdio_worker.py"
+FAKE_SEPARATOR = ROOT / "tests" / "support" / "fake_separator_node.py"
 
 
 @contextmanager

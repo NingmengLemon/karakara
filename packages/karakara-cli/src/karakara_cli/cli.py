@@ -121,7 +121,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_ALIGNER_BACKEND,
         help=(
             f"对齐后端（默认: {DEFAULT_ALIGNER_BACKEND}）。各后端是独立服务、共用同一套 "
-            f"/align 契约：{_describe(b.description for b in ALIGNER_BACKENDS.values())}"
+            f"/v1/align 契约：{_describe(b.description for b in ALIGNER_BACKENDS.values())}"
         ),
     )
     parser.add_argument(

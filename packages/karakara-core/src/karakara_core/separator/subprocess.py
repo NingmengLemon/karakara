@@ -1,123 +1,87 @@
+"""通过本地 HTTP 分离节点执行音轨分离的客户端。
+
+本地节点由 :class:`SubprocessStemSeparator` 拉起，stdout 只用来读一行启动握手；
+之后的请求、产物下载与取消都走 HTTP。节点进程的生命周期由本类负责（HTTP
+shutdown，超时后强停）。
+"""
+
 from __future__ import annotations
 
 import atexit
 import json
+import logging
 import os
+import secrets
 import shutil
 import subprocess
 import threading
+import uuid
 from collections.abc import Mapping, Sequence
-from logging import getLogger
 from pathlib import Path
 from queue import Empty, Queue
 from typing import Any
 
+import requests
 from karakara_runtime.logging import worker_env
+from karakara_runtime.node import Handshake, parse_error_body
 from karakara_runtime.paths import uv_project_command
 
 from karakara_core.separator.abc import AbstractStemSeparator, StemSeparationError
 
-logger = getLogger(__name__)
+logger = logging.getLogger(__name__)
 
-#: worker 在 argv 与协议中都使用 UTF-8；Windows 上必须显式指定，否则默认走
+#: worker 在 argv 与 HTTP 中都使用 UTF-8；Windows 上必须显式指定，否则默认走
 #: locale 编码（GBK/CP932），中文路径与日志都会出问题。
 _ENCODING = "utf-8"
 
-#: 优雅退出（发送 shutdown 后）等待 worker 结束的秒数。
+#: 优雅退出（请求 shutdown 后）等待节点结束的秒数。
 _SHUTDOWN_TIMEOUT_S = 10.0
 
-#: 启动 worker 时允许的最大等待秒数（仅用于校验进程是否立刻退出）。
-_STARTUP_GRACE_S = 0.5
+#: 启动握手的默认等待上限（秒）；请求超时值显式给出时优先使用它。
+_HANDSHAKE_TIMEOUT_S = 120.0
 
-#: 单次分离请求的默认超时（秒）。默认**有限**是刻意的：worker 卡住（显存异常、
-#: 后端死锁）时，宁可报一个可读的超时错误，也不要让批处理永久挂住。
-#: 取值要留足首次运行的时间——第一次会由 uv 准备 worker 环境并加载模型。
+#: 单次分离请求的默认超时（秒）。
 DEFAULT_REQUEST_TIMEOUT_S = 900.0
 
 #: 没给命令时用的默认 worker（与登记表的默认后端一致）。
-#: 正常路径是 `karakara_core.backends.build_separator` 显式给出命令；这里只是兜底，
-#: 免得直接 `SubprocessStemSeparator()` 的调用方（测试、脚本）拿到一个空命令。
 DEFAULT_WORKER_PROJECT = "workers/separator-demucs"
 DEFAULT_WORKER_MODULE = "karakara_sep_demucs"
 
+_REQUEST_ID_HEADER = "X-Karakara-Request-Id"
+_HTTP_ERROR_STATUS = 400
+
 
 def _default_command() -> list[str]:
-    """构造默认的 worker 启动命令。
-
-    worker 是**独立的 uv project**（自带 lock 与 `.venv`，里面有 torch/demucs），
-    因此主环境的依赖里不需要出现它们。命名与实现见
-    :func:`karakara_runtime.paths.uv_project_command`。
-    """
+    """构造默认的 worker 启动命令。"""
     return uv_project_command(DEFAULT_WORKER_PROJECT, DEFAULT_WORKER_MODULE)
 
 
-class _WorkerProtocolError(StemSeparationError):
-    """worker 违反了行协议（输出非法 JSON 或使用了非法结构）。"""
+def _read_handshake_line(stream: Any, timeout: float) -> str | None:
+    """在读线程里等一行启动握手，避免阻塞主线程拿不到超时。"""
+    lines: Queue[str | None] = Queue(maxsize=1)
 
-
-class _WorkerReader(threading.Thread):
-    """把 worker stdout 的每一行塞进队列，并负责识别 EOF。
-
-    用独立线程而不是直接阻塞 ``readline()``，是为了让请求可以有超时，并且在
-    worker 被 OOM killer 之类干掉时能立刻拿到"流已结束"而不是永久挂住。
-    """
-
-    _EOF = object()
-
-    def __init__(self, stream: Any) -> None:
-        super().__init__(name="separator-worker-reader", daemon=True)
-        self._stream = stream
-        self._lines: Queue[Any] = Queue()
-        # 注意不要命名为 ``_started``：那是 ``threading.Thread`` 自己用的内部
-        # Event，遮蔽它会让 ``start()`` 直接崩掉。
-        self._started_once = False
-
-    def run(self) -> None:
+    def _read() -> None:
         try:
-            for line in self._stream:
-                self._lines.put(line)
-        except Exception as exc:  # noqa: BLE001 - 读线程绝不能把异常抛给解释器
-            logger.debug(f"worker stdout reader stopped: {exc}")
-        finally:
-            self._lines.put(self._EOF)
+            text = stream.readline()
+            lines.put(text if text else None)
+        except Exception as exc:  # noqa: BLE001 - 读线程不能把异常抛给解释器
+            logger.debug(f"读取 worker 启动握手失败: {exc}")
+            lines.put(None)
 
-    def start_once(self) -> None:
-        if not self._started_once:
-            self.start()
-            self._started_once = True
-
-    def read_line(self, timeout: float | None) -> str | None:
-        """读取一行；返回 ``None`` 表示 worker 的 stdout 已关闭。"""
-        self.start_once()
-        try:
-            item = self._lines.get(timeout=timeout)
-        except Empty:
-            raise TimeoutError("等待分离 worker 响应超时") from None
-        if item is self._EOF:
-            # 放回哨兵，后续读取仍然立刻得知 EOF
-            self._lines.put(self._EOF)
-            return None
-        return str(item)
+    threading.Thread(
+        target=_read, name="separator-worker-handshake", daemon=True
+    ).start()
+    try:
+        return lines.get(timeout=timeout)
+    except Empty:
+        raise TimeoutError("等待分离 worker 启动握手超时") from None
 
 
 class SubprocessStemSeparator(AbstractStemSeparator):
-    """通过在独立进程中运行 worker 脚本来分离音轨。
+    """本地 HTTP 分离节点的拉起点与客户端。
 
-    为什么必须另起进程，而不是 ``import demucs``：
-
-    * Demucs 依赖 PyTorch，而 CUDA 版 PyTorch 单独就占约 2.7GB（本项目实测占
-      虚拟环境总大小的 77%）。走子进程后主环境的依赖里不再需要 torch/demucs，
-      整个环境可以降到百兆级，也不再强制要求 GPU。
-    * 分离依赖与主程序依赖的版本诉求会打架（例如 numpy 大版本），进程隔离后
-      两边各用各的，互不影响。
-    * 主进程不再初始化 CUDA 上下文，批量处理时显存/内存都更干净。
-
-    模型在 worker 内**加载一次并复用**：进程按需启动、跑完整批任务、最后优雅
-    退出。刻意不做"每首歌 popen 一次"——实测每次冷启动约 2.6 秒（主要是
-    ``import torch``），几十首的批量就会白白多花一两分钟。
-
-    协议：stdin/stdout 走行分隔 JSON，stderr 直接继承给父进程（worker 的日志与
-    Demucs 进度条都从这里透出）。
+    构造时不启动进程；首次请求或 ``info()`` 时拉起节点、读取启动握手，再把音频上传
+    到节点、下载产物到本地 ``dest_dir``。
     """
 
     def __init__(
@@ -133,15 +97,14 @@ class SubprocessStemSeparator(AbstractStemSeparator):
     ) -> None:
         """
         Args:
-            command: worker 启动命令。``None`` 时退回登记表里那个后端自己的
-                uv project（``uv --project <目录> run python -m <模块>``）；自定义
-                命令必须由调用方显式传入，不读取环境变量。
-            model: 传给 worker 的模型名；``None`` 用 worker 自身默认值。
-            device: 传给 worker 的设备；``None`` 用 worker 自身默认值。
-            model_dir: 模型仓库目录；``None`` 用 worker 自身默认值。
-            stems: 默认只保留这些音轨。``None`` 表示 worker 自行决定。
-            request_timeout: 单次分离请求的超时秒数；``None`` 表示不超时
-                （默认 :data:`DEFAULT_REQUEST_TIMEOUT_S`）。
+            command: worker 启动命令。``None`` 时退回登记表里默认后端自己的 uv
+                project；自定义命令必须由调用方显式传入，不读取环境变量。
+            model: 传给节点的模型名；``None`` 用节点自身默认值。
+            device: 传给节点的设备；``None`` 用节点自身默认值。
+            model_dir: 模型仓库目录；``None`` 用节点自身默认值。
+            stems: 默认只保留这些音轨；``None`` 表示节点自行决定。
+            request_timeout: 单次分离请求与启动握手的超时秒数；``None`` 表示不超时
+                （启动握手另有 120 秒上限）。
             extra_env: 追加到 worker 环境变量上的额外项。
         """
         if command is not None:
@@ -157,8 +120,9 @@ class SubprocessStemSeparator(AbstractStemSeparator):
         self._extra_env = dict(extra_env or {})
 
         self._process: subprocess.Popen[str] | None = None
-        self._reader: _WorkerReader | None = None
-        self._next_id = 0
+        self._session: requests.Session | None = None
+        self._base_url: str | None = None
+        self._token: str | None = None
         self._lock = threading.Lock()
         self._closed = False
         atexit.register(self.close)
@@ -179,20 +143,18 @@ class SubprocessStemSeparator(AbstractStemSeparator):
             )
 
         env = os.environ.copy()
-        # 把本进程的日志设置垫在下面，让 `--log-level` / `--log-file` 覆盖到 worker，
-        # 否则 `-v` 只让父进程变啰嗦，worker 那边还是 INFO，排查到一半会断掉。
-        # 显式的 extra_env 优先，最后写。
         env.update(worker_env())
         env.update(self._extra_env)
         env.setdefault("PYTHONIOENCODING", _ENCODING)
         env.setdefault("PYTHONUTF8", "1")
+        token = secrets.token_hex(32)
+        env["KARAKARA_NODE_TOKEN"] = token
 
-        logger.info(f"starting separator worker: {' '.join(self._command)}")
+        logger.info(f"starting separator node: {' '.join(self._command)}")
         try:
-            # stderr 继承给父进程：worker 的日志与 Demucs 进度条直接可见
             process = subprocess.Popen(
                 self._command,
-                stdin=subprocess.PIPE,
+                stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=None,
                 text=True,
@@ -205,7 +167,53 @@ class SubprocessStemSeparator(AbstractStemSeparator):
 
         assert process.stdout is not None
         self._process = process
-        self._reader = _WorkerReader(process.stdout)
+        self._token = token
+        timeout = (
+            self._request_timeout
+            if self._request_timeout is not None
+            else _HANDSHAKE_TIMEOUT_S
+        )
+        try:
+            line = _read_handshake_line(process.stdout, timeout)
+        except TimeoutError as exc:
+            code = self._reap_process(process)
+            self._kill_process()
+            raise StemSeparationError(
+                f"{exc}（returncode={code}），启动命令: {' '.join(self._command)}"
+            ) from None
+        if line is None:
+            code = self._reap_process(process)
+            self._kill_process()
+            raise StemSeparationError(
+                f"分离 worker 提前退出（returncode={code}），未返回启动握手。"
+                f"启动命令: {' '.join(self._command)}；当前工作目录: {Path.cwd()}。"
+                f"worker 自己的报错就在上面它继承的 stderr 里"
+            )
+        try:
+            handshake = Handshake.from_dict(json.loads(line))
+        except (json.JSONDecodeError, ValueError) as exc:
+            self._kill_process()
+            raise StemSeparationError(
+                f"worker 启动握手无效: {exc}；收到 {line.strip()[:200]!r}"
+            ) from exc
+        if handshake.capability != "separator":
+            self._kill_process()
+            raise StemSeparationError(
+                f"worker 能力不匹配: 期望 separator，收到 {handshake.capability}"
+            )
+        self._base_url = f"http://127.0.0.1:{handshake.port}"
+        self._session = requests.Session()
+        try:
+            process.stdout.close()
+        except OSError:
+            pass
+
+    @staticmethod
+    def _reap_process(process: subprocess.Popen[str]) -> int | None:
+        try:
+            return process.wait(timeout=_SHUTDOWN_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            return process.poll()
 
     def _ensure_started(self) -> None:
         if self._closed:
@@ -226,144 +234,210 @@ class SubprocessStemSeparator(AbstractStemSeparator):
         return process is None or process.poll() is None
 
     def close(self) -> None:
-        """请求 worker 优雅退出；必要时强制终止。可重复调用。"""
-        process, self._process = self._process, None
-        reader, self._reader = self._reader, None
-        self._closed = True
-        if process is None:
-            return
-
-        try:
-            if process.poll() is None and process.stdin is not None:
-                self._next_id += 1
-                try:
-                    process.stdin.write(
-                        json.dumps({"id": self._next_id, "cmd": "shutdown"}) + "\n"
-                    )
-                    process.stdin.flush()
-                except (BrokenPipeError, ValueError, OSError):
-                    pass
-            # 关闭 stdin 让 worker 在 EOF 时也能自行退出（含 uv 这一层）
-            if process.stdin is not None:
-                try:
-                    process.stdin.close()
-                except OSError:
-                    pass
+        """请求节点优雅退出；必要时强制终止。可重复调用。"""
+        with self._lock:
+            process, self._process = self._process, None
+            session, self._session = self._session, None
+            base_url, self._base_url = self._base_url, None
+            token, self._token = self._token, None
+            self._closed = True
+            if process is None:
+                if session is not None:
+                    session.close()
+                return
             try:
-                process.wait(timeout=_SHUTDOWN_TIMEOUT_S)
-            except subprocess.TimeoutExpired:
-                logger.warning("separator worker 未在超时内退出，强制终止")
-                process.terminate()
+                if process.poll() is None and session is not None and base_url:
+                    try:
+                        session.post(
+                            f"{base_url}/v1/shutdown",
+                            headers=self._auth_headers(token),
+                            timeout=2.0,
+                        )
+                    except requests.RequestException:
+                        pass
                 try:
                     process.wait(timeout=_SHUTDOWN_TIMEOUT_S)
                 except subprocess.TimeoutExpired:
-                    process.kill()
-        finally:
-            for stream in (process.stdout,):
-                if stream is not None:
+                    logger.warning("separator node 未在超时内退出，强制终止")
+                    process.terminate()
                     try:
-                        stream.close()
+                        process.wait(timeout=_SHUTDOWN_TIMEOUT_S)
+                    except subprocess.TimeoutExpired:
+                        process.kill()
+                        process.wait(timeout=_SHUTDOWN_TIMEOUT_S)
+            finally:
+                if process.stdout is not None:
+                    try:
+                        process.stdout.close()
                     except OSError:
                         pass
-            if reader is not None:
-                reader.start_once()
-
-    # ---------- 协议 ----------
-
-    def _reap(self) -> int | None:
-        """等 worker 结束并返回真实退出码；超时则退回 ``poll()`` 的结果。"""
-        process = self._process
-        if process is None:
-            return None
-        try:
-            return process.wait(timeout=_SHUTDOWN_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            return process.poll()
+                if session is not None:
+                    session.close()
 
     def _kill_process(self) -> None:
-        """超时后丢弃卡住的 worker；下一次请求会重新拉起。"""
+        """丢弃当前节点；下一次请求会重新拉起。"""
         process, self._process = self._process, None
-        self._reader = None
+        session, self._session = self._session, None
+        self._base_url = None
+        self._token = None
+        if session is not None:
+            session.close()
         if process is None:
             return
         try:
-            process.kill()
+            if process.poll() is None:
+                process.kill()
         except OSError:
             pass
         try:
             process.wait(timeout=_SHUTDOWN_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             pass
-        for stream in (process.stdin, process.stdout):
-            if stream is not None:
-                try:
-                    stream.close()
-                except OSError:
-                    pass
-
-    def _request(
-        self, payload: dict[str, Any], timeout: float | None
-    ) -> dict[str, Any]:
-        assert self._process is not None
-        assert self._process.stdin is not None
-        assert self._reader is not None
-
-        self._next_id += 1
-        request_id = self._next_id
-        payload = {"id": request_id, **payload}
-
-        try:
-            self._process.stdin.write(json.dumps(payload, ensure_ascii=False) + "\n")
-            self._process.stdin.flush()
-        except (BrokenPipeError, ValueError, OSError) as exc:
-            raise StemSeparationError(f"向分离 worker 发送请求失败: {exc}") from exc
-
-        while True:
+        if process.stdout is not None:
             try:
-                line = self._reader.read_line(timeout)
-            except TimeoutError as exc:
-                self._kill_process()
-                raise StemSeparationError(str(exc)) from exc
-            if line is None:
-                # stdout 已关闭：把进程 reap 掉才能拿到真实退出码。不等的话
-                # poll() 往往还返回 None，报错信息会变成没用的 "returncode=None"。
-                code = self._reap()
+                process.stdout.close()
+            except OSError:
+                pass
+
+    # ---------- HTTP ----------
+
+    @staticmethod
+    def _auth_headers(token: str | None) -> dict[str, str]:
+        return {"Authorization": f"Bearer {token}"} if token else {}
+
+    def _request_headers(self, request_id: str | None = None) -> dict[str, str]:
+        headers = self._auth_headers(self._token)
+        if request_id is not None:
+            headers[_REQUEST_ID_HEADER] = request_id
+        return headers
+
+    def _request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        data: dict[str, str] | None = None,
+        files: dict[str, Any] | None = None,
+        request_id: str | None = None,
+        timeout: float | None = None,
+    ) -> dict[str, Any]:
+        assert self._session is not None
+        assert self._base_url is not None
+        call_timeout = self._request_timeout if timeout is None else timeout
+        try:
+            response = self._session.request(
+                method,
+                f"{self._base_url}{path}",
+                headers=self._request_headers(request_id),
+                json=json_body,
+                data=data,
+                files=files,
+                timeout=call_timeout,
+            )
+        except requests.Timeout as exc:
+            self._kill_process()
+            raise StemSeparationError("等待分离 worker 响应超时") from exc
+        except requests.ConnectionError as exc:
+            process = self._process
+            code = self._reap_process(process) if process is not None else None
+            self._kill_process()
+            if code is not None:
                 raise StemSeparationError(
                     f"分离 worker 提前退出（returncode={code}），未返回结果。"
                     f"启动命令: {' '.join(self._command)}；"
                     f"当前工作目录: {Path.cwd()}。"
                     f"worker 自己的报错就在上面它继承的 stderr 里"
-                    f"（脚本路径不存在、依赖没装好、显存不足都会走到这里）"
-                )
-            line = line.strip()
-            if not line:
-                continue
+                ) from exc
+            raise StemSeparationError(f"无法连接分离 worker: {exc}") from exc
+        except requests.RequestException as exc:
+            raise StemSeparationError(f"分离 worker 请求失败: {exc}") from exc
+
+        if response.status_code >= _HTTP_ERROR_STATUS:
             try:
-                response = json.loads(line)
-            except json.JSONDecodeError as exc:
-                # 以 "{" 开头却不是合法 JSON：协议真的坏了，直接报错。
-                # 其它情况更可能是第三方库往 stdout 漏了一行日志，跳过并告警即可
-                # ——如果它其实是本该来的响应，后面的 EOF 检测会报"worker 提前退出"。
-                if line.startswith("{"):
-                    raise _WorkerProtocolError(
-                        f"worker 输出的 JSON 无法解析: {line[:200]!r}"
-                    ) from exc
-                logger.warning(f"忽略 worker stdout 上的非协议输出: {line[:200]!r}")
-                continue
-            if not isinstance(response, dict):
-                logger.warning(f"忽略 worker stdout 上的非对象 JSON: {line[:200]!r}")
-                continue
-            if response.get("id") != request_id:
-                logger.warning(
-                    f"忽略 id 不匹配的 worker 响应: "
-                    f"expected={request_id}, got={response.get('id')!r}"
-                )
-                continue
-            if not response.get("ok", False):
+                parsed = parse_error_body(response.json())
+            except ValueError:
+                parsed = None
+            if parsed is not None:
+                code, message, retryable = parsed
+                retry = "可重试" if retryable else "不可重试"
                 raise StemSeparationError(
-                    f"worker 分离失败: {response.get('error', 'unknown error')}"
+                    f"worker 分离失败: [{code}] {message}（{retry}）"
                 )
-            return response
+            text = response.text.strip()[:500]
+            raise StemSeparationError(
+                f"worker 返回 HTTP {response.status_code}: {text}"
+            )
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise StemSeparationError(f"worker 返回了非 JSON 响应: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise StemSeparationError("worker 响应必须是 JSON 对象")
+        return payload
+
+    def _download_artifact(
+        self,
+        *,
+        request_id: str,
+        name: str,
+        dest_dir: Path,
+        meta: dict[str, Any],
+    ) -> Path:
+        assert self._session is not None
+        assert self._base_url is not None
+        filename = Path(str(meta.get("filename") or name)).name
+        if not filename:
+            raise StemSeparationError(f"artifact {name!r} 缺少文件名")
+        url = f"{self._base_url}/v1/requests/{request_id}/artifacts/{name}"
+        try:
+            with self._session.get(
+                url,
+                headers=self._request_headers(),
+                stream=True,
+                timeout=self._request_timeout,
+            ) as response:
+                if response.status_code >= _HTTP_ERROR_STATUS:
+                    try:
+                        parsed = parse_error_body(response.json())
+                    except ValueError:
+                        parsed = None
+                    if parsed is not None:
+                        code, message, _ = parsed
+                        raise StemSeparationError(
+                            f"下载 artifact 失败: [{code}] {message}"
+                        )
+                    raise StemSeparationError(
+                        f"下载 artifact 失败: HTTP {response.status_code}"
+                    )
+                target = dest_dir / filename
+                with target.open("wb") as sink:
+                    for chunk in response.iter_content(chunk_size=1024 * 1024):
+                        if chunk:
+                            sink.write(chunk)
+        except requests.RequestException as exc:
+            raise StemSeparationError(f"下载 artifact 失败: {exc}") from exc
+        expected = meta.get("size")
+        if expected is not None and target.stat().st_size != expected:
+            raise StemSeparationError(
+                f"artifact {name!r} 大小不符: 期望 {expected}，"
+                f"实际 {target.stat().st_size}"
+            )
+        return target
+
+    def _release_request(self, request_id: str) -> None:
+        session = self._session
+        base_url = self._base_url
+        if session is None or base_url is None:
+            return
+        try:
+            session.delete(
+                f"{base_url}/v1/requests/{request_id}",
+                headers=self._request_headers(),
+                timeout=2.0,
+            )
+        except requests.RequestException:
+            pass
 
     # ---------- 公共 API ----------
 
@@ -379,56 +453,76 @@ class SubprocessStemSeparator(AbstractStemSeparator):
             raise StemSeparationError(f"源音频不存在: {audio}")
         dest = Path(dest_dir).resolve()
         dest.mkdir(parents=True, exist_ok=True)
-
         requested = list(stems) if stems is not None else self._stems
 
         with self._lock:
             self._ensure_started()
-            payload: dict[str, Any] = {
-                "cmd": "separate",
-                "audio": str(audio),
-                "dest_dir": str(dest),
-            }
+            request_id = uuid.uuid4().hex
+            data: dict[str, str] = {}
+            if self._model is not None:
+                data["model"] = self._model
+            if self._device is not None:
+                data["device"] = self._device
+            if self._model_dir is not None:
+                data["model_dir"] = self._model_dir
+            if requested is not None:
+                data["stems"] = json.dumps(requested, ensure_ascii=False)
+            node_request_id = request_id
+            try:
+                with audio.open("rb") as handle:
+                    response = self._request_json(
+                        "POST",
+                        "/v1/separate",
+                        data=data,
+                        files={"audio": (audio.name, handle)},
+                        request_id=request_id,
+                    )
+                returned_id = response.get("request_id") or request_id
+                if not isinstance(returned_id, str):
+                    raise StemSeparationError("worker 返回的 request_id 不合法")
+                node_request_id = returned_id
+                raw_stems = response.get("stems")
+                if not isinstance(raw_stems, dict) or not raw_stems:
+                    raise StemSeparationError(f"worker 未返回任何音轨: {response!r}")
+                resolved: dict[str, Path] = {}
+                for name, meta in raw_stems.items():
+                    if not isinstance(meta, dict):
+                        raise StemSeparationError(
+                            f"worker 返回的音轨描述不合法: {name!r}"
+                        )
+                    resolved[str(name)] = self._download_artifact(
+                        request_id=node_request_id,
+                        name=str(name),
+                        dest_dir=dest,
+                        meta=meta,
+                    )
+                if self.VOCAL_STEM_NAME not in resolved:
+                    raise StemSeparationError(
+                        f"worker 结果缺少 {self.VOCAL_STEM_NAME!r} 音轨，"
+                        f"实际得到: {sorted(resolved)}"
+                    )
+                elapsed = response.get("elapsed_s")
+                logger.info(
+                    f"separated {audio.name} -> {sorted(resolved)}"
+                    + (
+                        f" in {elapsed:.1f}s"
+                        if isinstance(elapsed, (int, float))
+                        else ""
+                    )
+                )
+                return resolved
+            finally:
+                self._release_request(node_request_id)
+
+    def info(self) -> dict[str, Any]:
+        """询问节点的后端信息（后端名、可用模型、设备等）。"""
+        with self._lock:
+            self._ensure_started()
+            payload: dict[str, Any] = {}
             if self._model is not None:
                 payload["model"] = self._model
             if self._device is not None:
                 payload["device"] = self._device
             if self._model_dir is not None:
                 payload["model_dir"] = self._model_dir
-            if requested is not None:
-                payload["stems"] = requested
-
-            response = self._request(payload, self._request_timeout)
-
-        raw_stems = response.get("stems")
-        if not isinstance(raw_stems, dict) or not raw_stems:
-            raise _WorkerProtocolError(f"worker 未返回任何音轨: {response!r}")
-
-        resolved: dict[str, Path] = {}
-        for name, value in raw_stems.items():
-            path = Path(str(value))
-            if not path.is_file():
-                raise _WorkerProtocolError(
-                    f"worker 声称已写出音轨 {name!r}，但文件不存在: {path}"
-                )
-            resolved[str(name)] = path
-
-        if self.VOCAL_STEM_NAME not in resolved:
-            raise StemSeparationError(
-                f"worker 结果缺少 {self.VOCAL_STEM_NAME!r} 音轨，"
-                f"实际得到: {sorted(resolved)}"
-            )
-
-        elapsed = response.get("elapsed_s")
-        logger.info(
-            f"separated {audio.name} -> {sorted(resolved)}"
-            + (f" in {elapsed:.1f}s" if isinstance(elapsed, (int, float)) else "")
-        )
-        return resolved
-
-    def info(self) -> dict[str, Any]:
-        """询问 worker 的后端信息（后端名、可用模型、设备等）。"""
-        with self._lock:
-            self._ensure_started()
-            response = self._request({"cmd": "info"}, self._request_timeout)
-        return response
+            return self._request_json("POST", "/v1/info", json_body=payload)

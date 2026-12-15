@@ -4,7 +4,7 @@
 
 * :mod:`karakara_runtime.paths` —— 仓库内文件定位（worker 目录、模型目录、配置文件）
 * :mod:`karakara_runtime.logging` —— 诊断日志配置（主进程与 worker 共用同一套格式）
-* :mod:`karakara_runtime.protocol` —— 分离 worker 的行分隔 JSON 协议服务端
+* :mod:`karakara_runtime.node` —— 计算节点的公共协议常量、错误信封与启动握手
 
 为什么单独一个包：worker 跑在自己的环境里（torch / onnxruntime），装不下整个
 核心栈（`karakara-core` + `karakara-cli`；它的 numpy 版本诉求与分离侧相反），但它们确实
@@ -14,4 +14,4 @@
 
 from __future__ import annotations
 
-__all__ = ["logging", "paths", "protocol"]
+__all__ = ["logging", "node", "paths"]
