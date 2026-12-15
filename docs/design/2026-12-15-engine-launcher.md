@@ -96,7 +96,7 @@ engine 绑定端口就绪后，以「写同目录临时文件 + `os.replace`」�
 1. `GET /v1/health` 返回 200 且 `status == "ok"`；
 2. `GET /v1/engine_manifest` 返回 200 且 `name == "karakara-engine"`。
 
-只有两步都通过才视为合法的 karakara-engine 实例；若端口上跑着其他软件，视为端口冲突而不是可用 engine。对于启动器自己拉起的 owned 进程，启动握手 JSON 额外校验 `handshake.pid == process.pid`。
+只有两步都通过才视为合法的 karakara-engine 实例；若端口上跑着其他软件，视为端口冲突而不是可用 engine。对于启动器自己拉起的 owned 进程，启动握手 JSON 额外校验 `name == "karakara-engine"`、正整数 `pid` 与非空 `url`（Windows 上 uv venv 的可执行入口为 launcher shim，真实 engine 运行在其子进程中，故不强制 `handshake.pid == process.pid`）。
 
 ## 4. 端口选择与启动握手
 
@@ -124,7 +124,7 @@ engine 入口（`karakara_engine/__main__.py`）改为预绑定 socket 并通过
      ```
 
   3. 立即通过 `os.dup2(sys.stderr.fileno(), sys.stdout.fileno())` 重定向底层 fd 1（同步令 `sys.stdout = sys.stderr`），防止启动器读完握手关闭管道后任何底层写入触发 `BrokenPipeError`。
-- 启动器以 `stdout=PIPE` 读取这一行握手（带 `startup_timeout_s` 上限，默认 30 秒，且可被取消），校验 `handshake.pid == process.pid` 后立即关闭 `process.stdout`；由于 `lifespan` 与 HTTP 监听在 `server.run()` 内完成，启动器拿到 `url` 后在剩余超时预算内以 50ms 间隔轮询 `/v1/health` + `/v1/engine_manifest` 直到就绪（或进程提前退出）。
+- 启动器以 `stdout=PIPE` 读取这一行握手（带 `startup_timeout_s` 上限，默认 30 秒，且可被取消），校验握手字段合法后立即关闭 `process.stdout`；由于 `lifespan` 与 HTTP 监听在 `server.run()` 内完成，启动器拿到 `url` 后在剩余超时预算内以 50ms 间隔轮询 `/v1/health` + `/v1/engine_manifest` 直到就绪（或进程提前退出）。
 - 手动从终端运行 `karakara-engine` 时不设 `KARAKARA_ENGINE_HANDSHAKE`，保持正常终端输出不变。
 
 ## 5. 连接模式、归属与多窗口策略

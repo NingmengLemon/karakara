@@ -42,7 +42,8 @@ uv run karakara align -l song.lrc -a song.flac -o song.kara.lrc
 # app 骨架：与根 workspace 共用环境
 uv run karakara-app --audio song.flac --lyrics song.lrc
 
-# engine：与根 workspace 共用环境；默认 127.0.0.1:8790
+# engine：与根 workspace 共用环境；默认 127.0.0.1:8790，持有用户级 runtime/engine.lock
+# （app 自动模式在首选端口被占用或落在保留区间时自动回退动态端口）
 uv run karakara-engine
 ```
 
