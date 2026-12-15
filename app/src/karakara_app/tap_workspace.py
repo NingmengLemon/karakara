@@ -8,6 +8,7 @@ from dataclasses import replace
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
+import shiboken6
 from lemony_lrc_parser import Lyrics
 from PySide6.QtCore import Qt, QThread, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -425,6 +426,8 @@ class TapWorkspace(QDialog):
             return
 
         def _launch(session: object) -> None:
+            if not shiboken6.isValid(self):
+                return
             base_url = str(getattr(session, "base_url", ""))
             worker = AlignWorker(
                 self.main_window._audio_file_path(audio.path),
@@ -473,6 +476,8 @@ class TapWorkspace(QDialog):
 
     def _start_gap_align(self, audio: AudioTrack, specs: list[DraftGapSpec]) -> None:
         def _launch(session: object) -> None:
+            if not shiboken6.isValid(self):
+                return
             base_url = str(getattr(session, "base_url", ""))
             worker = DraftGapWorker(
                 self.main_window._audio_file_path(audio.path),

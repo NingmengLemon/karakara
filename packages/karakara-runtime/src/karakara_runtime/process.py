@@ -151,7 +151,7 @@ class WindowsJob:
                 ctypes.byref(limits),
                 ctypes.sizeof(limits),
             ):
-                raise OSError(ctypes.get_last_error(), "SetInformationJobObject failed")
+                raise ctypes.WinError(ctypes.get_last_error())
             access = (
                 _PROCESS_SET_QUOTA
                 | _PROCESS_TERMINATE
@@ -159,17 +159,15 @@ class WindowsJob:
             )
             process_handle = kernel32.OpenProcess(access, 0, pid)
             if not process_handle:
-                raise OSError(ctypes.get_last_error(), "OpenProcess failed")
+                raise ctypes.WinError(ctypes.get_last_error())
             try:
                 if not kernel32.AssignProcessToJobObject(job_handle, process_handle):
-                    raise OSError(
-                        ctypes.get_last_error(), "AssignProcessToJobObject failed"
-                    )
+                    raise ctypes.WinError(ctypes.get_last_error())
             finally:
                 kernel32.CloseHandle(process_handle)
         except OSError as exc:
             kernel32.CloseHandle(job_handle)
-            logger.debug("进程加入 Job Object 失败，回退 taskkill: %s", exc)
+            logger.warning("进程加入 Job Object 失败，将回退 taskkill: %s", exc)
             return None
         return cls(int(job_handle))
 
@@ -333,7 +331,7 @@ class FileLock:
             err = ctypes.get_last_error()
             if err in (_ERROR_SHARING_VIOLATION, _ERROR_LOCK_VIOLATION):
                 return False
-            raise OSError(err, f"CreateFileW failed for {self.path}")
+            raise ctypes.WinError(err)
 
         overlapped = _Overlapped()
         ok = kernel32.LockFileEx(
@@ -349,7 +347,7 @@ class FileLock:
             kernel32.CloseHandle(handle)
             if err in (_ERROR_LOCK_VIOLATION, _ERROR_SHARING_VIOLATION):
                 return False
-            raise OSError(err, f"LockFileEx failed for {self.path}")
+            raise ctypes.WinError(err)
         self._handle = int(handle)
         return True
 
@@ -411,8 +409,10 @@ class FileLock:
                 kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
                 kernel32.CloseHandle.restype = ctypes.c_int
                 overlapped = _Overlapped()
-                kernel32.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(overlapped))
-                kernel32.CloseHandle(handle)
+                try:
+                    kernel32.UnlockFileEx(handle, 0, 1, 0, ctypes.byref(overlapped))
+                finally:
+                    kernel32.CloseHandle(handle)
             except (AttributeError, OSError):
                 logger.debug("释放 Windows 文件锁失败: %s", self.path, exc_info=True)
         else:

@@ -27,7 +27,7 @@ from karakara_runtime.runtime_dir import (
 
 from karakara_engine import __version__
 from karakara_engine.app.application import create_app
-from karakara_engine.config import Settings
+from karakara_engine.config import Settings, _env_bool
 
 logger = logging.getLogger(__name__)
 
@@ -62,7 +62,12 @@ def _bind_control_socket(
 
     def _try_bind(target_port: int) -> tuple[socket.socket, int]:
         sock = socket.socket(family, socket.SOCK_STREAM)
-        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if os.name == "nt":
+            exclusive = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+            if exclusive is not None:
+                sock.setsockopt(socket.SOL_SOCKET, exclusive, 1)
+        else:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             sock.bind((bind_host, target_port))
             sock.listen(128)
@@ -167,17 +172,12 @@ def main(argv: list[str] | None = None) -> int:
         app = create_app(settings=settings)
         app.state.actual_port = actual_port
 
-        handshake_mode = os.environ.get("KARAKARA_ENGINE_HANDSHAKE", "").strip() in {
-            "1",
-            "true",
-            "yes",
-        }
+        handshake_mode = _env_bool("KARAKARA_ENGINE_HANDSHAKE", False)
         owner = (
             os.environ.get("KARAKARA_ENGINE_OWNER", "external").strip() or "external"
         )
-        log_file = (
-            settings.log_file or os.environ.get("KARAKARA_ENGINE_LOG_PATH") or None
-        )
+        log_path_env = os.environ.get("KARAKARA_ENGINE_LOG_PATH", "").strip()
+        log_file = settings.log_file or log_path_env or None
 
         if not args.no_single_instance:
             write_engine_discovery(

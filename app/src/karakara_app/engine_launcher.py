@@ -41,6 +41,7 @@ from karakara_runtime.runtime_dir import (
     allocate_engine_log_file,
     engine_discovery_path,
     engine_lock_path,
+    format_http_url,
     launcher_lock_path,
     read_engine_discovery,
     read_log_tail,
@@ -285,8 +286,6 @@ class EngineLauncher:
                 or existing.process.poll() is None
             ):
                 return existing
-            if existing.owned:
-                self.close(existing)
 
         if not auto_mode:
             manifest = self.probe_engine(configured)
@@ -418,7 +417,7 @@ class EngineLauncher:
         try:
             actual_url = self._read_handshake_url(
                 process,
-                fallback_url=f"http://{bind_host}:{port}",
+                fallback_url=format_http_url(bind_host, port),
                 deadline=deadline,
                 cancel=cancel,
                 log_file=log_file,
@@ -440,14 +439,9 @@ class EngineLauncher:
                         shutdown_grace_s=_extract_shutdown_grace_s(manifest),
                     )
                 time.sleep(self._poll_interval_s)
-            tail = read_log_tail(log_file)
-            suffix = (
-                f"\n最近日志（{log_file}）:\n{tail}"
-                if tail
-                else f"（日志见 {log_file}）"
-            )
             raise EngineError(
-                f"等待 engine 启动超时（{self._startup_timeout_s:.1f}s）: {actual_url}{suffix}"
+                f"等待 engine 启动超时（{self._startup_timeout_s:.1f}s）: "
+                f"{actual_url}{self._format_log_suffix(log_file)}"
             )
         except BaseException:
             terminate_process_tree(process, job)
@@ -457,6 +451,13 @@ class EngineLauncher:
                 except OSError:
                     pass
             raise
+
+    @staticmethod
+    def _format_log_suffix(log_file: Path) -> str:
+        tail = read_log_tail(log_file)
+        if tail:
+            return f"\n最近日志（{log_file}）:\n{tail}"
+        return f"（日志见 {log_file}）"
 
     def _read_handshake_url(
         self,
@@ -470,47 +471,49 @@ class EngineLauncher:
         stream = process.stdout
         if stream is None:
             return fallback_url
-        try:
-            line = _read_handshake_line(stream, deadline=deadline, cancel=cancel)
-        except TimeoutError as exc:
-            tail = read_log_tail(log_file)
-            suffix = (
-                f"\n最近日志（{log_file}）:\n{tail}"
-                if tail
-                else f"（日志见 {log_file}）"
-            )
-            raise EngineError(f"{exc}{suffix}") from exc
-        try:
-            stream.close()
-        except OSError:
-            pass
-
-        if line is None:
-            code = process.poll()
-            if code is not None:
-                raise self._startup_exit_error(code, log_file)
-            return fallback_url
-        try:
-            payload = json.loads(line)
-        except ValueError:
-            return fallback_url
-        if (
-            isinstance(payload, dict)
-            and payload.get("name") == ENGINE_NAME
-            and isinstance(payload.get("url"), str)
-            and payload["url"]
-        ):
-            return payload["url"].rstrip("/")
-        return fallback_url
+        while True:
+            try:
+                line = _read_handshake_line(stream, deadline=deadline, cancel=cancel)
+            except TimeoutError as exc:
+                raise EngineError(f"{exc}{self._format_log_suffix(log_file)}") from exc
+            if line is None:
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+                code = process.poll()
+                if code is not None:
+                    raise self._startup_exit_error(code, log_file)
+                return fallback_url
+            stripped = line.strip()
+            if not stripped:
+                continue
+            try:
+                payload = json.loads(stripped)
+            except ValueError:
+                logger.warning("忽略 engine stdout 非 JSON 噪声行: %r", stripped[:200])
+                continue
+            if (
+                isinstance(payload, dict)
+                and payload.get("name") == ENGINE_NAME
+                and isinstance(payload.get("pid"), int)
+                and not isinstance(payload.get("pid"), bool)
+                and payload["pid"] > 0
+                and isinstance(payload.get("url"), str)
+                and payload["url"]
+            ):
+                try:
+                    stream.close()
+                except OSError:
+                    pass
+                return payload["url"].rstrip("/")
+            logger.warning("忽略不匹配的 engine stdout JSON 行: %r", stripped[:200])
 
     @staticmethod
     def _startup_exit_error(code: int, log_file: Path) -> EngineError:
-        tail = read_log_tail(log_file)
-        if tail:
-            return EngineError(
-                f"engine 启动失败（returncode={code}）；最近日志（{log_file}）:\n{tail}"
-            )
-        return EngineError(f"engine 启动失败（returncode={code}）；日志见 {log_file}")
+        return EngineError(
+            f"engine 启动失败（returncode={code}）{EngineLauncher._format_log_suffix(log_file)}"
+        )
 
     def _spawn(
         self,
@@ -557,7 +560,7 @@ class EngineLauncher:
         job = WindowsJob.attach(process.pid) if os.name == "nt" else None
         return process, job
 
-    def close(self, session: EngineSession) -> None:
+    def close(self, session: EngineSession, *, send_shutdown: bool = True) -> None:
         """关闭 owned engine；attached engine 保持不动。幂等。"""
         if not session.owned or session.process is None:
             return
@@ -569,10 +572,11 @@ class EngineLauncher:
         )
         try:
             if process.poll() is None:
-                try:
-                    requests.post(f"{session.base_url}/v1/shutdown", timeout=5.0)
-                except requests.RequestException:
-                    pass
+                if send_shutdown:
+                    try:
+                        requests.post(f"{session.base_url}/v1/shutdown", timeout=5.0)
+                    except requests.RequestException:
+                        pass
                 try:
                     process.wait(timeout=wait_budget)
                 except subprocess.TimeoutExpired:

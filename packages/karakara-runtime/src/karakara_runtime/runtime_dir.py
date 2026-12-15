@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -18,6 +19,7 @@ from typing import Any
 DISCOVERY_SCHEMA_VERSION = 1
 ENGINE_NAME = "karakara-engine"
 DEFAULT_MAX_ENGINE_LOGS = 10
+_MAX_PORT = 65535
 
 _WINDOWS_RETRY_ATTEMPTS = 8
 _WINDOWS_RETRY_DELAY_S = 0.025
@@ -133,7 +135,11 @@ class EngineDiscovery:
             return None
         if not isinstance(host, str) or not host:
             return None
-        if not isinstance(port, int) or isinstance(port, bool) or port <= 0:
+        if (
+            not isinstance(port, int)
+            or isinstance(port, bool)
+            or not 1 <= port <= _MAX_PORT
+        ):
             return None
         if not isinstance(url, str) or not url:
             return None
@@ -171,12 +177,15 @@ def _retry_windows_fs(action: Any) -> None:
 
 def read_engine_discovery(path: Path | None = None) -> EngineDiscovery | None:
     target = path if path is not None else engine_discovery_path()
+    raw_box: list[str] = []
     try:
-        raw = target.read_text(encoding="utf-8")
+        _retry_windows_fs(lambda: raw_box.append(target.read_text(encoding="utf-8")))
     except OSError:
         return None
+    if not raw_box:
+        return None
     try:
-        payload = json.loads(raw)
+        payload = json.loads(raw_box[0])
     except ValueError:
         return None
     if not isinstance(payload, Mapping):
@@ -188,10 +197,10 @@ def write_engine_discovery(record: EngineDiscovery, path: Path | None = None) ->
     """以同目录临时文件 + ``os.replace`` 原子写出 ``engine.json``。"""
     target = path if path is not None else engine_discovery_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    tmp = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     content = json.dumps(record.to_dict(), ensure_ascii=False, indent=2) + "\n"
-    tmp.write_text(content, encoding="utf-8")
     try:
+        tmp.write_text(content, encoding="utf-8")
         _retry_windows_fs(lambda: os.replace(tmp, target))
     finally:
         if tmp.exists():
@@ -220,16 +229,20 @@ def rotate_engine_logs(
     *,
     keep: int = DEFAULT_MAX_ENGINE_LOGS,
 ) -> None:
-    """清理过旧的 ``engine-*.log``，最多保留 ``keep`` 份；被占用文件跳过。"""
+    """清理过旧的 ``engine-*.log``，最多保留 ``keep`` 份；并发删除或被占用文件跳过。"""
     root = directory if directory is not None else logs_dir()
     if not root.is_dir():
         return
-    files = sorted(
-        (p for p in root.glob("engine-*.log") if p.is_file()),
-        key=lambda p: p.stat().st_mtime,
-        reverse=True,
-    )
-    for stale in files[max(0, keep) :]:
+    entries: list[tuple[float, Path]] = []
+    for candidate in root.glob("engine-*.log"):
+        try:
+            stat = candidate.stat()
+        except OSError:
+            continue
+        if candidate.is_file():
+            entries.append((stat.st_mtime, candidate))
+    entries.sort(key=lambda item: item[0], reverse=True)
+    for _, stale in entries[max(0, keep) :]:
         try:
             stale.unlink(missing_ok=True)
         except OSError:

@@ -461,3 +461,64 @@ def test_main_window_async_engine_launch_propagates_dynamic_port_without_blockin
     assert window._engine_session is None
     assert window._engine_status_key == "engine.status_not_started"
     window.close()
+
+
+def test_explicit_loopback_url_rejects_when_other_engine_holds_lock(
+    tmp_path: Path,
+) -> None:
+    """指定回环地址不健康，但本机已有其他端口 engine 持锁时应明确报错，不双起。"""
+    from karakara_runtime.process import FileLock
+    from karakara_runtime.runtime_dir import engine_lock_path
+
+    rt = tmp_path / "rt"
+    lock = FileLock(engine_lock_path(rt))
+    assert lock.try_acquire() is True
+    try:
+        write_engine_discovery(
+            EngineDiscovery(
+                schema_version=DISCOVERY_SCHEMA_VERSION,
+                name=ENGINE_NAME,
+                version="test",
+                pid=os.getpid(),
+                host="127.0.0.1",
+                port=8790,
+                url="http://127.0.0.1:8790",
+                owner="external",
+                started_at=utc_now_iso(),
+                log_file=None,
+            ),
+            engine_discovery_path(rt),
+        )
+        launcher = EngineLauncher(
+            command=[sys.executable, "-c", _FAKE_ENGINE],
+            runtime_base=rt,
+            logs_base=tmp_path / "logs",
+        )
+        other_port = _free_port()
+        with pytest.raises(EngineError, match="避免重复持池"):
+            launcher.ensure_running(f"http://127.0.0.1:{other_port}")
+    finally:
+        lock.release()
+
+
+def test_dialog_shutdown_reaps_owned_engine_without_killing_job_immediately(
+    qapp: QApplication,
+) -> None:
+    """EngineDialog 关闭引擎时应经 close(send_shutdown=False) 优雅等待，不立刻关 Job。"""
+    calls: list[tuple[EngineSession, bool]] = []
+    done = threading.Event()
+
+    class TrackingLauncher:
+        def close(self, session: EngineSession, *, send_shutdown: bool = True) -> None:
+            calls.append((session, send_shutdown))
+            done.set()
+
+    window = MainWindow(Project.empty())
+    window._engine_launcher = cast(Any, TrackingLauncher())
+    session = EngineSession(base_url="http://127.0.0.1:8790", owned=True)
+    window._engine_session = session
+
+    window._on_engine_shutdown_from_dialog()
+    assert done.wait(timeout=2.0)
+    assert calls == [(session, False)]
+    window.close()

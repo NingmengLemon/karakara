@@ -8,7 +8,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 import soundfile as sf
 from karakara_core.reports import ProgressEvent, RunReport
@@ -196,8 +196,16 @@ class _EngineLaunchThread(QThread):
             )
         except BaseException as exc:  # noqa: BLE001 - 经信号回传主线程处理
             self.failed.emit(exc)
-        else:
-            self.succeeded.emit(session)
+            return
+        if self._cancel.is_cancelled():
+            if session.owned and session is not self._existing:
+                try:
+                    self._launcher.close(session)
+                except Exception:  # noqa: BLE001 - 取消收尾不再外抛
+                    pass
+            self.failed.emit(EngineLaunchCancelled("启动 engine 已取消"))
+            return
+        self.succeeded.emit(session)
 
 
 _ACTIVE_LAUNCH_THREADS: set[_EngineLaunchThread] = set()
@@ -1851,9 +1859,19 @@ class MainWindow(QMainWindow):
 
     def _on_engine_shutdown_from_dialog(self) -> None:
         session, self._engine_session = self._engine_session, None
-        if session is not None and session.job is not None:
-            session.job.close()
         self._set_engine_status_key("engine.status_not_started")
+        if session is not None and session.owned:
+            # EngineDialog 已发送 /v1/shutdown；在后台等待优雅退出后再释放 Job 句柄，
+            # 避免立即 close Job 触发 KILL_ON_JOB_CLOSE 强杀正在排空的 engine。
+            def _reap() -> None:
+                try:
+                    self._engine_launcher.close(session, send_shutdown=False)
+                except Exception:  # noqa: BLE001 - 后台回收不弹错误
+                    pass
+
+            threading.Thread(
+                target=_reap, name="karakara-engine-reap", daemon=True
+            ).start()
 
     def _cancel_engine_launch(self) -> None:
         token = self._engine_launch_cancel
@@ -1863,7 +1881,7 @@ class MainWindow(QMainWindow):
     def _ensure_engine_async(
         self,
         engine_url: str | None,
-        on_ready: Any,
+        on_ready: Callable[[EngineSession], None],
     ) -> None:
         """在后台线程确保目标 engine 可用，完成后把真实 ``EngineSession`` 交给回调。"""
         if self._engine_launch_thread is not None:
@@ -1954,13 +1972,36 @@ class MainWindow(QMainWindow):
 
     def _shutdown_engine(self) -> None:
         self._cancel_engine_launch()
+        launch_thread = self._engine_launch_thread
+        if launch_thread is not None and launch_thread.isRunning():
+            launch_thread.wait(3000)
         session, self._engine_session = self._engine_session, None
         self._set_engine_status_key("engine.status_not_started")
-        if session is not None:
+        if session is None:
+            return
+        if not session.owned or session.process is None:
             try:
                 self._engine_launcher.close(session)
             except Exception:  # noqa: BLE001 - 退出路径不再弹窗
                 pass
+            return
+        done = threading.Event()
+
+        def _close_bg() -> None:
+            try:
+                self._engine_launcher.close(session)
+            except Exception:  # noqa: BLE001 - 退出路径不再弹窗
+                pass
+            finally:
+                done.set()
+
+        threading.Thread(
+            target=_close_bg, name="karakara-engine-shutdown", daemon=True
+        ).start()
+        app = QApplication.instance()
+        while not done.wait(timeout=0.05):
+            if app is not None:
+                app.processEvents()
 
     def _owned_engine_has_active_jobs(self) -> bool:
         session = self._engine_session

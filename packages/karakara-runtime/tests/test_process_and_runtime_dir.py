@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from karakara_runtime.process import (
@@ -121,6 +122,39 @@ def test_log_rotation_and_tail(tmp_path: Path) -> None:
     allocated.write_text("\n".join(f"row-{i}" for i in range(30)), encoding="utf-8")
     tail = read_log_tail(allocated, max_lines=5)
     assert tail.splitlines() == [f"row-{i}" for i in range(25, 30)]
+
+
+def test_discovery_write_retries_transient_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows 下 os.replace 遇瞬时 PermissionError 时应重试并最终成功。"""
+    path = tmp_path / "engine.json"
+    record = EngineDiscovery(
+        schema_version=DISCOVERY_SCHEMA_VERSION,
+        name=ENGINE_NAME,
+        version="0.1.0",
+        pid=os.getpid(),
+        host="127.0.0.1",
+        port=8790,
+        url="http://127.0.0.1:8790",
+        owner="app",
+        started_at=utc_now_iso(),
+        log_file=None,
+    )
+    real_replace = os.replace
+    attempts = 0
+
+    def _flaky_replace(src: Any, dst: Any) -> None:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            raise PermissionError("transient lock")
+        real_replace(src, dst)
+
+    monkeypatch.setattr(os, "replace", _flaky_replace)
+    write_engine_discovery(record, path)
+    assert attempts == 3
+    assert read_engine_discovery(path) == record
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows nested Job Object test")
