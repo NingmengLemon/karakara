@@ -57,10 +57,13 @@ uv --project workers/separator-demucs run python -m karakara_sep_demucs --info
 uv --project workers/separator-audio-separator run python -m karakara_sep_audio_separator --list-models
 ```
 
-主程序自己拉起分离 worker 时用的也是这条命令（登记表在 `karakara_core/backends.py`，实现是
-`karakara_runtime.paths.uv_project_command`），所以手动与自动两条路径的行为一致。用
-`--project` 而不是 `--directory`：后者会**改掉子进程的工作目录**，日志与相对路径的解析
-跟着变，与手动运行不一致。
+运行时（CLI / engine 的计算池）拉起本地节点时**不调用 uv**，而是直接执行已同步 venv 里的
+console script，例如 `workers/separator-demucs/.venv/Scripts/karakara-sep-demucs.exe`
+（登记表在 `karakara_core/backends.py`，路径由 `karakara_runtime.paths.venv_script_path`
+定位）。入口缺失时直接报 `executable_missing`，不会在运行时补装依赖。显式 `command` 或
+`--separator-cmd` 仍按给出的 argv 启动。上面的 `uv --project ...` 是安装/开发阶段手动自检
+命令，不是运行时路径。用 `--project` 而不是 `--directory`：后者会**改掉子进程的工作目录**，
+日志与相对路径的解析跟着变，与手动运行不一致。
 
 ## 依赖改动之后要 `uv lock`
 
@@ -72,8 +75,9 @@ uv lock                                        # workspace 成员（app/core/eng
 uv lock --project workers/separator-demucs     # 或该 worker 目录下 uv lock
 ```
 
-主程序会在下次 `uv --project … run` 时按 lock 同步 worker 环境（几毫秒；wheel 已在缓存里，
-同盘是硬链，不重复占空间）。**没有锁住的部分**只有开发工具那点东西。
+依赖改动后要手动同步对应的 worker 环境（`uv sync --project workers/...`，这属于安装/开发
+步骤）。运行时不会再按 lock 自动同步，缺少 console script 时会报 `executable_missing`。
+**没有锁住的部分**只有开发工具那点东西。
 
 **为什么要限定平台**：三个 worker 的 `[tool.uv]` 都写了
 `environments = ["sys_platform == \"win32\""]`，与仓库根同一个理由，而且这里更硬：
@@ -132,15 +136,16 @@ uv --project workers/separator-demucs run python -m karakara_sep_demucs --info  
 
 ## 不想动仓库？用 `--separator-cmd`
 
-指向任何已经装好依赖（含 CUDA 版 torch）的解释器即可。那个环境里要有对应的 worker 包
-（`karakara_sep_demucs` 等），所以最省事的用法是指向另一个 project 的 `.venv`：
+指向任何已经装好依赖（含 CUDA 版 torch）的解释器或节点 console script 即可。那个环境里
+要有对应的 worker 包（`karakara_sep_demucs` 等），所以最省事的用法是指向另一个 project
+的 `.venv`：
 
 ```bash
 uv run karakara batch "songs/**/*.lrc" \
   --separator-cmd workers/separator-demucs/.venv/Scripts/python.exe -m karakara_sep_demucs
 ```
 
-自定义命令只能显式传入，不读取环境变量。
+自定义命令只能显式传入，不读取环境变量。它仍是受管本地节点，进程树随池关闭而清理。
 
 对齐服务没有等价的开关，但它可以起在任何地址上，用 `--aligner-url` 指过去。
 

@@ -31,9 +31,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO
 
-#: 父进程 → 子进程（worker / 对齐服务）传递日志设置的环境变量。
+#: 父进程 → 子进程（worker / 计算节点）传递日志设置的环境变量。
 ENV_LEVEL = "KARAKARA_LOG_LEVEL"
 ENV_FILE = "KARAKARA_LOG_FILE"
+ENV_TAG = "KARAKARA_WORKER_TAG"
 
 #: 默认级别。刻意是 INFO：DEBUG 会把每一行的切段与对齐细节都打出来，
 #: 一首几百行的歌能刷几千行。
@@ -123,19 +124,25 @@ def setup_logging(
 
 
 def setup_worker_logging(
-    tag: str,
+    tag: str | None = None,
     *,
+    default: str = "worker",
     verbose: bool = False,
     log_file: str | Path | None = None,
     stream: IO[str] | None = None,
 ) -> logging.Logger:
-    """配置 worker / 服务进程的根 logger 并返回它。
+    """配置 worker / 计算节点进程的根 logger 并返回它。
 
     级别来自环境变量 :data:`ENV_LEVEL`（父进程给的），**优先于**脚本自己的 ``-v``：
     父进程明确要了 ``warning``，不该被一个子进程的默认值顶掉。
 
+    tag 的优先级是「显式参数 > 环境变量 :data:`ENV_TAG` > 字面量 ``default``」。入口
+    不传 ``tag``，只传自己的字面量 ``default``，这样父进程可以为同一后端的不同节点
+    实例指定不同标签。
+
     Args:
-        tag: 进程标签（``[demucs]`` / ``[hfa]`` …）。
+        tag: 显式进程标签；给出时优先于环境变量。
+        default: 字面量默认标签（``demucs`` / ``hfa`` …）。
         verbose: 脚本自己的 ``-v``；没有环境变量时才是 DEBUG。
         log_file: 脚本自己的 ``--log-file``，优先于环境变量 :data:`ENV_FILE`。
         stream: 控制台目的地；``None`` 表示 stderr。
@@ -148,7 +155,8 @@ def setup_worker_logging(
     )
     env_file = os.environ.get(ENV_FILE)
     target = log_file if log_file is not None else (env_file or None)
-    return _install(level, tag=tag, log_file=target, stream=stream)
+    resolved_tag = tag or os.environ.get(ENV_TAG) or default
+    return _install(level, tag=resolved_tag, log_file=target, stream=stream)
 
 
 def _install(

@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from karakara_runtime.paths import uv_project_command
+from karakara_runtime.paths import venv_script_path
 
 from .adapters import SubprocessStemSeparator
 from .errors import InvalidOptions
@@ -29,21 +29,23 @@ from .errors import InvalidOptions
 
 @dataclass(frozen=True)
 class SeparatorBackend:
-    """一个分离后端：worker 所在的 uv project + 模块名 + 一句人话说明。"""
+    """一个分离后端：worker 所在的 uv project + 模块名 + console script + 说明。"""
 
     name: str
     project: str
     module: str
+    script: str
     description: str
 
 
 @dataclass(frozen=True)
 class AlignerBackend:
-    """一个对齐后端：服务所在的 uv project + 模块名 + 默认地址 + 能处理的语言与粒度。"""
+    """一个对齐后端：服务所在的 uv project + 模块名 + console script + 默认地址 + 语言与粒度。"""
 
     name: str
     project: str
     module: str
+    script: str
     default_url: str
     #: 该后端能处理的语言代码。主程序据此在开跑前拦截不受支持的语言。
     languages: frozenset[str]
@@ -62,12 +64,14 @@ SEPARATOR_BACKENDS: dict[str, SeparatorBackend] = {
         name="demucs",
         project="workers/separator-demucs",
         module="karakara_sep_demucs",
+        script="karakara-sep-demucs",
         description="Demucs（默认模型 UVR_Demucs_Model_1）",
     ),
     "audio-separator": SeparatorBackend(
         name="audio-separator",
         project="workers/separator-audio-separator",
         module="karakara_sep_audio_separator",
+        script="karakara-sep-audio-separator",
         description=(
             "audio-separator（人声质量更好，环境更重；需配合 --separator-model 指定模型文件名）"
         ),
@@ -89,6 +93,7 @@ ALIGNER_BACKENDS: dict[str, AlignerBackend] = {
         name="hfa",
         project="workers/aligner-hfa",
         module="karakara_align_hfa",
+        script="karakara-align-hfa",
         default_url="http://127.0.0.1:8788",
         languages=frozenset({"zh", "ja", "en"}),
         granularities=frozenset({"word", "char"}),
@@ -242,9 +247,9 @@ def resolve_timeout(value: float | None) -> float | None:
     return value
 
 
-def worker_command(project: str, module: str) -> list[str]:
-    """worker / 服务的启动命令（见 :func:`karakara_runtime.paths.uv_project_command`）。"""
-    return uv_project_command(project, module)
+def worker_command(project: str, script: str) -> list[str]:
+    """worker 的默认启动命令：已同步 venv 里的 console script。"""
+    return [str(venv_script_path(project, script))]
 
 
 def build_separator(
@@ -259,13 +264,13 @@ def build_separator(
     """按后端构造分离器。
 
     ``command`` 优先（便于接自有环境或远程 worker）；否则按 ``backend`` 找它的 uv
-    project，用 ``uv --project <目录> run python -m <模块>`` 拉起。命令由调用方显式
-    传入，不读取 KARAKARA_SEPARATOR_CMD。
+    project，直接执行已同步 venv 的 console script。命令由调用方显式传入，不读取
+    KARAKARA_SEPARATOR_CMD，也不在运行时同步环境。
     """
     if command is None:
         validate_separator_model(model)
         entry = SEPARATOR_BACKENDS[backend]
-        command = worker_command(entry.project, entry.module)
+        command = worker_command(entry.project, entry.script)
     return SubprocessStemSeparator(
         command=command,
         model=model,

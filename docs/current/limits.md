@@ -59,6 +59,10 @@
   上传已分离 `vocals` 跳过分离已支持。取消本地受管分离节点会强停进程树；单次对齐请求仍
   只能等返回或超时。job 表在内存里，重启或 TTL 过期后旧 job 会丢。见
   [engine README](../../packages/karakara-engine/README.md)。
+- **本地节点直接执行已同步 venv 的 console script 或显式 command，运行时不同步 uv 环境。**
+  缺少入口会报 `executable_missing`；Windows 用 Job Object（失败回退 taskkill）清理进程树，
+  POSIX 用独立进程组。worker 环境要在安装/开发阶段手动 `uv sync --project ...`，见
+  [environments.md](environments.md)。
 - **CLI 已收缩为 `align` / `batch` / `doctor` / `version`。** 入口是 `karakara` 或
   `python -m karakara_core.cli`；旧的无子命令调用仍是 `align` 的迁移期别名。
   旧 `karakara-gui` 已删除，当前唯一桌面端是 `app/`。

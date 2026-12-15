@@ -49,7 +49,7 @@ from karakara_core.backends import SEPARATOR_BACKENDS
 from karakara_core.offset import build_energy_curve, estimate_offset
 from karakara_core.utils.io import load_audio_native
 from karakara_core.utils.metadata import MetadataFilter
-from karakara_runtime.paths import repo_file, uv_project_command
+from karakara_runtime.paths import repo_file, venv_script_path
 from lemony_lrc_parser import Lyrics
 from lemony_lrc_parser.offset import apply_delta
 
@@ -88,7 +88,7 @@ class SeparatorConfig:
         entry = _WORKERS[self.backend]
         if python:
             return [python, "-m", entry.module]
-        return uv_project_command(entry.project, entry.module)
+        return [str(venv_script_path(entry.project, entry.script))]
 
 
 def parse_config(text: str) -> SeparatorConfig:

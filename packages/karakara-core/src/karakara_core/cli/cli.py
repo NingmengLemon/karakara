@@ -17,7 +17,7 @@ from logging import DEBUG, getLogger
 from pathlib import Path
 
 from karakara_runtime.logging import add_logging_arguments, setup_logging
-from karakara_runtime.paths import REPO_ROOT, repo_file
+from karakara_runtime.paths import REPO_ROOT, repo_file, venv_script_path
 
 from karakara_core import backends
 from karakara_core.backends import (
@@ -518,23 +518,21 @@ def _doctor_checks() -> list[tuple[str, bool, str]]:
         )
     )
     for name, entry in SEPARATOR_BACKENDS.items():
-        project = REPO_ROOT / entry.project
-        ok = (project / "pyproject.toml").is_file()
+        script = venv_script_path(entry.project, entry.script)
         checks.append(
             (
-                f"separator worker {name}: {entry.project}",
-                ok,
-                f"uv sync --project {entry.project}",
+                f"separator worker {name}: {script}",
+                script.is_file(),
+                f"先在安装/开发阶段同步环境: uv sync --project {entry.project}",
             )
         )
     for name, entry in ALIGNER_BACKENDS.items():
-        project = REPO_ROOT / entry.project
-        ok = (project / "pyproject.toml").is_file()
+        script = venv_script_path(entry.project, entry.script)
         checks.append(
             (
-                f"aligner worker {name}: {entry.project}",
-                ok,
-                f"uv sync --project {entry.project}",
+                f"aligner worker {name}: {script}",
+                script.is_file(),
+                f"先在安装/开发阶段同步环境: uv sync --project {entry.project}",
             )
         )
     model = REPO_ROOT / "models" / "aligner" / "HubertFA" / "model.onnx"

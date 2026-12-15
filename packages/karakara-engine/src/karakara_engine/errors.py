@@ -14,6 +14,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from karakara_core.compute.errors import ComputeError
 from karakara_core.errors import (
     Cancelled,
     InvalidOptions,
@@ -105,14 +106,23 @@ def failure_from_exception(exc: BaseException) -> JobFailure:
             remediation="需要结果请重新提交 job。",
             report=report_as_dict(exc.report),
         )
+    if isinstance(exc, ComputeError):
+        return JobFailure(
+            code=exc.code,
+            message=str(exc),
+            detail=type(exc).__name__,
+            remediation=(
+                "检查本地子进程环境（worker venv 是否已同步）与显式 command，"
+                "以及模型和设备配置。"
+            ),
+        )
     if isinstance(exc, StemSeparationError):
         return JobFailure(
             code="worker_unavailable",
             message=str(exc),
             detail=type(exc).__name__,
             remediation=(
-                "确认分离 worker 的 uv project 可启动（just sep-info），"
-                "检查 models/ 与 CUDA/CPU 环境。"
+                "确认分离 worker 可启动（just sep-info），检查 models/ 与 CUDA/CPU 环境。"
             ),
         )
 

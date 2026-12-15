@@ -62,6 +62,7 @@ class NodeInstance:
     stop_deadline: float | None = None
     stop_thread: object | None = field(default=None, repr=False)
     force_requested: bool = False
+    force_thread_started: bool = False
 
     def status(self) -> InstanceStatus:
         return InstanceStatus(

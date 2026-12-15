@@ -69,7 +69,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    setup_worker_logging("demucs", verbose=args.verbose, log_file=args.log_file)
+    setup_worker_logging(default="demucs", verbose=args.verbose, log_file=args.log_file)
 
     model_dir = Path(args.model_dir) if args.model_dir else None
     backend = DemucsBackend(

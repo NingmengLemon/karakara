@@ -7,6 +7,7 @@ job、HTTP API 或业务进度。
 from __future__ import annotations
 
 import atexit
+import inspect
 import logging
 import threading
 import time
@@ -193,6 +194,11 @@ class Pool:
             if not entry.managed:
                 raise NotManaged(f"实例 {instance_id} 是外部节点，不受宿主管理")
             if entry.state in (InstanceState.STOPPING, InstanceState.EXITED):
+                if (
+                    resolved_mode is StopMode.FORCE
+                    and entry.state is InstanceState.STOPPING
+                ):
+                    self._trigger_stop_locked(entry, force=True)
                 return entry.status()
             if resolved_mode is StopMode.FORCE:
                 self._trigger_stop_locked(entry, force=True)
@@ -213,6 +219,7 @@ class Pool:
             self._grace_s if timeout_s is None else timeout_s
         )
         to_close: list[NodeInstance] = []
+        force_entries: list[NodeInstance] = []
         with self._cond:
             self._closed = True
             self._cond.notify_all()
@@ -230,10 +237,12 @@ class Pool:
             self._cond.notify_all()
         for entry in to_close:
             self._close_worker_quietly(entry.worker)
+        deadline_reached = False
         with self._cond:
             while self._instances and time.monotonic() < deadline:
                 self._cond.wait(timeout=max(0.0, deadline - time.monotonic()))
             if self._instances:
+                deadline_reached = True
                 for entry in list(self._instances.values()):
                     if entry.managed:
                         entry.force_requested = True
@@ -242,9 +251,19 @@ class Pool:
                         self._instances.pop(entry.instance_id, None)
                         entry.state = InstanceState.EXITED
                 self._cond.notify_all()
-            force_deadline = time.monotonic() + 2.0
-            while self._instances and time.monotonic() < force_deadline:
-                self._cond.wait(timeout=max(0.0, force_deadline - time.monotonic()))
+                force_entries = [
+                    entry for entry in list(self._instances.values()) if entry.managed
+                ]
+        if deadline_reached:
+            # 正在优雅关闭的节点可能在 adapter 的预算等待里；直接强停，
+            # 以便打断它；池的截止时间才是硬上限。
+            for entry in force_entries:
+                self._force_close_worker(entry.worker)
+            with self._cond:
+                self._cond.notify_all()
+                force_deadline = time.monotonic() + 3.0
+                while self._instances and time.monotonic() < force_deadline:
+                    self._cond.wait(timeout=max(0.0, force_deadline - time.monotonic()))
         self._unregister_atexit()
 
     def summary(self) -> PoolSummary:
@@ -402,6 +421,14 @@ class Pool:
         ):
             if force:
                 entry.force_requested = True
+                if entry.stop_thread is not None and not entry.force_thread_started:
+                    entry.force_thread_started = True
+                    threading.Thread(
+                        target=self._force_close_worker,
+                        args=(entry.worker,),
+                        name=f"karakara-pool-force-{entry.instance_id[:8]}",
+                        daemon=True,
+                    ).start()
             return
         entry.state = InstanceState.STOPPING
         entry.force_requested = entry.force_requested or force
@@ -419,24 +446,54 @@ class Pool:
             if entry.force_requested or not entry.managed:
                 self._force_close_worker(entry.worker)
             else:
-                try:
-                    entry.worker.close()
-                except Exception:
-                    logger.exception("节点优雅退出失败，改为强停")
+                deadline = entry.stop_deadline
+                remaining = (
+                    self._grace_s
+                    if deadline is None
+                    else max(0.0, deadline - time.monotonic())
+                )
+                if remaining <= 0:
                     self._force_close_worker(entry.worker)
+                else:
+                    try:
+                        self._close_worker_gracefully(entry.worker, remaining)
+                    except Exception:
+                        logger.exception("节点优雅退出失败，改为强停")
+                        self._force_close_worker(entry.worker)
         finally:
             with self._cond:
                 entry.state = InstanceState.EXITED
                 self._instances.pop(entry.instance_id, None)
                 self._cond.notify_all()
 
+    @staticmethod
+    def _close_worker_gracefully(worker: Any, grace_s: float) -> None:
+        close = getattr(worker, "close", None)
+        if not callable(close):
+            return
+        try:
+            parameters = inspect.signature(close).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        if "grace_s" in parameters:
+            close(grace_s=grace_s)
+        else:
+            close()
+
     def _force_close_worker(self, worker: Any) -> None:
-        kill = getattr(worker, "_kill_process", None)
-        if callable(kill):
+        stop = getattr(worker, "force_stop", None)
+        if callable(stop):
             try:
-                kill()
+                stop()
             except Exception:
                 logger.exception("强停节点失败")
+        else:
+            kill = getattr(worker, "_kill_process", None)
+            if callable(kill):
+                try:
+                    kill()
+                except Exception:
+                    logger.exception("强停节点失败")
         self._close_worker_quietly(worker)
 
     @staticmethod
@@ -463,9 +520,8 @@ class Pool:
         try:
             info = worker.info()
             self._validate_info(spec, info)
-            process = getattr(worker, "_process", None) if managed else None
-            pid = getattr(process, "pid", None) if process is not None else None
-            url = spec.url if not managed else getattr(worker, "_base_url", None)
+            pid = getattr(worker, "pid", None) if managed else None
+            url = spec.url if not managed else getattr(worker, "url", None)
             now = time.monotonic()
             entry = NodeInstance(
                 instance_id=uuid.uuid4().hex,

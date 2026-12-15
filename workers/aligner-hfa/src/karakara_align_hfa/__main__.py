@@ -31,7 +31,7 @@ def main(argv: list[str] | None = None) -> int:
     add_log_file_argument(parser)
     args = parser.parse_args(argv)
 
-    setup_worker_logging("hfa", verbose=args.verbose, log_file=args.log_file)
+    setup_worker_logging(default="hfa", verbose=args.verbose, log_file=args.log_file)
     if args.preload:
         try:
             _load_inference()

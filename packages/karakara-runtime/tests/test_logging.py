@@ -23,6 +23,7 @@ from karakara_runtime import logging as klogging
 from karakara_runtime.logging import (
     ENV_FILE,
     ENV_LEVEL,
+    ENV_TAG,
     LEVEL_CHOICES,
     add_logging_arguments,
     resolve_level,
@@ -49,6 +50,7 @@ def _clean_log_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """默认当作「父进程没给过日志环境变量」。"""
     monkeypatch.delenv(ENV_LEVEL, raising=False)
     monkeypatch.delenv(ENV_FILE, raising=False)
+    monkeypatch.delenv(ENV_TAG, raising=False)
 
 
 # --------------------------------------------------------------------------
@@ -236,6 +238,41 @@ def test_worker_env_log_file_is_created_with_its_directory(
     logging.getLogger("karakara.hubertfa_server").info("模型已加载")
 
     assert "[hfa]" in path.read_text(encoding="utf-8")
+
+
+def test_worker_tag_env_overrides_the_default_literal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(ENV_TAG, "sep-custom")
+    stream = io.StringIO()
+
+    setup_worker_logging(default="demucs", stream=stream)
+    logging.getLogger("karakara.sep_demucs").info("hello")
+
+    assert "[sep-custom]" in stream.getvalue()
+    assert "[demucs]" not in stream.getvalue()
+
+
+def test_worker_explicit_tag_beats_the_env_tag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(ENV_TAG, "sep-custom")
+    stream = io.StringIO()
+
+    setup_worker_logging("explicit", stream=stream)
+    logging.getLogger("karakara.sep_demucs").info("hello")
+
+    assert "[explicit]" in stream.getvalue()
+    assert "[sep-custom]" not in stream.getvalue()
+
+
+def test_worker_default_literal_is_used_without_tag_env() -> None:
+    stream = io.StringIO()
+
+    setup_worker_logging(default="demucs", stream=stream)
+    logging.getLogger("karakara.sep_demucs").info("hello")
+
+    assert "[demucs]" in stream.getvalue()
 
 
 def test_worker_flag_log_file_beats_the_env_file(

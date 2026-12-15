@@ -20,7 +20,8 @@ from karakara_core.backends import ALIGNER_BACKENDS, SEPARATOR_BACKENDS
 from karakara_runtime.paths import REPO_ROOT
 
 #: 进程标签（日志行里的 `[demucs]`）必须互不相同，否则同一个终端里分不清谁写的。
-_CALL = re.compile(r'setup_worker_logging\(\s*"([\w-]+)"')
+#: 入口把字面量作为 `default` 传入，允许父进程用 KARAKARA_WORKER_TAG 覆盖。
+_CALL = re.compile(r'setup_worker_logging\(\s*default="([\w-]+)"')
 
 
 def _entries() -> list[tuple[str, str, str]]:
@@ -66,6 +67,18 @@ def test_projects_depend_on_the_shared_runtime_by_path(
         f"{name} 必须用路径依赖（它不会从索引里装到）"
     )
     assert "package = true" in text, f"{name} 不是可分发的包，uv 会跳过它自己的模块"
+
+
+@pytest.mark.parametrize(("name", "project", "module"), _entries(), ids=lambda v: v)
+def test_backend_script_matches_the_worker_console_script(
+    name: str, project: str, module: str
+) -> None:
+    """登记表里的 console script 名必须就是 worker 项目声明的那一个。"""
+    entries = {**SEPARATOR_BACKENDS, **ALIGNER_BACKENDS}
+    entry = entries[name]
+    text = (REPO_ROOT / project / "pyproject.toml").read_text(encoding="utf-8")
+    expected = f'{entry.script} = "{module}.__main__:main"'
+    assert expected in text, f"{name} 的 console script 声明应为: {expected}"
 
 
 def test_independent_projects_stay_out_of_the_workspace() -> None:

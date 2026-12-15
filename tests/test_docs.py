@@ -31,7 +31,8 @@ _SKIP_PREFIXES = ("http://", "https://", "mailto:", "#")
 _MOVED_ENTRIES = {
     r"(?<![A-Za-z0-9_])main\.py": "uv run karakara",
     # worker 从 PEP 723 单文件脚本变成独立 uv project，启动方式跟着换了。
-    "uv run --script": "uv --project workers/<名字> run python -m <模块>",
+    "uv run --script": "uv --project workers/<名字> run python -m <模块>（开发自检）"
+    "或直接执行 workers/<名字>/.venv 的 console script（运行时默认）",
     "scripts/separator_worker": "workers/separator-demucs 或 workers/separator-audio-separator",
 }
 

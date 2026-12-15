@@ -29,6 +29,7 @@ from karakara_core.backends import (
 from karakara_core.cli import cli as main_module
 from karakara_core.errors import InvalidOptions
 from karakara_runtime.paths import REPO_ROOT as _ROOT
+from karakara_runtime.paths import venv_script_path
 
 
 def _module_file(entry: Any, name: str) -> Path:
@@ -362,41 +363,31 @@ def test_resolve_timeout(value: float | None, expected: float | None) -> None:
     assert resolve_timeout(value) == expected
 
 
-def test_build_separator_registry_command_uses_the_backend_project() -> None:
-    """命令形状：`uv --project <绝对目录> run python -m <模块>`。
-
-    worker 是独立 project（自带 lock 与 .venv），所以不能用 `uv run --script`；
-    用 `--project` 而不是 `--directory`，是因为后者会改掉子进程的工作目录。
-    """
+def test_build_separator_registry_command_uses_the_worker_console_script() -> None:
+    """默认命令是已同步 venv 里的 console script，不再经过 uv。"""
     entry = SEPARATOR_BACKENDS["audio-separator"]
     separator = backends.build_separator("audio-separator")
     command = separator.command
 
-    assert command[0] == "uv"
-    assert command[1] == "--project"
-    project = Path(command[2])
-    assert project.is_absolute(), "project 目录必须是绝对路径（见下一个用例）"
-    assert project == (_ROOT / entry.project).resolve()
-    assert command[3:] == ["run", "python", "-m", entry.module]
+    expected = venv_script_path(entry.project, entry.script)
+    assert command == [str(expected)]
+    assert Path(command[0]).is_absolute()
 
 
 def test_build_separator_command_survives_another_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """回归：从仓库外运行时，默认 worker 命令里的脚本路径仍然有效。
-
-    现象：相对路径 ``scripts/separator_worker.py`` 由 uv 按**当前工作目录**解析，
-    在别处运行时它去找 ``E:\\scripts\\separator_worker.py``，以 returncode=2 退出，
-    主程序只报「分离 worker 提前退出」。实测复现在 `backends.py` 的修复前版本上。
-    """
+    """从仓库外运行时，默认 worker 入口路径仍然指向已同步的 venv。"""
     monkeypatch.chdir(tmp_path)
     separator = backends.build_separator("demucs")
 
-    project = Path(separator.command[2])
-    assert project.is_absolute()
-    assert (project / "pyproject.toml").is_file(), (
-        f"工作目录换到 {tmp_path} 后 project 路径就失效了: {project}"
+    expected = venv_script_path(
+        SEPARATOR_BACKENDS["demucs"].project,
+        SEPARATOR_BACKENDS["demucs"].script,
     )
+    assert separator.command == [str(expected)]
+    assert Path(separator.command[0]).is_absolute()
+    assert (_ROOT / SEPARATOR_BACKENDS["demucs"].project / "pyproject.toml").is_file()
 
 
 def test_build_separator_explicit_command_wins() -> None:

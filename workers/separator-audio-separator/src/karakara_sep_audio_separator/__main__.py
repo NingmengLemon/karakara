@@ -74,7 +74,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
-    setup_worker_logging("audio-sep", verbose=args.verbose, log_file=args.log_file)
+    setup_worker_logging(
+        default="audio-sep", verbose=args.verbose, log_file=args.log_file
+    )
 
     backend = AudioSeparatorBackend(
         default_model=args.model,

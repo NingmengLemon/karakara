@@ -407,6 +407,7 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "log_level": os.environ.get("KARAKARA_LOG_LEVEL", ""),
                     "log_file": os.environ.get("KARAKARA_LOG_FILE", ""),
+                    "worker_tag": os.environ.get("KARAKARA_WORKER_TAG", ""),
                 },
                 ensure_ascii=False,
             ),

@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 #: 仓库根的判据：工作区根 pyproject（含 `[tool.uv.workspace]`）+ 这两个目录。
@@ -86,26 +87,14 @@ def repo_file(relative: str | Path) -> Path:
     return resolved
 
 
-def uv_project_command(project: str | Path, module: str) -> list[str]:
-    """拉起一个 worker project 的命令。
+def venv_script_path(project: str | Path, script: str) -> Path:
+    """worker project 已同步 venv 里的 console script 路径。
 
-    worker 与服务是**独立的 uv project**（各自一个 lock 与 `.venv`），不是 workspace
-    成员，所以要用 ``uv --project <目录> run python -m <模块>``：
-    ``--project`` 只切换环境、**不改变子进程的工作目录**（``--directory`` 会改，
-    那会让 worker 看到的 CWD 与手动运行时不同，日志与相对路径的解析跟着变）。
-
-    目录按 :func:`repo_path` 取绝对路径：相对路径由 uv 按父进程的 CWD 解析，
-    从仓库外运行时会去找 ``E:\\workers\\separator-demucs``。
-
-    放在这里而不是某一侧，是因为**父进程与 worker 两侧都要知道这个约定**：
-    父进程照它拉起，worker 的实现要能当 ``python -m`` 的目标。
+    默认节点启动直接执行这个路径，不在运行时调用 uv 或任何包管理器。Windows 的
+    console script 带 ``.exe``，POSIX 没有后缀；脚本名由后端登记表给出。路径按
+    :func:`repo_path` 解析，所以与当前工作目录无关。
     """
-    return [
-        "uv",
-        "--project",
-        str(repo_path(project)),
-        "run",
-        "python",
-        "-m",
-        module,
-    ]
+    project_dir = repo_path(project)
+    if os.name == "nt":
+        return project_dir / ".venv" / "Scripts" / f"{script}.exe"
+    return project_dir / ".venv" / "bin" / script

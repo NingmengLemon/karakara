@@ -384,6 +384,37 @@ def test_force_stop_busy_instance_kills_and_removes_it() -> None:
         pool.close()
 
 
+def test_force_request_preempts_a_slow_graceful_close() -> None:
+    release = threading.Event()
+    forced = threading.Event()
+
+    class SlowCloseWorker(FakeWorker):
+        def close(self, grace_s: float | None = None) -> None:
+            del grace_s
+            release.wait(5.0)
+            self.closed = True
+
+        def force_stop(self) -> None:
+            self.killed = True
+            release.set()
+            forced.set()
+
+    registry = FakeRegistry(lambda spec: SlowCloseWorker(spec))
+    pool = Pool(registry=registry, grace_s=1.0)
+    spec = separator_spec()
+    try:
+        status = pool.warm(spec)
+        pool.stop(status.instance_id, StopMode.GRACEFUL)
+        worker = registry.created[0]
+        wait_until(lambda: worker.closed is False)
+        pool.stop(status.instance_id, StopMode.FORCE)
+        assert forced.wait(2.0)
+        wait_until(lambda: pool.get(status.instance_id) is None)
+        assert worker.killed
+    finally:
+        pool.close()
+
+
 def test_external_node_is_not_managed_by_stop() -> None:
     registry = FakeRegistry(managed=lambda spec: False)
     pool = Pool(registry=registry)
@@ -411,6 +442,33 @@ def test_close_is_idempotent_and_rejects_new_leases() -> None:
     with pytest.raises(PoolClosed):
         with pool.acquire(spec):
             pass
+
+
+def test_close_timeout_forces_stuck_graceful_close() -> None:
+    release = threading.Event()
+
+    class StuckCloseWorker(FakeWorker):
+        def close(self, grace_s: float | None = None) -> None:
+            del grace_s
+            release.wait(10.0)
+            self.closed = True
+
+        def force_stop(self) -> None:
+            self.killed = True
+            release.set()
+
+    registry = FakeRegistry(lambda spec: StuckCloseWorker(spec))
+    pool = Pool(registry=registry, grace_s=0.05)
+    spec = separator_spec()
+    pool.warm(spec)
+    started = time.monotonic()
+    try:
+        pool.close()
+    finally:
+        release.set()
+    assert time.monotonic() - started < 2.0
+    assert registry.created[0].killed
+    assert pool.list() == []
 
 
 def test_idle_ttl_reclaims_managed_instance() -> None:

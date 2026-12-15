@@ -11,12 +11,16 @@ def _build_capability(spec: Any) -> tuple[Any, bool]:
     from karakara_core.adapters import HttpAligner, SubprocessStemSeparator
 
     if spec.capability == "separator":
-        if spec.command is None:
+        if spec.url is not None:
             from karakara_core.compute.errors import NotImplementedError
 
             raise NotImplementedError(
                 "外部 URL 的分离节点客户端尚未接入；请给出本地启动命令"
             )
+        if spec.command is None:
+            from karakara_core.compute.errors import InvalidRequest
+
+            raise InvalidRequest("分离节点缺少 command")
         return (
             SubprocessStemSeparator(
                 command=list(spec.command),
@@ -24,6 +28,7 @@ def _build_capability(spec: Any) -> tuple[Any, bool]:
                 device=spec.device,
                 model_dir=spec.model_dir,
                 request_timeout=spec.request_timeout_s,
+                worker_tag=f"{spec.capability}-{spec.backend}",
             ),
             True,
         )
@@ -56,8 +61,7 @@ class Registry:
     def resolve(self, spec: Any) -> Any:
         """补全默认命令/URL，并校验后端已登记。
 
-        默认命令暂时仍指向 ``uv --project ... run``；阶段 4 会换成已同步 venv 的
-        console script，池不需要知道区别。
+        分离默认命令是已同步 venv 里的 console script，池按普通可执行入口启动。
         """
         from karakara_core.backends import (
             ALIGNER_BACKENDS,
@@ -72,7 +76,7 @@ class Registry:
                 raise InvalidRequest(f"未登记的分离后端: {spec.backend!r}")
             if spec.command is None and spec.url is None:
                 spec = replace(
-                    spec, command=tuple(worker_command(entry.project, entry.module))
+                    spec, command=tuple(worker_command(entry.project, entry.script))
                 )
             return spec
         if spec.capability == "aligner":
