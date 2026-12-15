@@ -103,7 +103,7 @@ uv run karakara-engine
 | `karakara_app/engine/` | engine HTTP 客户端（`client.py`）、自动发现/拉起与生命周期管理（`launcher.py`）、对齐/分离纯数据配置（`settings.py`）；无 UI 依赖 |
 | `karakara_app/workers/` | 后台 `QThread` 任务（`align.py`、`separate.py`、`draft_gap.py`） |
 | `karakara_app/dialogs/` | 各类对话框（`align.py`、`separate.py`、`engine.py`、`preferences.py`、`report.py`、`track_properties.py`） |
-| `karakara_app/ui/` | 主窗口与核心视图（`main_window.py`、`timeline.py`、`tap_workspace.py`、`preview.py`） |
+| `karakara_app/ui/` | 主窗口壳层与协作者（`main_window.py`、`inspector.py`、`engine_controller.py`、`lyric_editor.py`、`project_controller.py`）以及自定义视图（`timeline.py`、`tap_workspace.py`、`preview.py`） |
 
 测试：
 

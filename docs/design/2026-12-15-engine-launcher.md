@@ -26,7 +26,7 @@
 
 ## 2. 现有骨架的缺口
 
-当前 `app/src/karakara_app/engine_launcher.py` 已经具备基础的 `owned` / `attached` 区分、`GET /v1/health` 轮询探测与 `POST /v1/shutdown` 关闭，但在以下方面尚不足以应对真实桌面使用：
+当前 `app/src/karakara_app/engine/launcher.py` 已经具备基础的 `owned` / `attached` 区分、`GET /v1/health` 轮询探测与 `POST /v1/shutdown` 关闭，但在以下方面尚不足以应对真实桌面使用：
 
 1. 无单实例锁与发现机制：仅按配置的单个 URL 探测。两个 app 实例同时点击计算时，可能同时拉起两份 engine；外部 engine 监听在非默认端口时，app 也无法发现。
 2. 端口写死 8790 且调用链硬编码：Windows 每次重启后 Hyper-V/WinNAT 的 TCP 保留端口区间会漂移，若恰好覆盖 8790（或该端口被占用），启动直接失败；同时 `AlignSettings.resolved_engine_url()` / `SeparateSettings.resolved_engine_url()` 在地址留空时直接返回 `http://127.0.0.1:8790`，`MainWindow`、`TapWorkspace`、`DraftGapWorker` 与 `EngineDialog` 均未消费 `EngineSession.base_url`。
@@ -213,9 +213,9 @@ engine 入口（`karakara_engine/__main__.py`）改为预绑定 socket 并通过
 | `karakara_runtime/runtime_dir.py`（新增，纯标准库） | 统一解析 `runtime/` 与 `logs/` 目录、带 Windows 重试的 `engine.json` 原子读写与删除、日志轮转 |
 | `karakara_engine/config.py` & `app/routers/meta.py` | 允许 `KARAKARA_ENGINE_PORT=0` 与 `KARAKARA_ENGINE_PORT_FALLBACK`；`/v1/engine_manifest` 返回实际绑定端口 `actual_port` |
 | `karakara_engine/__main__.py` | 接入 `engine.lock` 单实例锁、预绑定 socket + 动态端口回退、握手输出与 `os.dup2` 重定向 fd 1、`engine.json` 写出与退出清理 |
-| `karakara_app/engine_launcher.py` | 接入 `launcher.lock`、发现文件优先复用、双步身份校验、握手读取、取消清理、Job Object 绑定、错误日志尾部提取 |
-| `karakara_app/align_dialog.py` & `separate_dialog.py` & `draft_gap_worker.py` | 区分用户配置 URL（允许空串自动模式）与运行时 `session.base_url` |
-| `karakara_app/main_window.py` & `tap_workspace.py` & `engine_dialog.py` | `_ensure_engine` 后台线程化与取消、全链路透传 `session.base_url`、状态栏归属指示与手动关闭引擎同步 |
+| `karakara_app/engine/launcher.py` | 接入 `launcher.lock`、发现文件优先复用、双步身份校验、握手读取、取消清理、Job Object 绑定、错误日志尾部提取 |
+| `karakara_app/engine/settings.py` & `workers/draft_gap.py` | 区分用户配置 URL（允许空串自动模式）与运行时 `session.base_url` |
+| `karakara_app/ui/engine_controller.py` & `ui/tap_workspace.py` & `dialogs/engine.py` | `ensure_running_async` 后台线程化与取消、全链路透传 `session.base_url`、状态栏归属指示与手动关闭引擎同步 |
 
 边界检查：`karakara_runtime.process` 与 `karakara_runtime.runtime_dir` 仅依赖标准库，纳入 `packages/karakara-runtime/tests/test_node.py` 的纯标准库 AST 检查；`app` 只新增对 `karakara_runtime` 的依赖，不触碰 `karakara_core.compute` 或 `karakara_core.adapters`，`test_architecture.py` 全部规则保持不变。
 
@@ -225,8 +225,8 @@ engine 入口（`karakara_engine/__main__.py`）改为预绑定 socket 并通过
 
 1. 下沉进程树、文件锁与运行时目录到 `karakara-runtime`：实现 `karakara_runtime.process` 与 `karakara_runtime.runtime_dir`，迁移 `local_launch.py` 复用之，扩展纯标准库 AST 闸门，补齐平台单元测试（含 `FileLock` 互斥/非继承、Windows `os.replace` 重试、日志轮转）。
 2. engine 侧单实例锁、端口回退与握手：更新 `config.py`、`meta.py`、`__main__.py` 与 lifespan，支持 `engine.lock`、`KARAKARA_ENGINE_PORT=0`、`KARAKARA_ENGINE_PORT_FALLBACK=1`、`KARAKARA_ENGINE_HANDSHAKE=1`、`actual_port` 与 `engine.json` 生命周期。
-3. 启动器接入发现、握手、取消、Job Object 与单一路径日志：升级 `app/src/karakara_app/engine_launcher.py`，覆盖自动模式、指定地址模式、单实例冲突报错、并发双启动防双池、僵尸发现文件自愈、取消回收与失败日志摘要。
-4. app 后台线程启动、动态端口全链路透传与状态栏指示：改造 `main_window.py`、`tap_workspace.py`、`align_dialog.py`、`separate_dialog.py`、`draft_gap_worker.py`、`engine_dialog.py`。
+3. 启动器接入发现、握手、取消、Job Object 与单一路径日志：升级 `app/src/karakara_app/engine/launcher.py`，覆盖自动模式、指定地址模式、单实例冲突报错、并发双启动防双池、僵尸发现文件自愈、取消回收与失败日志摘要。
+4. app 后台线程启动、动态端口全链路透传与状态栏指示：改造 `ui/engine_controller.py`、`ui/main_window.py`、`ui/tap_workspace.py`、`engine/settings.py`、`workers/draft_gap.py`、`dialogs/engine.py`。
 5. 文档与收尾：更新 `app/README.md`、`packages/karakara-engine/README.md` 与 `docs/current/environments.md`。
 
 ## 12. 验收清单
