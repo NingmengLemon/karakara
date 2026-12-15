@@ -376,7 +376,7 @@ def test_engine_launcher_reports_log_tail_and_missing_executable(
         logs_base=tmp_path / "logs2",
     )
     with pytest.raises(EngineError, match="boom-diagnostic-line"):
-        failing.ensure_running("")
+        failing.ensure_running(f"http://127.0.0.1:{_free_port()}")
 
 
 def test_owned_engine_is_closed_but_attached_session_is_not(
