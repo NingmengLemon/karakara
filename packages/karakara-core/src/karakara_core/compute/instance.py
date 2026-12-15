@@ -61,17 +61,23 @@ class NodeInstance:
     url: str | None = None
     stop_deadline: float | None = None
     stop_thread: object | None = field(default=None, repr=False)
+    stop_requested: bool = False
     force_requested: bool = False
     force_thread_started: bool = False
     start_error: BaseException | None = field(default=None, repr=False)
     retired: bool = False
 
     def status(self) -> InstanceStatus:
+        effective_state = (
+            InstanceState.STOPPING
+            if self.state is InstanceState.STARTING and self.stop_requested
+            else self.state
+        )
         return InstanceStatus(
             instance_id=self.instance_id,
             capability=self.spec.capability,
             spec=self.spec,
-            state=self.state,
+            state=effective_state,
             managed=self.managed,
             pid=self.pid,
             url=self.url,

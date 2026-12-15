@@ -156,14 +156,15 @@ class HttpSeparator:
             return
 
         def _send() -> None:
-            try:
-                self._session.delete(
-                    f"{self.base_url}/v1/requests/{request_id}",
-                    headers=self._headers(),
-                    timeout=2.0,
-                )
-            except requests.RequestException:
-                pass
+            with requests.Session() as cancel_session:
+                try:
+                    cancel_session.delete(
+                        f"{self.base_url}/v1/requests/{request_id}",
+                        headers=self._headers(),
+                        timeout=2.0,
+                    )
+                except requests.RequestException:
+                    pass
 
         threading.Thread(
             target=_send, name="karakara-remote-cancel", daemon=True
@@ -227,8 +228,8 @@ class HttpSeparator:
                 raise ComputeTimeout("等待分离节点响应超时") from exc
             except requests.RequestException as exc:
                 raise Crashed(f"分离请求中途连接中断: {exc}") from exc
-            should_release = True
             payload = self._json(response)
+            should_release = True
             returned_id = payload.get("request_id") or request_id
             if not isinstance(returned_id, str):
                 raise RequestFailed("worker 返回的 request_id 不合法")
@@ -240,12 +241,16 @@ class HttpSeparator:
             for name, meta in raw_stems.items():
                 if not isinstance(meta, dict):
                     raise RequestFailed(f"worker 返回的音轨描述不合法: {name!r}")
-                resolved[str(name)] = self._download_artifact(
-                    node_request_id=node_request_id,
-                    name=str(name),
-                    dest_dir=dest,
-                    meta=meta,
-                )
+                try:
+                    resolved[str(name)] = self._download_artifact(
+                        node_request_id=node_request_id,
+                        name=str(name),
+                        dest_dir=dest,
+                        meta=meta,
+                    )
+                except Crashed:
+                    should_release = False
+                    raise
             if self.VOCAL_STEM_NAME not in resolved:
                 raise RequestFailed(
                     f"worker 结果缺少 {self.VOCAL_STEM_NAME!r} 音轨，"

@@ -342,8 +342,26 @@ def test_compute_error_mapping_covers_all_protocol_codes() -> None:
         COMPUTE_ERROR_REMEDIATIONS,
         failure_from_exception,
     )
+    from karakara_runtime.node import ErrorCode
 
-    for code in COMPUTE_ERROR_REMEDIATIONS:
+    client_codes = {
+        "spawn_failed",
+        "executable_missing",
+        "node_exited",
+        "crashed",
+        "timeout",
+        "stopped",
+        "busy_timeout",
+        "pool_closed",
+        "not_managed",
+        "stop_failed",
+        "node_unreachable",
+        "registration_rejected",
+    }
+    expected_codes = {str(code) for code in ErrorCode} | client_codes
+    assert expected_codes <= set(COMPUTE_ERROR_REMEDIATIONS)
+
+    for code in sorted(expected_codes):
         failure = failure_from_exception(
             ComputeError(f"boom {code}", code=code, retryable=(code == "out_of_memory"))
         )

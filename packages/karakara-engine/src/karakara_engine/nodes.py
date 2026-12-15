@@ -73,9 +73,15 @@ def _probe(url: str, token: str) -> tuple[dict[str, Any], dict[str, Any]]:
             502,
             "registration_rejected",
             f"远程节点返回了非 JSON 响应: {exc}",
+            remediation="确认目标地址运行的是 karakara 计算节点且版本匹配。",
         ) from exc
     if not isinstance(info, dict) or not isinstance(health, dict):
-        raise ApiError(502, "registration_rejected", "远程节点探测响应必须是 JSON 对象")
+        raise ApiError(
+            502,
+            "registration_rejected",
+            "远程节点探测响应必须是 JSON 对象",
+            remediation="确认目标地址运行的是 karakara 计算节点且版本匹配。",
+        )
     return info, health
 
 
@@ -140,24 +146,28 @@ def create_node_app(pool: Pool, settings: Settings) -> FastAPI:
                 502,
                 "registration_rejected",
                 f"远程节点 health 状态异常: {health.get('status')!r}",
+                remediation="检查远程节点日志并确认节点健康后重新注册。",
             )
         if info.get("protocol") != PROTOCOL_VERSION:
             raise ApiError(
                 400,
                 "protocol_mismatch",
                 f"节点 /v1/info 协议版本不匹配: {info.get('protocol')!r}",
+                remediation="升级节点或 engine 到同一协议版本。",
             )
         if info.get("capability") != body.capability:
             raise ApiError(
                 400,
                 "registration_rejected",
                 f"节点能力不匹配: 期望 {body.capability}，收到 {info.get('capability')!r}",
+                remediation="检查节点启动参数与注册请求中的 capability。",
             )
         if info.get("backend") != body.backend:
             raise ApiError(
                 400,
                 "registration_rejected",
                 f"节点后端不匹配: 期望 {body.backend}，收到 {info.get('backend')!r}",
+                remediation="检查节点启动参数与注册请求中的 backend。",
             )
         spec = EndpointSpec(
             capability=body.capability,

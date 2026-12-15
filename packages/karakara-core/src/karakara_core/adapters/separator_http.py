@@ -115,7 +115,7 @@ class SubprocessStemSeparator:
             env.setdefault("KARAKARA_WORKER_TAG", self._worker_tag)
         env["KARAKARA_NODE_TOKEN"] = token
         timeout = (
-            self._request_timeout
+            max(self._request_timeout, 5.0)
             if self._request_timeout is not None
             else _HANDSHAKE_TIMEOUT_S
         )

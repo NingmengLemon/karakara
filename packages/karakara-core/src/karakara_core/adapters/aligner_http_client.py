@@ -113,9 +113,10 @@ class HttpAlignerClient:
         with self._active_lock:
             if request_id is not None:
                 entry = self._active_requests.get(request_id)
-                targets = [entry] if entry is not None else []
+                candidates = [entry] if entry is not None else []
             else:
-                targets = list(self._active_requests.values())
+                candidates = list(self._active_requests.values())
+            targets = [item for item in candidates if not item.cancelled]
             for item in targets:
                 item.cancelled = True
                 item.done.set()
@@ -123,18 +124,18 @@ class HttpAlignerClient:
             return
 
         def _notify(items: list[_InFlightRequest]) -> None:
-            for item in items:
-                if item.session is not None and not self._custom_session:
-                    with suppress(Exception):
-                        item.session.close()
-                try:
-                    requests.delete(
-                        f"{self.base_url}/v1/requests/{item.request_id}",
-                        headers=self._headers(),
-                        timeout=2.0,
-                    )
-                except requests.RequestException:
-                    logger.debug("对齐节点取消失败: %s", item.request_id, exc_info=True)
+            with requests.Session() as cancel_session:
+                for item in items:
+                    try:
+                        cancel_session.delete(
+                            f"{self.base_url}/v1/requests/{item.request_id}",
+                            headers=self._headers(),
+                            timeout=2.0,
+                        )
+                    except requests.RequestException:
+                        logger.debug(
+                            "对齐节点取消失败: %s", item.request_id, exc_info=True
+                        )
 
         threading.Thread(
             target=_notify,
@@ -142,6 +143,13 @@ class HttpAlignerClient:
             name="karakara-aligner-cancel",
             daemon=True,
         ).start()
+
+    @staticmethod
+    def _decode_json(resp: requests.Response, label: str) -> Any:
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise RequestFailed(f"对齐节点 {label} 返回了非 JSON 响应: {exc}") from exc
 
     def health(self, timeout: float | None = None) -> dict[str, Any]:
         """健康检查。"""
@@ -159,7 +167,10 @@ class HttpAlignerClient:
         except requests.RequestException as exc:
             raise NodeUnreachable(f"无法连接对齐节点 {self.base_url}: {exc}") from exc
         _raise_for_error(resp)
-        return resp.json()
+        payload = self._decode_json(resp, "/v1/health")
+        if not isinstance(payload, dict):
+            raise RequestFailed("节点 /v1/health 响应必须是 JSON 对象")
+        return payload
 
     def info(self, timeout: float | None = None) -> dict[str, Any]:
         """询问节点协议版本、能力、后端与模型可用性（不加载模型）。"""
@@ -176,7 +187,7 @@ class HttpAlignerClient:
         except requests.RequestException as exc:
             raise NodeUnreachable(f"无法连接对齐节点 {self.base_url}: {exc}") from exc
         _raise_for_error(resp)
-        payload = resp.json()
+        payload = self._decode_json(resp, "/v1/info")
         if not isinstance(payload, dict):
             raise RequestFailed("节点 /v1/info 响应必须是 JSON 对象")
         return payload
@@ -241,7 +252,7 @@ class HttpAlignerClient:
         if resp is None:
             raise Crashed("对齐请求未收到响应")
         _raise_for_error(resp)
-        return resp.json()
+        return self._decode_json(resp, "/v1/align")
 
     def align(
         self,

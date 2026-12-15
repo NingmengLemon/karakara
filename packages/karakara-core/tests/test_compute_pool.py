@@ -646,3 +646,66 @@ def test_async_warm_returns_starting_with_real_id_and_supports_stop() -> None:
     finally:
         gate.set()
         pool.close()
+
+
+def test_concurrent_warm_and_acquire_do_not_exceed_max_instances() -> None:
+    """并发 warm + acquire 必须共享 STARTING 占位，不能突破 max_instances_per_spec=1。"""
+    gate = threading.Event()
+    entered = threading.Event()
+
+    class SlowStartWorker(FakeWorker):
+        def info(self) -> dict[str, Any]:
+            entered.set()
+            gate.wait(timeout=5.0)
+            return super().info()
+
+    registry = FakeRegistry(SlowStartWorker)
+    pool = Pool(max_instances_per_spec=1, registry=registry)
+    spec = separator_spec()
+    acquired_ids: list[str] = []
+
+    def _acquire() -> None:
+        with pool.acquire(spec) as lease:
+            acquired_ids.append(lease.instance_id)
+
+    try:
+        starting = pool.warm(spec, wait_ready=False)
+        assert entered.wait(timeout=2.0)
+        worker = threading.Thread(target=_acquire)
+        worker.start()
+        time.sleep(0.1)
+        gate.set()
+        worker.join(timeout=3.0)
+        assert not worker.is_alive()
+        assert len(registry.created) == 1
+        assert acquired_ids == [starting.instance_id]
+    finally:
+        gate.set()
+        pool.close()
+
+
+def test_close_waits_for_starting_instance_cleanup() -> None:
+    """STARTING 期间调用 close()，不会提前返回留下未清理的实例。"""
+    gate = threading.Event()
+    entered = threading.Event()
+
+    class SlowStartWorker(FakeWorker):
+        def info(self) -> dict[str, Any]:
+            entered.set()
+            gate.wait(timeout=5.0)
+            return super().info()
+
+    registry = FakeRegistry(SlowStartWorker)
+    pool = Pool(registry=registry, grace_s=2.0)
+    spec = separator_spec()
+    pool.warm(spec, wait_ready=False)
+    assert entered.wait(timeout=2.0)
+
+    def _release() -> None:
+        time.sleep(0.15)
+        gate.set()
+
+    threading.Thread(target=_release, daemon=True).start()
+    pool.close(timeout_s=2.0)
+    assert pool.list() == []
+    assert registry.created[0].closed or registry.created[0].killed

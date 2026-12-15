@@ -28,6 +28,7 @@ _COMPUTE_STATUS: dict[str, int] = {
     "not_implemented": 422,
     "decode_failed": 422,
     "cancelled": 409,
+    "stopped": 409,
     "spawn_failed": 500,
     "node_exited": 502,
     "crashed": 502,

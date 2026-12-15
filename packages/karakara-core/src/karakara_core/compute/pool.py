@@ -30,6 +30,7 @@ from karakara_core.compute.errors import (
     ProtocolMismatch,
     SpawnFailed,
     StartError,
+    Stopped,
 )
 from karakara_core.compute.instance import (
     InstanceState,
@@ -114,7 +115,6 @@ class Pool:
         self._registry = registry or Registry()
         self._cond = threading.Condition(threading.RLock())
         self._instances: dict[str, NodeInstance] = {}
-        self._starting: set[tuple[object, ...]] = set()
         self._waiters = 0
         self._closed = False
         self._reaper = threading.Thread(
@@ -140,6 +140,38 @@ class Pool:
         finally:
             self._release_lease(lease)
 
+    def _find_warm_candidate_locked(
+        self, key: tuple[object, ...]
+    ) -> NodeInstance | None:
+        for instance in self._instances.values():
+            if (
+                instance.spec.key() == key
+                and not instance.stop_requested
+                and instance.state
+                in (
+                    InstanceState.STARTING,
+                    InstanceState.READY,
+                    InstanceState.IDLE,
+                    InstanceState.BUSY,
+                )
+            ):
+                return instance
+        return None
+
+    def _reserve_start_locked(self, resolved: EndpointSpec) -> NodeInstance:
+        managed = resolved.command is not None
+        entry = NodeInstance(
+            instance_id=uuid.uuid4().hex,
+            spec=resolved,
+            worker=None,
+            managed=managed,
+            state=InstanceState.STARTING,
+            url=resolved.url if not managed else None,
+        )
+        self._instances[entry.instance_id] = entry
+        self._cond.notify_all()
+        return entry
+
     def warm(
         self,
         spec: EndpointSpec,
@@ -157,8 +189,6 @@ class Pool:
         resolved = self._registry.resolve(spec)
         key = resolved.key()
         deadline = None if timeout_s is None else time.monotonic() + max(0.0, timeout_s)
-        entry: NodeInstance | None = None
-        should_spawn = False
         with self._cond:
             if self._closed:
                 raise PoolClosed("池已关闭")
@@ -166,70 +196,16 @@ class Pool:
                 external = self._find_compatible_external_locked(spec)
                 if external is not None:
                     return external.status()
-            existing = [
-                instance
-                for instance in self._instances.values()
-                if instance.spec.key() == key
-                and instance.state
-                in (
-                    InstanceState.STARTING,
-                    InstanceState.READY,
-                    InstanceState.IDLE,
-                    InstanceState.BUSY,
-                )
-            ]
-            if existing:
-                entry = existing[0]
-            else:
-                should_spawn = True
-        if should_spawn:
-            try:
-                worker, managed = self._registry.build(resolved)
-            except ComputeError:
-                raise
-            except Exception as exc:
-                raise SpawnFailed(f"构造节点客户端失败: {exc}") from exc
-            with self._cond:
-                if self._closed:
-                    self._close_worker_quietly(worker)
-                    raise PoolClosed("池已关闭")
-                existing = [
-                    instance
-                    for instance in self._instances.values()
-                    if instance.spec.key() == key
-                    and instance.state
-                    in (
-                        InstanceState.STARTING,
-                        InstanceState.READY,
-                        InstanceState.IDLE,
-                        InstanceState.BUSY,
-                    )
-                ]
-                if existing:
-                    entry = existing[0]
-                    discard_worker = worker
-                else:
-                    discard_worker = None
-                    entry = NodeInstance(
-                        instance_id=uuid.uuid4().hex,
-                        spec=resolved,
-                        worker=worker,
-                        managed=managed,
-                        state=InstanceState.STARTING,
-                        url=resolved.url if not managed else None,
-                    )
-                    self._instances[entry.instance_id] = entry
-                    self._cond.notify_all()
-                    threading.Thread(
-                        target=self._finish_start,
-                        args=(entry,),
-                        name=f"karakara-pool-start-{entry.instance_id[:8]}",
-                        daemon=True,
-                    ).start()
-            if discard_worker is not None:
-                self._close_worker_quietly(discard_worker)
+            entry = self._find_warm_candidate_locked(key)
+            if entry is None:
+                entry = self._reserve_start_locked(resolved)
+                threading.Thread(
+                    target=self._finish_start,
+                    args=(entry,),
+                    name=f"karakara-pool-start-{entry.instance_id[:8]}",
+                    daemon=True,
+                ).start()
 
-        assert entry is not None
         if not wait_ready:
             return entry.status()
 
@@ -246,54 +222,81 @@ class Pool:
                 if entry.start_error is not None:
                     raise entry.start_error
                 raise StartError(entry.error or "节点启动失败")
-            if self._closed and entry.state in (
-                InstanceState.STOPPING,
-                InstanceState.EXITED,
-            ):
-                raise PoolClosed("启动期间池已关闭")
+            if entry.state in (InstanceState.STOPPING, InstanceState.EXITED):
+                if self._closed:
+                    raise PoolClosed("启动期间池已关闭")
+                raise Stopped("预热期间实例被停止")
             return entry.status()
 
     def _finish_start(self, entry: NodeInstance) -> None:
+        worker: Any = None
         try:
-            info = entry.worker.info()
+            try:
+                worker, managed = self._registry.build(entry.spec)
+            except ComputeError:
+                raise
+            except Exception as exc:
+                raise SpawnFailed(f"构造节点客户端失败: {exc}") from exc
+            with self._cond:
+                entry.worker = worker
+                entry.managed = managed
+                entry.url = entry.spec.url if not managed else None
+                cancelled_early = self._closed or entry.stop_requested
+                force = entry.force_requested or self._closed
+            if cancelled_early:
+                self._cleanup_aborted_start(entry, worker, force=force)
+                return
+
+            info = worker.info()
             self._validate_info(entry.spec, info)
-            pid = getattr(entry.worker, "pid", None) if entry.managed else None
-            url = (
-                entry.spec.url
-                if not entry.managed
-                else getattr(entry.worker, "url", None)
-            )
+            pid = getattr(worker, "pid", None) if managed else None
+            url = entry.spec.url if not managed else getattr(worker, "url", None)
             now = time.monotonic()
-        except BaseException as exc:  # noqa: BLE001 - 后台启动线程需捕获全部异常并转发给等待方
+        except BaseException as exc:  # noqa: BLE001 - 启动线程需捕获全部异常并转发给等待方
             converted = self._convert_start_error(exc)
             with self._cond:
-                entry.start_error = converted
-                entry.error = str(converted)
-                entry.state = InstanceState.FAILED
+                aborted = self._closed or entry.stop_requested
+                if aborted:
+                    entry.state = InstanceState.EXITED
+                else:
+                    entry.start_error = converted
+                    entry.error = str(converted)
+                    entry.state = InstanceState.FAILED
                 self._instances.pop(entry.instance_id, None)
                 self._cond.notify_all()
-            self._close_worker_quietly(entry.worker)
+            if worker is not None:
+                self._close_worker_quietly(worker)
             return
 
         with self._cond:
-            if self._closed or entry.state in (
-                InstanceState.STOPPING,
-                InstanceState.EXITED,
-                InstanceState.FAILED,
-            ):
+            if self._closed or entry.stop_requested:
+                force = entry.force_requested or self._closed
+                entry.state = InstanceState.STOPPING
+                self._cond.notify_all()
+            else:
+                entry.pid = pid
+                entry.url = url
+                entry.info = info if isinstance(info, dict) else None
+                entry.started_at = now
+                entry.last_used_at = now
                 entry.state = InstanceState.READY
-                self._trigger_stop_locked(
-                    entry, force=entry.force_requested or self._closed
-                )
                 self._cond.notify_all()
                 return
-            entry.pid = pid
-            entry.url = url
-            entry.info = info if isinstance(info, dict) else None
-            entry.started_at = now
-            entry.last_used_at = now
-            entry.state = InstanceState.READY
-            self._cond.notify_all()
+        self._cleanup_aborted_start(entry, worker, force=force)
+
+    def _cleanup_aborted_start(
+        self, entry: NodeInstance, worker: Any, *, force: bool
+    ) -> None:
+        try:
+            if force or not entry.managed:
+                self._force_close_worker(worker)
+            else:
+                self._close_worker_gracefully(worker, self._grace_s)
+        finally:
+            with self._cond:
+                entry.state = InstanceState.EXITED
+                self._instances.pop(entry.instance_id, None)
+                self._cond.notify_all()
 
     @staticmethod
     def _convert_start_error(exc: BaseException) -> BaseException:
@@ -423,8 +426,10 @@ class Pool:
                     self._trigger_stop_locked(entry, force=True)
                 return entry.status()
             if entry.state is InstanceState.STARTING:
-                entry.state = InstanceState.STOPPING
-                entry.force_requested = resolved_mode is StopMode.FORCE
+                entry.stop_requested = True
+                entry.force_requested = entry.force_requested or (
+                    resolved_mode is StopMode.FORCE
+                )
                 self._cond.notify_all()
                 return entry.status()
             if resolved_mode is StopMode.FORCE:
@@ -455,6 +460,9 @@ class Pool:
                     self._instances.pop(entry.instance_id, None)
                     entry.state = InstanceState.EXITED
                     to_close.append(entry)
+                elif entry.state is InstanceState.STARTING:
+                    entry.stop_requested = True
+                    entry.force_requested = True
                 elif entry.state not in (InstanceState.STOPPING, InstanceState.EXITED):
                     entry.stop_deadline = deadline
                     if entry.active_leases > 0:
@@ -473,13 +481,18 @@ class Pool:
                 for entry in list(self._instances.values()):
                     if entry.managed:
                         entry.force_requested = True
-                        self._trigger_stop_locked(entry, force=True)
+                        if entry.state is InstanceState.STARTING:
+                            entry.stop_requested = True
+                        else:
+                            self._trigger_stop_locked(entry, force=True)
                     else:
                         self._instances.pop(entry.instance_id, None)
                         entry.state = InstanceState.EXITED
                 self._cond.notify_all()
                 force_entries = [
-                    entry for entry in list(self._instances.values()) if entry.managed
+                    entry
+                    for entry in list(self._instances.values())
+                    if entry.managed and entry.worker is not None
                 ]
         if deadline_reached:
             # 正在优雅关闭的节点可能在 adapter 的预算等待里；直接强停，
@@ -541,7 +554,7 @@ class Pool:
         try:
             while True:
                 lease: Lease | None = None
-                start_needed = False
+                starting_entry: NodeInstance | None = None
                 with self._cond:
                     if self._closed:
                         raise PoolClosed("池已关闭")
@@ -565,8 +578,7 @@ class Pool:
                             and self._find_compatible_external_locked(spec) is not None
                         )
                         if not blocking_external and self._can_start_locked(key):
-                            self._starting.add(key)
-                            start_needed = True
+                            starting_entry = self._reserve_start_locked(resolved)
                         else:
                             self._waiters += 1
                             try:
@@ -590,28 +602,29 @@ class Pool:
                         self._cond.notify_all()
                     self._close_worker_quietly(entry.worker)
                     continue
-                assert start_needed
+                assert starting_entry is not None
                 # 启动放在锁外：握手/模型检查可能耗时，不能阻塞其它 spec。
-                try:
-                    entry = self._start_for_spec(resolved)
-                except BaseException:
-                    with self._cond:
-                        self._starting.discard(key)
-                        self._cond.notify_all()
-                    raise
+                self._finish_start(starting_entry)
                 with self._cond:
-                    self._starting.discard(key)
+                    if starting_entry.state is InstanceState.FAILED:
+                        if starting_entry.start_error is not None:
+                            raise starting_entry.start_error
+                        raise StartError(starting_entry.error or "节点启动失败")
                     if self._closed:
-                        entry.state = InstanceState.STOPPING
-                        self._trigger_stop_locked(entry, force=True)
-                        self._cond.notify_all()
+                        if starting_entry.instance_id in self._instances:
+                            self._trigger_stop_locked(starting_entry, force=True)
+                            self._cond.notify_all()
                         raise PoolClosed("启动期间池已关闭")
-                    self._instances[entry.instance_id] = entry
-                    entry.active_leases = 1
-                    entry.state = InstanceState.BUSY
-                    entry.last_used_at = time.monotonic()
+                    if starting_entry.state in (
+                        InstanceState.STOPPING,
+                        InstanceState.EXITED,
+                    ):
+                        raise Stopped("启动期间实例被停止")
+                    starting_entry.active_leases = 1
+                    starting_entry.state = InstanceState.BUSY
+                    starting_entry.last_used_at = time.monotonic()
                     self._cond.notify_all()
-                    lease = Lease(self, entry)
+                    lease = Lease(self, starting_entry)
                     lease._subscribe(cancel)
                     return lease
         finally:
@@ -637,12 +650,11 @@ class Pool:
         return None
 
     def _can_start_locked(self, key: tuple[object, ...]) -> bool:
-        if key in self._starting:
-            return False
         count = sum(
             1
             for entry in self._instances.values()
             if entry.spec.key() == key
+            and not entry.stop_requested
             and entry.state
             not in (InstanceState.STOPPING, InstanceState.EXITED, InstanceState.FAILED)
         )
@@ -782,36 +794,6 @@ class Pool:
 
     # ---------- 启动 ----------
 
-    def _start_for_spec(self, spec: EndpointSpec) -> NodeInstance:
-        try:
-            worker, managed = self._registry.build(spec)
-        except ComputeError:
-            raise
-        except Exception as exc:
-            raise SpawnFailed(f"构造节点客户端失败: {exc}") from exc
-        try:
-            info = worker.info()
-            self._validate_info(spec, info)
-            pid = getattr(worker, "pid", None) if managed else None
-            url = spec.url if not managed else getattr(worker, "url", None)
-            now = time.monotonic()
-            entry = NodeInstance(
-                instance_id=uuid.uuid4().hex,
-                spec=spec,
-                worker=worker,
-                managed=managed,
-                state=InstanceState.READY,
-                started_at=now,
-                last_used_at=now,
-                info=info if isinstance(info, dict) else None,
-                pid=pid,
-                url=url,
-            )
-            return entry
-        except BaseException as exc:
-            self._close_worker_quietly(worker)
-            raise self._convert_start_error(exc) from exc
-
     @staticmethod
     def _validate_info(spec: EndpointSpec, info: Any) -> None:
         if not isinstance(info, dict):
@@ -848,7 +830,7 @@ class Pool:
             wait_for = max(0.05, scan_interval)
             external_to_close: list[Any] = []
             with self._cond:
-                if self._closed and not self._instances and not self._starting:
+                if self._closed and not self._instances:
                     return
                 for entry in list(self._instances.values()):
                     if entry.state is InstanceState.DRAINING:
