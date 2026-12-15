@@ -162,14 +162,22 @@ import adapters」的反向依赖。
 ```python
 class StemSeparator(Protocol):
     VOCAL_STEM_NAME: ClassVar[str]
-    def separate(self, audio: Path, dest_dir: Path, *,
-                 stems: Sequence[str] | None = None) -> dict[str, Path]: ...
+
+    def separate(
+        self, audio: Path, dest_dir: Path, *, stems: Sequence[str] | None = None
+    ) -> dict[str, Path]: ...
+
 
 class Aligner(Protocol):
-    def align(self, audio: NpAudioData | NpAudioSamples, text: str,
-              sample_rate: int = DEFAULT_SAMPLE_RATE, *,
-              language: LangCode | None = None,
-              ja_granularity: str | None = None) -> list[AlignedWord]: ...
+    def align(
+        self,
+        audio: NpAudioData | NpAudioSamples,
+        text: str,
+        sample_rate: int = DEFAULT_SAMPLE_RATE,
+        *,
+        language: LangCode | None = None,
+        ja_granularity: str | None = None,
+    ) -> list[AlignedWord]: ...
 ```
 
 `AbstractStemSeparator` 与 `AbstractAligner` 删除。能力层的文件式分离契约保留原设计
@@ -182,16 +190,16 @@ class Aligner(Protocol):
 @dataclass(frozen=True)
 class EndpointSpec:
     capability: Literal["separator", "aligner"]
-    backend: str                      # demucs / audio-separator / hfa
-    model: str | None = None          # 分离模型；aligner 忽略
-    device: str | None = None         # cuda:0 / cpu；aligner 忽略
+    backend: str  # demucs / audio-separator / hfa
+    model: str | None = None  # 分离模型；aligner 忽略
+    device: str | None = None  # cuda:0 / cpu；aligner 忽略
     model_dir: Path | None = None
-    command: tuple[str, ...] | None = None   # 本地拉起 argv；只能来自宿主配置
-    url: str | None = None            # 已启动节点地址；远程或手动启动时给出
+    command: tuple[str, ...] | None = None  # 本地拉起 argv；只能来自宿主配置
+    url: str | None = None  # 已启动节点地址；远程或手动启动时给出
     request_timeout_s: float | None = None
-    idle_ttl_s: float | None = None   # 覆盖池默认值
+    idle_ttl_s: float | None = None  # 覆盖池默认值
 
-    def key(self) -> tuple: ...       # 参与池键的规范化字段
+    def key(self) -> tuple: ...  # 参与池键的规范化字段
 ```
 
 - `command` 与 `url` 二选一。给 `command` 表示本地拉起受管节点；给 `url` 表示接入
@@ -209,8 +217,15 @@ class EndpointSpec:
 
 ```python
 class InstanceState(StrEnum):
-    STARTING = "starting"; READY = "ready"; BUSY = "busy"; IDLE = "idle"
-    DRAINING = "draining"; STOPPING = "stopping"; EXITED = "exited"; FAILED = "failed"
+    STARTING = "starting"
+    READY = "ready"
+    BUSY = "busy"
+    IDLE = "idle"
+    DRAINING = "draining"
+    STOPPING = "stopping"
+    EXITED = "exited"
+    FAILED = "failed"
+
 
 @dataclass(frozen=True)
 class InstanceStatus:
@@ -218,21 +233,23 @@ class InstanceStatus:
     capability: str
     spec: EndpointSpec
     state: InstanceState
-    managed: bool                 # False = 外部节点，只能探活、调用与断开
+    managed: bool  # False = 外部节点，只能探活、调用与断开
     pid: int | None
     url: str | None
     active_leases: int
     started_at: float | None
     last_used_at: float | None
-    info: dict[str, Any] | None   # 节点自报：设备、模型、版本、可用性
+    info: dict[str, Any] | None  # 节点自报：设备、模型、版本、可用性
     error: str | None
+
 
 class Instance(Protocol):
     spec: EndpointSpec
-    def start(self) -> None: ...                       # 启动本地节点或探活外部节点
-    def stop(self, mode: StopMode) -> None: ...        # 仅 managed 节点
-    def probe(self) -> bool: ...                       # 存活且可用，不修改状态
-    def cancel_request(self) -> None: ...              # 取消当前请求
+
+    def start(self) -> None: ...  # 启动本地节点或探活外部节点
+    def stop(self, mode: StopMode) -> None: ...  # 仅 managed 节点
+    def probe(self) -> bool: ...  # 存活且可用，不修改状态
+    def cancel_request(self) -> None: ...  # 取消当前请求
     def status(self) -> InstanceStatus: ...
 ```
 
@@ -244,15 +261,24 @@ class Instance(Protocol):
 
 ```python
 class Pool:
-    def __init__(self, *, max_instances_per_spec: int = 1,
-                 idle_ttl_s: float = 900.0, grace_s: float = 10.0,
-                 registry: Registry | None = None) -> None: ...
+    def __init__(
+        self,
+        *,
+        max_instances_per_spec: int = 1,
+        idle_ttl_s: float = 900.0,
+        grace_s: float = 10.0,
+        registry: Registry | None = None,
+    ) -> None: ...
 
     @contextmanager
-    def acquire(self, spec: EndpointSpec, *,
-                wait_s: float | None = None,
-                cancel: CancelToken | None = None) -> Iterator[Lease]: ...
-    def warm(self, spec: EndpointSpec) -> InstanceStatus: ...   # 幂等，见 §9.1
+    def acquire(
+        self,
+        spec: EndpointSpec,
+        *,
+        wait_s: float | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Iterator[Lease]: ...
+    def warm(self, spec: EndpointSpec) -> InstanceStatus: ...  # 幂等，见 §9.1
     def list(self) -> list[InstanceStatus]: ...
     def stop(self, instance_id: str, mode: StopMode) -> InstanceStatus: ...
     def close(self, *, timeout_s: float | None = None) -> None: ...  # 幂等
@@ -678,6 +704,38 @@ app 拉起本地 engine 与连接已有 engine 两种方式都支持：
 ## 11. 迁移阶段
 
 每一步保持 `just check` 绿；每一步结束都能独立回滚。
+
+### 阶段 0 的回归测试清单
+
+必须保持不变的现有契约：
+
+- core 产物逐字节与报告：`packages/karakara-core/tests/test_core.py`、`test_service.py`、
+  `test_offset*.py`、`test_trim.py`、`test_zero_length.py`、`test_loss_report.py`、
+  `test_io.py`、`test_metadata.py`、`test_lang.py`。
+- 对齐客户端响应形状：`packages/karakara-core/tests/test_http_aligner.py`。
+- 分离客户端协议与生命周期：`packages/karakara-core/tests/test_separator_subprocess.py`
+  （显式命令来源的断言除外）。
+- worker 布局与依赖方向：`tests/test_worker_layout.py`（worker 不依赖 core、标签唯一、
+  独立 project 属于 worker 的断言）；engine 进入 workspace 后只改 engine 成员断言。
+- engine job API 形状与生命周期：`packages/karakara-engine/tests/test_align_api.py`、
+  `test_manager.py`、`test_meta.py`。
+- app 纯手动路径：`app/tests/` 中不涉及计算资源的工程、时间轴、播放、LRC 序列化测试。
+- 新增真实 HTTP 链路：`tests/test_fake_http_node.py`（假节点握手、延迟、崩溃、令牌与
+  孙进程配置、`HttpAligner` 真实 multipart 往返）。
+
+有意改变、应随对应阶段更新：
+
+- CLI 收缩与去交互：`packages/karakara-cli/tests/test_cli.py`、`test_batch.py` 中
+  `--batch-dir`、目录发现、交互式补全与批处理复用断言；完成后包移入
+  `karakara_core.cli`。
+- engine 并发每 job 独占：`packages/karakara-engine/tests/test_runner.py` 的
+  `test_concurrent_factory_gives_each_job_its_own_separator` 改为池排队断言。
+- app 进程内计算路径：`app/tests/test_align.py`、`app/tests/test_separate.py`、
+  `app/tests/test_draft_gap_worker.py`、`app/tests/test_engine_client.py` 中进程内
+  计算与 Pool 假设改为仅 engine HTTP；纯手动路径测试不变。
+- 架构与布局：`packages/karakara-core/tests/test_architecture.py` 的包级规则改为
+  模块级规则；`tests/test_worker_layout.py` 的 workspace 成员断言随 engine 进入
+  workspace 更新。
 
 0. **特征测试与注入缝**：加只依赖标准库的假 HTTP 计算节点（可配置慢启动、延迟、
    崩溃、派生孙进程），先在 spec 构造与本地启动器处加可注入的缝，让 CLI、engine
