@@ -16,7 +16,7 @@ from typing import Any
 import numpy as np
 import pytest
 import requests
-from karakara_core.adapters import HttpAligner
+from karakara_core.adapters import HttpAligner, HttpSeparator
 from karakara_runtime.paths import REPO_ROOT
 
 FAKE_NODE = REPO_ROOT / "tests" / "support" / "fake_http_node.py"
@@ -96,6 +96,25 @@ def test_real_http_aligner_chain(tmp_path: Path) -> None:
         finally:
             aligner.close()
     assert [(word.word, word.position) for word in words] == [("hello world", (0, 500))]
+
+
+def test_real_http_separator_chain(tmp_path: Path) -> None:
+    """HttpSeparator 走真实 HTTP multipart、产物下载与 request 清理。"""
+    audio = tmp_path / "source.wav"
+    audio.write_bytes(b"fake-audio")
+    with running_fake_node(
+        "--capability", "separator", "--backend", "demucs", "--token", "secret"
+    ) as (_, handshake):
+        separator = HttpSeparator(
+            _base_url(handshake), token="secret", request_timeout_s=5.0
+        )
+        try:
+            info = separator.info()
+            assert info["backend"] == "demucs"
+            stems = separator.separate(audio, tmp_path / "out", stems=["vocals"])
+        finally:
+            separator.close()
+    assert stems["vocals"].read_bytes() == b"fake-audio"
 
 
 def test_fake_node_slow_start_delays_handshake(tmp_path: Path) -> None:

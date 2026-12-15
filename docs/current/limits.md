@@ -55,10 +55,14 @@
 - **app 多轨已能混音，但还没有按歌手拆 stem。** 歌词轨/参考音频轨可增删、排序、改颜色/
   高度、启用/独奏、改 gain，并绑定歌手/语言；还没有专门的多歌手路由。Align 只针对当前
   活动歌词轨。
-- **engine 有 align 与 separate job API，`analyze` 尚未实现。** `only_lines` 与 align 时
-  上传已分离 `vocals` 跳过分离已支持。取消本地受管分离节点会强停进程树；单次对齐请求仍
-  只能等返回或超时。job 表在内存里，重启或 TTL 过期后旧 job 会丢。见
-  [engine README](../../packages/karakara-engine/README.md)。
+- **engine 有 align/separate job、实例接口与 `/v1/shutdown`，`analyze` 尚未实现。**
+  `only_lines` 与 align 时上传已分离 `vocals` 跳过分离已支持。取消本地受管分离节点会强停
+  进程树；单次对齐请求仍只能等返回或超时。job 表在内存里，重启或 TTL 过期后旧 job 会丢。
+  控制面只能绑定回环地址；远程节点通过显式开启的节点面和预共享令牌注册，app 不接触
+  pid/argv/端口。见 [engine README](../../packages/karakara-engine/README.md)。
+- **app 启动/连接 engine 仍由用户外部启动（owned/attached 启动器尚未实现）。** 当前 app
+  通过 Engine URL 连接已启动的 engine，并可在 Engine 菜单查看与管理实例；退出时不会
+  关闭外部 engine。
 - **本地节点直接执行已同步 venv 的 console script 或显式 command，运行时不同步 uv 环境。**
   缺少入口会报 `executable_missing`；Windows 用 Job Object（失败回退 taskkill）清理进程树，
   POSIX 用独立进程组。worker 环境要在安装/开发阶段手动 `uv sync --project ...`，见

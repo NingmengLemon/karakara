@@ -20,6 +20,10 @@ _ENV_NAMES = (
     "KARAKARA_SEPARATOR_TIMEOUT",
     "KARAKARA_WORKER_IDLE_TTL_S",
     "KARAKARA_SHUTDOWN_GRACE_S",
+    "KARAKARA_NODE_HOST",
+    "KARAKARA_NODE_PORT",
+    "KARAKARA_NODE_TOKEN",
+    "KARAKARA_NODE_ALLOWED_HOSTS",
     "KARAKARA_LOG_LEVEL",
     "KARAKARA_LOG_FILE",
 )
@@ -43,6 +47,8 @@ def test_defaults() -> None:
     assert settings.separator_timeout_s == 900.0
     assert settings.worker_idle_ttl_s == 900.0
     assert settings.shutdown_grace_s == 15.0
+    assert settings.node_plane_enabled is False
+    assert settings.node_token is None
     assert settings.aligner_url is None
     assert settings.log_file is None
     assert settings.allowed_aligner_hosts() == {
@@ -76,7 +82,7 @@ def test_explicit_allowed_hosts_extend_the_loopback_default(
 
 
 def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    monkeypatch.setenv("KARAKARA_ENGINE_HOST", "0.0.0.0")
+    monkeypatch.setenv("KARAKARA_ENGINE_HOST", "127.0.0.1")
     monkeypatch.setenv("KARAKARA_ENGINE_PORT", "9001")
     monkeypatch.setenv("KARAKARA_TEMP_DIR", str(tmp_path))
     monkeypatch.setenv("KARAKARA_ALIGNER_URL", "http://127.0.0.1:8788")
@@ -87,12 +93,16 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("KARAKARA_SEPARATOR_TIMEOUT", "300")
     monkeypatch.setenv("KARAKARA_WORKER_IDLE_TTL_S", "42")
     monkeypatch.setenv("KARAKARA_SHUTDOWN_GRACE_S", "7")
+    monkeypatch.setenv("KARAKARA_NODE_HOST", "127.0.0.1")
+    monkeypatch.setenv("KARAKARA_NODE_PORT", "8791")
+    monkeypatch.setenv("KARAKARA_NODE_TOKEN", "secret-token")
+    monkeypatch.setenv("KARAKARA_NODE_ALLOWED_HOSTS", "node.lan, 10.0.0.5")
     monkeypatch.setenv("KARAKARA_LOG_LEVEL", "debug")
     monkeypatch.setenv("KARAKARA_LOG_FILE", str(tmp_path / "engine.log"))
 
     settings = Settings.from_env()
 
-    assert settings.host == "0.0.0.0"
+    assert settings.host == "127.0.0.1"
     assert settings.port == 9001
     assert settings.temp_dir == tmp_path
     assert settings.aligner_url == "http://127.0.0.1:8788"
@@ -103,6 +113,10 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert settings.separator_timeout_s == 300.0
     assert settings.worker_idle_ttl_s == 42.0
     assert settings.shutdown_grace_s == 7.0
+    assert settings.node_host == "127.0.0.1"
+    assert settings.node_port == 8791
+    assert settings.node_token == "secret-token"
+    assert "node.lan" in settings.allowed_node_hosts()
     assert settings.log_level == "debug"
     assert settings.log_file == str(tmp_path / "engine.log")
     assert settings.resolved_temp_dir() == tmp_path
@@ -115,6 +129,9 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         ("KARAKARA_ENGINE_PORT", "70000"),
         ("KARAKARA_CONCURRENCY", "0"),
         ("KARAKARA_JOB_TTL_S", "-1"),
+        ("KARAKARA_ENGINE_HOST", "0.0.0.0"),
+        ("KARAKARA_NODE_HOST", "127.0.0.1"),
+        ("KARAKARA_NODE_PORT", "8791"),
     ],
 )
 def test_invalid_env_raises(
@@ -123,6 +140,15 @@ def test_invalid_env_raises(
     value: str,
 ) -> None:
     monkeypatch.setenv(name, value)
+    # 节点面的 host/port 必须成对且带 token。
+    if name == "KARAKARA_NODE_HOST":
+        monkeypatch.delenv("KARAKARA_NODE_PORT", raising=False)
+    if name == "KARAKARA_NODE_PORT":
+        monkeypatch.delenv("KARAKARA_NODE_HOST", raising=False)
+    if name == "KARAKARA_ENGINE_HOST":
+        with pytest.raises(ValueError, match="回环"):
+            Settings.from_env()
+        return
 
-    with pytest.raises(ValueError, match=name):
+    with pytest.raises(ValueError):
         Settings.from_env()

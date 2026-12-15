@@ -19,7 +19,8 @@ uv run karakara-engine
 uv run python -m karakara_engine
 ```
 
-默认 `127.0.0.1:8790`。跨机监听 `0.0.0.0` 等于暴露无鉴权的计算接口，需自行承担。
+默认 `127.0.0.1:8790`。控制面只能绑定回环地址（`127.0.0.1` 或 `::1`），显式配置
+非回环地址会启动失败；跨机计算节点通过单独开启的节点面注册接入。
 
 环境变量：
 
@@ -37,6 +38,10 @@ uv run python -m karakara_engine
 | `KARAKARA_SEPARATOR_TIMEOUT` | `900` | 单次分离请求超时（`<=0` 不超时） |
 | `KARAKARA_WORKER_IDLE_TTL_S` | `900` | 空闲节点实例回收秒数（`0` 不回收） |
 | `KARAKARA_SHUTDOWN_GRACE_S` | `15` | 关闭时等待在跑请求完成的秒数 |
+| `KARAKARA_NODE_HOST` | 不监听 | 节点面绑定地址；必须与 `KARAKARA_NODE_PORT` 同时配置 |
+| `KARAKARA_NODE_PORT` | 不监听 | 节点面端口（`0` 表示自动分配）；显式配置后才开启节点面 |
+| `KARAKARA_NODE_TOKEN` | 无 | 节点面预共享令牌；开启节点面时必填，也用于调用远程节点 |
+| `KARAKARA_NODE_ALLOWED_HOSTS` | 回环 | 远程节点 URL 的 host 白名单（逗号分隔） |
 | `KARAKARA_LOG_LEVEL` | `info` | 诊断日志级别 |
 | `KARAKARA_LOG_FILE` | 不落文件 | 额外写一份诊断日志的路径 |
 
@@ -44,7 +49,7 @@ uv run python -m karakara_engine
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/v1/health` | 存活与版本 |
+| GET | `/v1/health` | 存活、版本与池摘要（实例/忙碌/等待数） |
 | GET | `/v1/version` | 名称、版本、API 版本 |
 | GET | `/v1/engine_manifest` | `engine_manifest.json`：能力、默认值、端口 |
 | GET | `/openapi.json` | FastAPI 生成的 OpenAPI |
@@ -55,6 +60,12 @@ uv run python -m karakara_engine
 | POST | `/v1/jobs/{job_id}/cancel` | 协作式取消，返回 202 |
 | GET | `/v1/jobs/{job_id}/result` | align: `lrc`/`report`/`duration_ms`；separate: `stems` |
 | GET | `/v1/jobs/{job_id}/artifacts/{name}` | align: `lyrics.lrc`/`report.json`；separate: 音轨文件 |
+| GET | `/v1/instances` | 实例状态列表；可用 `?capability=separator\|aligner` 过滤 |
+| POST | `/v1/instances` | 预热受管实例，请求体只接受 capability/backend/model/device/model_dir；返回 202（可带 `?wait=ready&timeout_s=`） |
+| GET | `/v1/instances/{id}` | 单个实例状态；不存在 404 |
+| DELETE | `/v1/instances/{id}?mode=graceful\|force` | 停止受管实例；非受管实例返回 409 `not_managed` |
+| POST | `/v1/shutdown` | 请求 engine 优雅退出，带 running job 时在 grace 内返回 202 |
+| POST | `/v1/nodes/register`（节点面） | 远程节点注册；需 `Authorization: Bearer <KARAKARA_NODE_TOKEN>` |
 
 `options` 是 `AlignOptionsModel` 的 JSON 字符串，支持 `aligner_backend` /
 `aligner_url` / `aligner_timeout` / `separator_backend` / `separator_model` /
@@ -70,8 +81,13 @@ uv run python -m karakara_engine
 
 ## 当前边界
 
-- 实现 align 与 separate job；`analyze` 与工程持久化尚未实现。`only_lines` 已支持，
-  只重对齐指定 0-based 行，其余行原样保留。align 上传 `vocals` 时跳过分离。
+- 实现 align 与 separate job、实例接口与 `/v1/shutdown`；`analyze` 与工程持久化尚未
+  实现。`only_lines` 已支持，只重对齐指定 0-based 行，其余行原样保留。align 上传
+  `vocals` 时跳过分离。
+- 节点面不随控制面自动开启：必须同时设置 `KARAKARA_NODE_HOST` / `KARAKARA_NODE_PORT`
+  与 `KARAKARA_NODE_TOKEN`。注册的远程节点 `managed=false`，通过 `KARAKARA_NODE_ALLOWED_HOSTS`
+  白名单校验，命中匹配 spec 的 job 或 `warm` 请求；engine 用节点面令牌调用它们。
+  控制面只接受回环来源，非回环来源返回 403 `control_local_only`。
 - 单次音频上传上限 512MiB，超过返回 `413 audio_too_large`；上传落在 job 的
   `audio/`（align 的 `vocals` 在 `vocals/`）子目录，LRC 落在 job 根目录。
 - 计算池按端点规格复用节点实例；取消本地受管分离节点会强停进程树，单次对齐 HTTP 请求

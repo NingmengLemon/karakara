@@ -36,6 +36,9 @@ LRC、SRT 和 WebVTT，纯文本进入 TextDraft；LRC 导出走与 CLI 相同�
 - `Timing -> Text Draft...` 打开独立粗打窗口：粘贴纯文本、逐行打点、跳转、撤销/重做，
   没有任何 anchor 时可以整首草稿对齐，全部行有 anchor 后手动填入当前歌词轨或新建歌词轨。
   纯文本 `.txt` 导入和“粘贴歌词”现在进入 TextDraft，不再生成一秒占位行。
+- `Engine -> Engine Instances...` 探测 engine 的 manifest/health，查看受管与外部实例，
+  预热分离/对齐实例，优雅或强制停止所选实例，以及请求 engine 优雅退出；manifest 缺少
+  `instances` / `shutdown` 特性位时对应操作保持禁用。纯手动编辑路径不依赖 engine。
 - `Edit -> Preferences...`（`Ctrl+,`）可调自动翻页锚点、检查器微调步长、右侧编辑余量、
   最大缩放视窗、词块显示阈值、对齐非已知人声轨前的确认和粗打快捷键；参数存进 `QSettings`，应用后立即生效。
 - `--lang en|zh`、`KARAKARA_APP_LANG` 或菜单里的 `Language` 选择界面语言；切换立即

@@ -1,0 +1,98 @@
+from __future__ import annotations
+
+from typing import Any, ClassVar
+
+import karakara_app.engine_dialog as engine_dialog
+import pytest
+from karakara_app.align_dialog import AlignSettings
+from PySide6.QtWidgets import QApplication
+
+
+class _FakeDialogClient:
+    calls: ClassVar[list[tuple[str, tuple[Any, ...], dict[str, Any]]]] = []
+    capabilities: ClassVar[list[str]] = ["instances", "shutdown"]
+
+    def __init__(self, base_url: str) -> None:
+        self.base_url = base_url
+
+    def health(self) -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "version": "0.1.0",
+            "pool": {"instances": 1, "busy": 0, "waiting": 0},
+        }
+
+    def manifest(self) -> dict[str, Any]:
+        return {"version": "0.1.0", "capabilities": list(self.capabilities)}
+
+    def instances(self) -> list[dict[str, Any]]:
+        return [
+            {
+                "instance_id": "i1",
+                "capability": "separator",
+                "backend": "demucs",
+                "state": "idle",
+                "managed": True,
+            }
+        ]
+
+    def warm_instance(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        type(self).calls.append(("warm", args, kwargs))
+        return {"instance_id": "i1"}
+
+    def stop_instance(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        type(self).calls.append(("stop", args, kwargs))
+        return {"instance_id": "i1"}
+
+    def shutdown(self) -> dict[str, Any]:
+        type(self).calls.append(("shutdown", (), {}))
+        return {"status": "stopping"}
+
+    def close(self) -> None:
+        pass
+
+
+def test_engine_dialog_reads_capabilities_and_issues_operations(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _FakeDialogClient.calls.clear()
+    _FakeDialogClient.capabilities = ["instances", "shutdown"]
+    monkeypatch.setattr(engine_dialog, "EngineClient", _FakeDialogClient)
+    dialog = engine_dialog.EngineDialog(
+        engine_url="http://engine.test",
+        settings=AlignSettings(separator_backend="demucs", aligner_backend="hfa"),
+    )
+
+    dialog.refresh()
+
+    assert dialog.capabilities == {"instances", "shutdown"}
+    assert dialog.warm_separator_button.isEnabled()
+    assert dialog.shutdown_button.isEnabled()
+    assert dialog.table.rowCount() == 1
+    cell = dialog.table.item(0, 0)
+    assert cell is not None
+    assert cell.text() == "separator"
+
+    dialog.warm_separator()
+    assert any(call[0] == "warm" for call in _FakeDialogClient.calls)
+
+    dialog.table.selectRow(0)
+    dialog.stop_selected("graceful")
+    assert any(call[0] == "stop" for call in _FakeDialogClient.calls)
+
+    dialog.shutdown_engine()
+    assert any(call[0] == "shutdown" for call in _FakeDialogClient.calls)
+
+
+def test_engine_dialog_disables_operations_when_manifest_lacks_features(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _FakeDialogClient.capabilities = ["align"]
+    monkeypatch.setattr(engine_dialog, "EngineClient", _FakeDialogClient)
+    dialog = engine_dialog.EngineDialog(engine_url="http://engine.test")
+
+    dialog.refresh()
+
+    assert not dialog.warm_separator_button.isEnabled()
+    assert not dialog.stop_graceful_button.isEnabled()
+    assert not dialog.shutdown_button.isEnabled()

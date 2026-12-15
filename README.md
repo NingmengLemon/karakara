@@ -66,8 +66,8 @@ uv run karakara-app --audio song.flac --lyrics song.lrc
 它已经有工程/轨道模型、时间轴、波形、播放、手动行级打轴、撤销/重做、歌词导入
 （LRC/SRT/WebVTT）、LRC 导出、工程 JSON、显式 `Separate Audio...` 分离参考轨、
 `Timing -> Align All...` 对齐、逐行报告表格、逐词编辑和多轨控制（多条歌词轨、参考音频、
-混音、音频启用/独奏、轨道高度）。所有计算都经 karakara-engine 的 HTTP job；纯手动路径不
-依赖 engine。多歌手专门工作流还在后面。
+混音、音频启用/独奏、轨道高度），以及 `Engine -> Engine Instances...` 的实例探测/预热/停止。
+所有计算都经 karakara-engine 的 HTTP job；纯手动路径不依赖 engine。多歌手专门工作流还在后面。
 
 ## CLI 常用开关
 

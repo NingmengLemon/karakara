@@ -141,12 +141,17 @@ class Pool:
 
     def warm(self, spec: EndpointSpec) -> Any:
         """幂等预热：已有实例直接返回状态，否则启动并返回 READY。"""
+        prefer_external = spec.command is None and spec.url is None
         resolved = self._registry.resolve(spec)
         key = resolved.key()
         while True:
             with self._cond:
                 if self._closed:
                     raise PoolClosed("池已关闭")
+                if prefer_external:
+                    external = self._find_compatible_external_locked(spec)
+                    if external is not None:
+                        return external.status()
                 existing = [
                     instance
                     for instance in self._instances.values()
@@ -170,6 +175,82 @@ class Pool:
                 self._instances[entry.instance_id] = entry
                 self._cond.notify_all()
             return entry.status()
+
+    def register_external(
+        self,
+        spec: EndpointSpec,
+        worker: Any,
+        *,
+        info: dict[str, Any] | None = None,
+    ) -> Any:
+        """登记一个已经启动的外部节点；同一 URL 重复登记幂等。"""
+        with self._cond:
+            if self._closed:
+                raise PoolClosed("池已关闭")
+            for entry in self._instances.values():
+                if (
+                    not entry.managed
+                    and entry.spec.capability == spec.capability
+                    and entry.spec.backend == spec.backend
+                    and entry.spec.url == spec.url
+                ):
+                    self._close_worker_quietly(worker)
+                    return entry.status()
+            now = time.monotonic()
+            entry = NodeInstance(
+                instance_id=uuid.uuid4().hex,
+                spec=spec,
+                worker=worker,
+                managed=False,
+                state=InstanceState.READY,
+                started_at=now,
+                last_used_at=now,
+                info=info,
+                url=spec.url,
+            )
+            self._instances[entry.instance_id] = entry
+            self._cond.notify_all()
+            return entry.status()
+
+    @staticmethod
+    def _external_compatible(entry: NodeInstance, spec: EndpointSpec) -> bool:
+        if entry.managed:
+            return False
+        external = entry.spec
+        if external.capability != spec.capability or external.backend != spec.backend:
+            return False
+        # 注册接口只带 capability/backend/url；外部节点的模型、设备、目录字段
+        # 视为通配。显式给出的字段仍要一致。
+        for field_name in ("model", "device", "model_dir"):
+            expected = getattr(external, field_name)
+            actual = getattr(spec, field_name)
+            if expected is not None and expected != actual:
+                return False
+        return True
+
+    def _find_compatible_external_locked(
+        self, spec: EndpointSpec
+    ) -> NodeInstance | None:
+        for entry in self._instances.values():
+            if self._external_compatible(entry, spec) and entry.state not in (
+                InstanceState.STOPPING,
+                InstanceState.EXITED,
+                InstanceState.FAILED,
+            ):
+                return entry
+        return None
+
+    def _pick_compatible_external_locked(
+        self, spec: EndpointSpec
+    ) -> NodeInstance | None:
+        for entry in self._instances.values():
+            if (
+                self._external_compatible(entry, spec)
+                and entry.state in (InstanceState.READY, InstanceState.IDLE)
+                and entry.active_leases == 0
+            ):
+                return entry
+        return None
 
     def list(self, *, capability: str | None = None) -> Sequence[InstanceStatus]:
         with self._cond:
@@ -284,6 +365,7 @@ class Pool:
         wait_s: float | None,
         cancel: CancelToken | None,
     ) -> Lease:
+        prefer_external = spec.command is None and spec.url is None
         resolved = self._registry.resolve(spec)
         key = resolved.key()
         if cancel is not None and cancel.is_cancelled():
@@ -300,7 +382,11 @@ class Pool:
                         raise PoolClosed("池已关闭")
                     if cancel is not None and cancel.is_cancelled():
                         raise AcquireCancelled("等待租约时被取消")
-                    entry = self._pick_available_locked(key)
+                    entry = None
+                    if prefer_external:
+                        entry = self._pick_compatible_external_locked(spec)
+                    if entry is None:
+                        entry = self._pick_available_locked(key)
                     if entry is not None:
                         entry.active_leases = 1
                         entry.state = InstanceState.BUSY
@@ -309,7 +395,11 @@ class Pool:
                         lease = Lease(self, entry)
                         lease._subscribe(cancel)
                         return lease
-                    if self._can_start_locked(key):
+                    blocking_external = (
+                        prefer_external
+                        and self._find_compatible_external_locked(spec) is not None
+                    )
+                    if not blocking_external and self._can_start_locked(key):
                         self._starting.add(key)
                     else:
                         self._waiters += 1

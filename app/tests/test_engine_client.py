@@ -11,7 +11,7 @@ from karakara_app.engine_client import EngineClient, EngineError
 class _Response:
     def __init__(
         self,
-        payload: dict[str, Any],
+        payload: Any,
         *,
         ok: bool = True,
         status_code: int = 200,
@@ -22,7 +22,7 @@ class _Response:
         self.status_code = status_code
         self.text = text
 
-    def json(self) -> dict[str, Any]:
+    def json(self) -> Any:
         return self.payload
 
 
@@ -112,6 +112,54 @@ def test_start_separate_and_artifact_contract(
     assert calls[0][0] == "http://engine.test/v1/separate"
     assert json.loads(calls[0][1]["data"]["options"]) == {"separator_backend": "demucs"}
     assert calls[1][0] == "http://engine.test/v1/jobs/sep-1/artifacts/vocals.wav"
+
+
+def test_instance_and_shutdown_contract(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = EngineClient("http://engine.test")
+    calls: list[tuple[str, str, dict[str, Any]]] = []
+
+    def post(url: str, **kwargs: Any) -> _Response:
+        calls.append(("POST", url, kwargs))
+        return _Response({"job_id": "x"})
+
+    def get(url: str, **kwargs: Any) -> _Response:
+        calls.append(("GET", url, kwargs))
+        return _Response([])
+
+    def delete(url: str, **kwargs: Any) -> _Response:
+        calls.append(("DELETE", url, kwargs))
+        return _Response({"instance_id": "i1", "state": "stopping"})
+
+    monkeypatch.setattr(client.session, "post", post)
+    monkeypatch.setattr(client.session, "get", get)
+    monkeypatch.setattr(client.session, "delete", delete)
+
+    client.manifest()
+    client.instances("aligner")
+    client.warm_instance(
+        "separator",
+        "demucs",
+        model="m.onnx",
+        wait_ready=True,
+        timeout_s=5.0,
+    )
+    client.stop_instance("i1", mode="force")
+    client.shutdown()
+
+    assert calls[0][0:2] == ("GET", "http://engine.test/v1/engine_manifest")
+    assert calls[1][2]["params"] == {"capability": "aligner"}
+    warm_method, warm_url, warm_kwargs = calls[2]
+    assert (warm_method, warm_url) == ("POST", "http://engine.test/v1/instances")
+    assert warm_kwargs["json"]["capability"] == "separator"
+    assert warm_kwargs["json"]["backend"] == "demucs"
+    assert "command" not in warm_kwargs["json"]
+    assert "url" not in warm_kwargs["json"]
+    assert warm_kwargs["params"] == {"wait": "ready", "timeout_s": 5.0}
+    assert calls[3][1] == "http://engine.test/v1/instances/i1"
+    assert calls[3][2]["params"] == {"mode": "force"}
+    assert calls[4][0:2] == ("POST", "http://engine.test/v1/shutdown")
 
 
 def test_engine_error_keeps_structured_fields(

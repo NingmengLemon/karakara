@@ -415,6 +415,61 @@ def test_force_request_preempts_a_slow_graceful_close() -> None:
         pool.close()
 
 
+def test_registered_external_node_is_preferred_and_not_managed() -> None:
+    registry = FakeRegistry(managed=lambda spec: False)
+    pool = Pool(registry=registry)
+    external_spec = EndpointSpec(
+        capability="separator",
+        backend="demucs",
+        url="http://127.0.0.1:9100",
+    )
+    worker = FakeWorker(external_spec)
+    try:
+        status = pool.register_external(
+            external_spec,
+            worker,
+            info={
+                "protocol": 1,
+                "capability": "separator",
+                "backend": "demucs",
+                "model_available": True,
+            },
+        )
+        assert status.managed is False
+        duplicate = FakeWorker(external_spec)
+        again = pool.register_external(external_spec, duplicate)
+        assert again.instance_id == status.instance_id
+        assert duplicate.closed
+
+        unspecified = EndpointSpec(capability="separator", backend="demucs")
+        with pool.acquire(unspecified) as lease:
+            assert lease.instance_id == status.instance_id
+        assert registry.created == []
+        with pytest.raises(NotManaged):
+            pool.stop(status.instance_id, StopMode.GRACEFUL)
+    finally:
+        pool.close()
+    assert worker.closed
+    assert duplicate.closed
+
+
+def test_external_node_is_removed_after_idle_ttl() -> None:
+    registry = FakeRegistry(managed=lambda spec: False)
+    pool = Pool(registry=registry, idle_ttl_s=0.1)
+    spec = EndpointSpec(
+        capability="aligner",
+        backend="hfa",
+        url="http://127.0.0.1:9199",
+    )
+    worker = FakeWorker(spec)
+    try:
+        status = pool.register_external(spec, worker)
+        wait_until(lambda: pool.get(status.instance_id) is None)
+    finally:
+        pool.close()
+    assert worker.closed
+
+
 def test_external_node_is_not_managed_by_stop() -> None:
     registry = FakeRegistry(managed=lambda spec: False)
     pool = Pool(registry=registry)

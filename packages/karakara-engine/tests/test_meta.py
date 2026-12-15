@@ -14,7 +14,11 @@ def test_health(api: ApiHelper) -> None:
     response = api.client.get("/v1/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "version": __version__}
+    assert response.json() == {
+        "status": "ok",
+        "version": __version__,
+        "pool": {"instances": 0, "busy": 0, "waiting": 0},
+    }
 
 
 def test_version(api: ApiHelper) -> None:

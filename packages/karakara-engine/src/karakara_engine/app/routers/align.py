@@ -12,7 +12,12 @@ from karakara_core.utils.lrc import Lyrics, load_lyrics
 from karakara_engine.app.dependencies import get_job_manager, get_settings
 from karakara_engine.config import MAX_UPLOAD_BYTES, Settings
 from karakara_engine.errors import ApiError
-from karakara_engine.jobs.manager import CapacityReservation, JobManager, JobQueueFull
+from karakara_engine.jobs.manager import (
+    CapacityReservation,
+    EngineShuttingDown,
+    JobManager,
+    JobQueueFull,
+)
 from karakara_engine.jobs.models import AlignJobInput
 from karakara_engine.options import (
     parse_align_options,
@@ -149,6 +154,13 @@ async def submit_align(
     else:
         try:
             reservation = manager.reserve_capacity()
+        except EngineShuttingDown as exc:
+            raise ApiError(
+                503,
+                "shutting_down",
+                str(exc),
+                remediation="稍后重新启动 engine，或把请求发到另一个 engine 实例。",
+            ) from exc
         except JobQueueFull as exc:
             raise ApiError(
                 429,
@@ -196,6 +208,13 @@ async def submit_align(
                 payload=payload,
                 reserved=True,
             )
+        except EngineShuttingDown as exc:
+            raise ApiError(
+                503,
+                "shutting_down",
+                str(exc),
+                remediation="稍后重新启动 engine，或把请求发到另一个 engine 实例。",
+            ) from exc
         except JobQueueFull as exc:
             raise ApiError(
                 429,

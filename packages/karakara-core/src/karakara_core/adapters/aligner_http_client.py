@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import io
 import logging
+import os
 from os import PathLike
 from pathlib import Path
 from typing import Any
@@ -48,15 +49,26 @@ class HttpAlignerClient:
         base_url: str = "http://127.0.0.1:8788",
         timeout: float | None = 120.0,
         session: requests.Session | None = None,
+        *,
+        token: str | None = None,
     ) -> None:
         """
         :param base_url: 服务根地址（例如 http://127.0.0.1:8788）
         :param timeout: 默认单次请求超时（秒）。对可能耗时很长的对齐请求，可传 None。
         :param session: 可选的 requests.Session（便于复用连接）
+        :param token: 节点 Bearer token；``None`` 时读 ``KARAKARA_NODE_TOKEN``。
         """
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.session = session or requests.Session()
+        self._token = (
+            token if token is not None else os.environ.get("KARAKARA_NODE_TOKEN")
+        )
+
+    def _headers(self) -> dict[str, str]:
+        if self._token:
+            return {"Authorization": f"Bearer {self._token}"}
+        return {}
 
     def close(self) -> None:
         """关闭底层 HTTP 会话并释放连接池。"""
@@ -70,7 +82,9 @@ class HttpAlignerClient:
         """
         url = f"{self.base_url}/v1/health"
         resp = self.session.get(
-            url, timeout=(self.timeout if timeout is None else timeout)
+            url,
+            headers=self._headers(),
+            timeout=(self.timeout if timeout is None else timeout),
         )
         resp.raise_for_status()
         return resp.json()
@@ -81,6 +95,7 @@ class HttpAlignerClient:
         resp = self.session.post(
             url,
             json={},
+            headers=self._headers(),
             timeout=(self.timeout if timeout is None else timeout),
         )
         resp.raise_for_status()
@@ -113,6 +128,7 @@ class HttpAlignerClient:
                 url,
                 files=files,
                 data=data,
+                headers=self._headers(),
                 timeout=(self.timeout if timeout is None else timeout),
             )
         resp.raise_for_status()
@@ -149,6 +165,7 @@ class HttpAlignerClient:
             url,
             files=files,
             data=data,
+            headers=self._headers(),
             timeout=(self.timeout if timeout is None else timeout),
         )
         resp.raise_for_status()

@@ -9,12 +9,16 @@
     "jobs",
     "sse",
     "cancel",
-    "artifacts"
+    "artifacts",
+    "instances",
+    "shutdown"
   ],
   "defaults": {
     "aligner_backend": "hfa",
     "separator_backend": "demucs",
     "concurrency": 1,
-    "job_ttl_s": 1800
+    "job_ttl_s": 1800,
+    "worker_idle_ttl_s": 900,
+    "shutdown_grace_s": 15
   }
 }

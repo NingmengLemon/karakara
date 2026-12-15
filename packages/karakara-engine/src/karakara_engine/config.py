@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from karakara_engine.security import validate_control_host
+
 #: 默认只绑定本机回环地址，避开对齐服务的 8787/8788。
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8790
@@ -26,6 +28,7 @@ DEFAULT_SEPARATOR_TIMEOUT_S = 900.0
 DEFAULT_WORKER_IDLE_TTL_S = 900.0
 DEFAULT_SHUTDOWN_GRACE_S = 15.0
 DEFAULT_LOG_LEVEL = "info"
+MAX_PORT = 65535
 
 #: 单个音频文件的上传上限；超过时 endpoint 返回 413。
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
@@ -97,6 +100,9 @@ class Settings:
         separator_cmd: 分离 worker 的显式启动命令；``None`` 用后端登记表的默认命令。
         worker_idle_ttl_s: 空闲实例回收秒数；``0`` 表示不回收。
         shutdown_grace_s: 关闭时等待在跑请求完成的秒数。
+        node_host / node_port: 显式开启的节点面监听地址与端口；两者都不配置时节点面关闭。
+        node_token: 节点面预共享令牌，同时用于 engine 调用远程节点。
+        node_allowed_hosts: 远程节点 URL 允许的 host 白名单（回环始终允许）。
         log_level: 诊断日志级别。
         log_file: 额外写一份诊断日志的文件路径。
     """
@@ -114,13 +120,56 @@ class Settings:
     separator_cmd: tuple[str, ...] | None = None
     worker_idle_ttl_s: float = DEFAULT_WORKER_IDLE_TTL_S
     shutdown_grace_s: float = DEFAULT_SHUTDOWN_GRACE_S
+    node_host: str | None = None
+    node_port: int | None = None
+    node_token: str | None = None
+    node_allowed_hosts: frozenset[str] = frozenset()
     log_level: str = DEFAULT_LOG_LEVEL
     log_file: str | None = None
+
+    def __post_init__(self) -> None:
+        validate_control_host(self.host)
+        if (self.node_host is None) != (self.node_port is None):
+            raise ValueError("KARAKARA_NODE_HOST 与 KARAKARA_NODE_PORT 必须同时配置")
+        if self.node_host is not None and not self.node_token:
+            raise ValueError("开启节点面必须设置 KARAKARA_NODE_TOKEN")
+        if self.node_port is not None and not 0 <= self.node_port <= MAX_PORT:
+            raise ValueError("KARAKARA_NODE_PORT 必须在 0..65535 内")
+
+    @property
+    def node_plane_enabled(self) -> bool:
+        return self.node_host is not None and self.node_port is not None
+
+    def allowed_node_hosts(self) -> frozenset[str]:
+        hosts = {"127.0.0.1", "localhost", "::1", *self.node_allowed_hosts}
+        if self.aligner_url:
+            host = urlsplit(self.aligner_url).hostname
+            if host:
+                hosts.add(host)
+        if self.node_host and self.node_host not in {"0.0.0.0", "::"}:
+            hosts.add(self.node_host)
+        return frozenset(hosts)
 
     @classmethod
     def from_env(cls) -> Settings:
         """按 ``KARAKARA_*`` 环境变量构造配置。"""
         temp_raw = os.environ.get("KARAKARA_TEMP_DIR")
+        node_host_raw = os.environ.get("KARAKARA_NODE_HOST") or None
+        node_port_raw = os.environ.get("KARAKARA_NODE_PORT")
+        node_port = (
+            _env_int(
+                "KARAKARA_NODE_PORT",
+                0,
+                minimum=0,
+                maximum=MAX_PORT,
+            )
+            if node_port_raw
+            else None
+        )
+        allowed_raw = os.environ.get("KARAKARA_NODE_ALLOWED_HOSTS", "")
+        allowed = frozenset(
+            item.strip() for item in allowed_raw.split(",") if item.strip()
+        )
         return cls(
             host=_env_text("KARAKARA_ENGINE_HOST", DEFAULT_HOST),
             port=_env_int(
@@ -157,6 +206,10 @@ class Settings:
             shutdown_grace_s=_env_float(
                 "KARAKARA_SHUTDOWN_GRACE_S", DEFAULT_SHUTDOWN_GRACE_S
             ),
+            node_host=node_host_raw,
+            node_port=node_port,
+            node_token=os.environ.get("KARAKARA_NODE_TOKEN") or None,
+            node_allowed_hosts=allowed,
             log_level=_env_text("KARAKARA_LOG_LEVEL", DEFAULT_LOG_LEVEL),
             log_file=_env_text("KARAKARA_LOG_FILE", "") or None,
         )

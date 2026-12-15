@@ -47,6 +47,7 @@ from karakara_app.audio import (
     output_device_key,
     output_devices,
 )
+from karakara_app.engine_dialog import EngineDialog
 from karakara_app.i18n import current_language, set_language, tr
 from karakara_app.lrc import (
     PLACEHOLDER_LINE_MS,
@@ -362,6 +363,9 @@ class MainWindow(QMainWindow):
             "action.show_report", shortcut="Ctrl+R", slot=self.show_last_report
         )
         self.action_report.setEnabled(False)
+        self.action_engine_instances = self._action(
+            "action.engine_instances", slot=self.open_engine_instances
+        )
 
         file_menu = self.file_menu = self.menuBar().addMenu(tr("menu.file"))
         file_menu.addAction(self.action_open_project)
@@ -421,6 +425,9 @@ class MainWindow(QMainWindow):
 
         view_menu = self.view_menu = self.menuBar().addMenu(tr("menu.view"))
         view_menu.addAction(self.action_fit)
+
+        engine_menu = self.engine_menu = self.menuBar().addMenu(tr("menu.engine"))
+        engine_menu.addAction(self.action_engine_instances)
 
         self.language_menu = self.menuBar().addMenu(tr("menu.language"))
         for code, key in (("en", "language.english"), ("zh", "language.chinese")):
@@ -529,6 +536,7 @@ class MainWindow(QMainWindow):
             (self.timing_menu, "menu.timing"),
             (self.word_menu, "menu.word"),
             (self.view_menu, "menu.view"),
+            (self.engine_menu, "menu.engine"),
             (self.language_menu, "menu.language"),
         ):
             menu.setTitle(tr(key))
@@ -1766,6 +1774,14 @@ class MainWindow(QMainWindow):
         self.timeline.select_track("lyric", self.project.lyric_tracks.index(track))
         index = track.lines.index(line)
         self.open_align_dialog(only_lines=(index,))
+
+    def open_engine_instances(self) -> None:
+        dialog = EngineDialog(
+            self,
+            engine_url=self._last_align_settings.resolved_engine_url(),
+            settings=self._last_align_settings,
+        )
+        dialog.exec()
 
     def open_align_dialog(self, only_lines: tuple[int, ...] | None = None) -> None:
         if self._align_thread is not None:

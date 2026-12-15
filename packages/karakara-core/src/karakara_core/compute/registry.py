@@ -6,16 +6,23 @@ from dataclasses import replace
 from typing import Any
 
 
-def _build_capability(spec: Any) -> tuple[Any, bool]:
+def _build_capability(spec: Any, *, node_token: str | None = None) -> tuple[Any, bool]:
     """返回 ``(能力实现, 是否受管本地节点)``；延迟 import 避免循环。"""
-    from karakara_core.adapters import HttpAligner, SubprocessStemSeparator
+    from karakara_core.adapters import (
+        HttpAligner,
+        HttpSeparator,
+        SubprocessStemSeparator,
+    )
 
     if spec.capability == "separator":
         if spec.url is not None:
-            from karakara_core.compute.errors import NotImplementedError
-
-            raise NotImplementedError(
-                "外部 URL 的分离节点客户端尚未接入；请给出本地启动命令"
+            return (
+                HttpSeparator(
+                    spec.url,
+                    token=node_token,
+                    request_timeout_s=spec.request_timeout_s,
+                ),
+                False,
             )
         if spec.command is None:
             from karakara_core.compute.errors import InvalidRequest
@@ -47,6 +54,7 @@ def _build_capability(spec: Any) -> tuple[Any, bool]:
             HttpAligner(
                 base_url=spec.url,
                 timeout=spec.request_timeout_s,
+                token=node_token,
             ),
             False,
         )
@@ -57,6 +65,9 @@ def _build_capability(spec: Any) -> tuple[Any, bool]:
 
 class Registry:
     """把 :class:`EndpointSpec` 补成可创建执行节点的形状。"""
+
+    def __init__(self, *, node_token: str | None = None) -> None:
+        self._node_token = node_token
 
     def resolve(self, spec: Any) -> Any:
         """补全默认命令/URL，并校验后端已登记。
@@ -90,4 +101,4 @@ class Registry:
 
     def build(self, spec: Any) -> tuple[Any, bool]:
         """构造节点客户端并返回 ``(capability, managed)``。"""
-        return _build_capability(spec)
+        return _build_capability(spec, node_token=self._node_token)

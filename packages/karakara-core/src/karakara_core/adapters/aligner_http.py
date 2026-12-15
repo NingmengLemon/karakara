@@ -68,6 +68,8 @@ class HttpAligner:
         language: str = DEFAULT_LANGUAGE,
         session: requests.Session | None = None,
         timeout: float | None = DEFAULT_TIMEOUT_S,
+        *,
+        token: str | None = None,
     ) -> None:
         """
         Args:
@@ -75,9 +77,10 @@ class HttpAligner:
             language: 未显式指定语言时使用的服务端语言名。
             session: 可选的 requests.Session。
             timeout: 单次对齐请求超时（秒）。``None`` = 不超时（默认 120s）。
+            token: 节点 Bearer token；``None`` 时读 ``KARAKARA_NODE_TOKEN``。
         """
         self._client = HttpAlignerClient(
-            base_url=base_url, timeout=timeout, session=session
+            base_url=base_url, timeout=timeout, session=session, token=token
         )
         self._language = language
 

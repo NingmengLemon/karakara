@@ -9,7 +9,12 @@ from fastapi import APIRouter, Depends, File, Form, Request, UploadFile, status
 from karakara_engine.app.dependencies import get_job_manager
 from karakara_engine.app.routers.align import _save_upload
 from karakara_engine.errors import ApiError
-from karakara_engine.jobs.manager import CapacityReservation, JobManager, JobQueueFull
+from karakara_engine.jobs.manager import (
+    CapacityReservation,
+    EngineShuttingDown,
+    JobManager,
+    JobQueueFull,
+)
 from karakara_engine.jobs.models import SeparateJobInput
 from karakara_engine.options import parse_separate_options, validate_separate_options
 from karakara_engine.schemas import JobState
@@ -38,6 +43,13 @@ async def submit_separate(
     else:
         try:
             reservation = manager.reserve_capacity()
+        except EngineShuttingDown as exc:
+            raise ApiError(
+                503,
+                "shutting_down",
+                str(exc),
+                remediation="稍后重新启动 engine，或把请求发到另一个 engine 实例。",
+            ) from exc
         except JobQueueFull as exc:
             raise ApiError(
                 429,
@@ -63,6 +75,13 @@ async def submit_separate(
                 kind="separate",
                 reserved=True,
             )
+        except EngineShuttingDown as exc:
+            raise ApiError(
+                503,
+                "shutting_down",
+                str(exc),
+                remediation="稍后重新启动 engine，或把请求发到另一个 engine 实例。",
+            ) from exc
         except JobQueueFull as exc:
             raise ApiError(
                 429,

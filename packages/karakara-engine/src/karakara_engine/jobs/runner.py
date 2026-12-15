@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from karakara_core.backends import resolve_aligner_url, resolve_timeout
+from karakara_core.backends import resolve_timeout
 from karakara_core.cancel import CancelToken
 from karakara_core.compute import EndpointSpec, Pool
 from karakara_core.reports import ProgressCallback, ProgressEvent
@@ -71,13 +71,12 @@ def build_job_specs(
         if options.aligner_timeout is not None
         else settings.aligner_timeout_s
     )
+    # 留空时不在这里补默认地址：池会优先命中已注册的外部节点，否则再由
+    # Registry 回退到后端默认地址。
     aligner_spec = EndpointSpec(
         capability="aligner",
         backend=options.aligner_backend,
-        url=resolve_aligner_url(
-            options.aligner_backend,
-            options.aligner_url or settings.aligner_url,
-        ),
+        url=options.aligner_url or settings.aligner_url,
         request_timeout_s=resolve_timeout(aligner_timeout),
     )
     separator_spec = EndpointSpec(

@@ -27,11 +27,20 @@ def _iso_z(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+class PoolSummaryResponse(BaseModel):
+    """健康检查里的池摘要；不暴露 spec 细节。"""
+
+    instances: int = 0
+    busy: int = 0
+    waiting: int = 0
+
+
 class HealthResponse(BaseModel):
     """``GET /v1/health`` 的响应。"""
 
     status: Literal["ok"] = "ok"
     version: str
+    pool: PoolSummaryResponse = Field(default_factory=PoolSummaryResponse)
 
 
 class VersionResponse(BaseModel):
@@ -103,6 +112,61 @@ class SeparateOptionsModel(BaseModel):
     separator_backend: str = "demucs"
     separator_model: str | None = None
     separator_device: str | None = None
+
+
+class InstanceWarmRequest(BaseModel):
+    """``POST /v1/instances`` 的请求体；不接受 command/url。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    capability: Literal["separator", "aligner"]
+    backend: str
+    model: str | None = None
+    device: str | None = None
+    model_dir: str | None = None
+
+
+class InstanceStatusResponse(BaseModel):
+    """实例状态；不暴露 pid、argv、端口等进程细节。"""
+
+    instance_id: str
+    capability: str
+    backend: str
+    model: str | None = None
+    device: str | None = None
+    model_dir: str | None = None
+    state: str
+    managed: bool
+    active_leases: int
+    info: dict[str, Any] | None = None
+    error: str | None = None
+
+
+class ShutdownResponse(BaseModel):
+    """``POST /v1/shutdown`` 的响应。"""
+
+    status: Literal["stopping"] = "stopping"
+
+
+class NodeRegistrationRequest(BaseModel):
+    """节点面向 engine 注册的请求体。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    capability: Literal["separator", "aligner"]
+    backend: str
+    protocol: int
+    url: str
+
+
+class NodeRegistrationResponse(BaseModel):
+    """节点注册成功后的实例摘要。"""
+
+    instance_id: str
+    capability: str
+    backend: str
+    state: str
+    managed: Literal[False] = False
 
 
 class JobProgress(BaseModel):

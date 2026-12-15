@@ -46,6 +46,10 @@ class JobQueueFull(RuntimeError):
     """queued + running 的 job 已达到上限。"""
 
 
+class EngineShuttingDown(RuntimeError):
+    """engine 已进入关闭流程，不再接受新 job。"""
+
+
 class CapacityReservation:
     """上传阶段的容量预留；成功提交后 ``transfer()``，失败则 ``release()``。"""
 
@@ -101,6 +105,7 @@ class JobManager:
         self._lock = threading.Lock()
         # 上传阶段的预留槽位：请求体落盘可能持续很久，不能等 submit 时才计数。
         self._in_flight = 0
+        self._shutting_down = False
 
     # -- 提交 -------------------------------------------------------------
 
@@ -112,6 +117,8 @@ class JobManager:
         """
         self._cleanup()
         with self._lock:
+            if self._shutting_down:
+                raise EngineShuttingDown("engine 正在关闭，不接受新 job")
             self._ensure_capacity_locked()
             self._in_flight += 1
         return CapacityReservation(self)
@@ -147,6 +154,8 @@ class JobManager:
         """
         self._cleanup()
         with self._lock:
+            if self._shutting_down:
+                raise EngineShuttingDown("engine 正在关闭，不接受新 job")
             if not reserved:
                 self._ensure_capacity_locked()
             job = Job(
@@ -174,6 +183,47 @@ class JobManager:
     def discard_work_dir(self, work_dir: Path) -> None:
         """提交失败时清掉已经落盘的上传；不抛异常。"""
         shutil.rmtree(work_dir, ignore_errors=True)
+
+    @property
+    def shutting_down(self) -> bool:
+        with self._lock:
+            return self._shutting_down
+
+    def begin_shutdown(self) -> None:
+        """拒绝新 job；可在 ``/v1/shutdown`` 里立即置位。"""
+        with self._lock:
+            self._shutting_down = True
+
+    def shutdown(self, grace_s: float) -> None:
+        """lifespan 收尾：取消 queued、等 running 到预算，再取消剩余 job。"""
+        self.begin_shutdown()
+        with self._lock:
+            queued = [
+                job_id for job_id, job in self._jobs.items() if job.status == "queued"
+            ]
+        for job_id in queued:
+            self.cancel(job_id)
+        deadline = time.monotonic() + max(0.0, grace_s)
+        while time.monotonic() < deadline:
+            with self._lock:
+                active = self._active_locked()
+            if active == 0:
+                break
+            time.sleep(0.05)
+        with self._lock:
+            remaining = [
+                job_id
+                for job_id, job in self._jobs.items()
+                if job.status not in TERMINAL_STATUSES
+            ]
+        for job_id in remaining:
+            self.cancel(job_id)
+        drain_deadline = time.monotonic() + 2.0
+        while time.monotonic() < drain_deadline:
+            with self._lock:
+                if self._active_locked() == 0:
+                    break
+            time.sleep(0.05)
 
     # -- 查询 / 取消 ------------------------------------------------------
 

@@ -181,6 +181,75 @@ class EngineClient:
     def health(self) -> dict[str, Any]:
         return self._json(self.session.get(self._url("/v1/health"), timeout=5.0))
 
+    def manifest(self) -> dict[str, Any]:
+        return self._json(
+            self.session.get(self._url("/v1/engine_manifest"), timeout=10.0)
+        )
+
+    def instances(self, capability: str | None = None) -> list[dict[str, Any]]:
+        params = {"capability": capability} if capability else None
+        response = self.session.get(
+            self._url("/v1/instances"), params=params, timeout=10.0
+        )
+        payload = self._json(response)
+        if not isinstance(payload, list):
+            raise EngineError("engine /v1/instances 响应不是数组")
+        return payload
+
+    def instance(self, instance_id: str) -> dict[str, Any]:
+        return self._json(
+            self.session.get(
+                self._url(f"/v1/instances/{quote(instance_id, safe='')}"),
+                timeout=10.0,
+            )
+        )
+
+    def warm_instance(
+        self,
+        capability: str,
+        backend: str,
+        *,
+        model: str | None = None,
+        device: str | None = None,
+        model_dir: str | None = None,
+        wait_ready: bool = False,
+        timeout_s: float | None = None,
+    ) -> dict[str, Any]:
+        body = {
+            "capability": capability,
+            "backend": backend,
+            "model": model,
+            "device": device,
+            "model_dir": model_dir,
+        }
+        params: dict[str, Any] = {}
+        if wait_ready:
+            params["wait"] = "ready"
+        if timeout_s is not None:
+            params["timeout_s"] = timeout_s
+        return self._json(
+            self.session.post(
+                self._url("/v1/instances"),
+                json=body,
+                params=params,
+                timeout=max(self.timeout, (timeout_s or 0.0) + 10.0),
+            )
+        )
+
+    def stop_instance(
+        self, instance_id: str, *, mode: str = "graceful"
+    ) -> dict[str, Any]:
+        return self._json(
+            self.session.delete(
+                self._url(f"/v1/instances/{quote(instance_id, safe='')}"),
+                params={"mode": mode},
+                timeout=10.0,
+            )
+        )
+
+    def shutdown(self) -> dict[str, Any]:
+        return self._json(self.session.post(self._url("/v1/shutdown"), timeout=5.0))
+
     def start_align(
         self,
         audio_path: Path | None,
