@@ -434,3 +434,208 @@ def test_wheel_pans_and_ctrl_wheel_zooms(qapp: QApplication) -> None:
     timeline.view_end_ms = 30_000
     timeline.wheelEvent(_wheel_event(Qt.KeyboardModifier.ControlModifier))
     assert timeline.view_end_ms - timeline.view_start_ms < 20_000
+
+
+def _multi_project() -> tuple[Project, list[LyricLine]]:
+    from karakara_app.model import LyricTrack
+
+    project = Project.empty("multi")
+    project.audio_tracks.append(
+        AudioTrack(id=new_id("audio"), name="mix", duration_ms=30_000)
+    )
+    track1 = project.ensure_lyric_track()
+    l1 = LyricLine(id=new_id("line"), text="one", start_ms=2_000, end_ms=5_000)
+    l2 = LyricLine(id=new_id("line"), text="two", start_ms=7_000, end_ms=10_000)
+    track1.lines.extend([l1, l2])
+    track2 = LyricTrack(id=new_id("track"), name="Lyrics 2")
+    l3 = LyricLine(id=new_id("line"), text="three", start_ms=12_000, end_ms=15_000)
+    track2.lines.append(l3)
+    project.lyric_tracks.append(track2)
+    return project, [l1, l2, l3]
+
+
+def test_blank_click_clears_selection_without_seeking(qapp: QApplication) -> None:
+    project, [l1, _l2, _l3] = _multi_project()
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    timeline.show()
+    timeline.fit_to_project()
+    qapp.processEvents()
+    timeline.select_line(l1.id)
+    seeked: list[float] = []
+    timeline.seek_requested.connect(seeked.append)
+
+    lyric_view = next(v for v in timeline.tracks if v.kind == "lyric")
+    blank = QPoint(
+        int(timeline.ms_to_x(20_000)), int(lyric_view.y + lyric_view.height / 2)
+    )
+    QTest.mousePress(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, blank
+    )
+    QTest.mouseRelease(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, blank
+    )
+
+    assert timeline.selected_line() is None
+    assert timeline.selected_keys == []
+    assert seeked == []
+
+
+def test_ruler_seek_preserves_selection(qapp: QApplication) -> None:
+    project, [l1, _l2, _l3] = _multi_project()
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    timeline.show()
+    timeline.fit_to_project()
+    qapp.processEvents()
+    timeline.select_line(l1.id)
+    seeked: list[float] = []
+    timeline.seek_requested.connect(seeked.append)
+
+    ruler_pt = QPoint(int(timeline.ms_to_x(12_000)), 10)
+    QTest.mousePress(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, ruler_pt
+    )
+    QTest.mouseRelease(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, ruler_pt
+    )
+
+    assert seeked
+    assert timeline.selected_line() is l1
+
+
+def test_marquee_selects_intersecting_lines_and_ignores_ghost_and_audio(
+    qapp: QApplication,
+) -> None:
+    project, [l1, l2, _l3] = _multi_project()
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    timeline.show()
+    timeline.fit_to_project()
+    timeline.set_draft_preview(
+        project.lyric_tracks[0].id, [(18_000.0, 22_000.0, "ghost")]
+    )
+    qapp.processEvents()
+    seeked: list[float] = []
+    timeline.seek_requested.connect(seeked.append)
+
+    audio_view = next(v for v in timeline.tracks if v.kind == "audio")
+    lyric_view = next(v for v in timeline.tracks if v.kind == "lyric")
+    p1 = QPoint(int(timeline.ms_to_x(1_000)), int(audio_view.y + 10))
+    p2 = QPoint(
+        int(timeline.ms_to_x(11_000)), int(lyric_view.y + lyric_view.height - 5)
+    )
+
+    QTest.mousePress(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p1
+    )
+    QTest.mouseMove(timeline, p2)
+    assert timeline._marquee is not None and timeline._marquee.active
+    QTest.mouseRelease(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p2
+    )
+
+    assert seeked == []
+    assert timeline.selected_line_ids() == {l1.id, l2.id}
+    assert timeline.selected_line_id == l1.id
+
+    # 仅框选 ghost 预览区域不会选中任何行
+    g1 = QPoint(int(timeline.ms_to_x(17_500)), int(lyric_view.y + 10))
+    g2 = QPoint(
+        int(timeline.ms_to_x(23_000)), int(lyric_view.y + lyric_view.height - 10)
+    )
+    QTest.mousePress(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, g1
+    )
+    QTest.mouseMove(timeline, g2)
+    QTest.mouseRelease(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, g2
+    )
+    assert timeline.selected_keys == []
+
+
+def test_ctrl_and_shift_click_multi_selection_across_tracks(qapp: QApplication) -> None:
+    project, [l1, l2, l3] = _multi_project()
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    timeline.show()
+    timeline.fit_to_project()
+    qapp.processEvents()
+    lyric_views = [v for v in timeline.tracks if v.kind == "lyric"]
+
+    p1 = QPoint(
+        int(timeline.ms_to_x(3_500)), int(lyric_views[0].y + lyric_views[0].height / 2)
+    )
+    p3 = QPoint(
+        int(timeline.ms_to_x(13_500)), int(lyric_views[1].y + lyric_views[1].height / 2)
+    )
+
+    # 普通点击 l1 -> 单选
+    QTest.mousePress(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p1
+    )
+    QTest.mouseRelease(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p1
+    )
+    assert timeline.selected_line_ids() == {l1.id}
+
+    # Shift 点击跨轨 l3 -> 选中 l1, l2, l3
+    QTest.mousePress(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, p3
+    )
+    QTest.mouseRelease(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, p3
+    )
+    assert timeline.selected_line_ids() == {l1.id, l2.id, l3.id}
+
+    # Ctrl 点击 l2 -> 取消选中 l2
+    p2 = QPoint(
+        int(timeline.ms_to_x(8_500)), int(lyric_views[0].y + lyric_views[0].height / 2)
+    )
+    QTest.mousePress(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier, p2
+    )
+    QTest.mouseRelease(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier, p2
+    )
+    assert timeline.selected_line_ids() == {l1.id, l3.id}
+
+
+def test_multi_drag_moves_unlocked_lines_and_skips_locked(qapp: QApplication) -> None:
+    project, [l1, l2, l3] = _multi_project()
+    l2.locked = True
+    history = History()
+    timeline = TimelineWidget(project, history)
+    timeline.resize(1_000, 600)
+    timeline.show()
+    timeline.fit_to_project()
+    qapp.processEvents()
+    timeline.select_lines(
+        [
+            (project.lyric_tracks[0].id, l1.id),
+            (project.lyric_tracks[0].id, l2.id),
+            (project.lyric_tracks[1].id, l3.id),
+        ]
+    )
+    lyric_view = next(v for v in timeline.tracks if v.kind == "lyric")
+    start = QPoint(
+        int(timeline.ms_to_x(3_500)), int(lyric_view.y + lyric_view.height / 2)
+    )
+    end = QPoint(start.x() + 60, start.y())
+    old_l1, old_l2, old_l3 = l1.start_ms, l2.start_ms, l3.start_ms
+
+    QTest.mousePress(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, start
+    )
+    QTest.mouseMove(timeline, end)
+    QTest.mouseRelease(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, end
+    )
+
+    assert project.lyric_tracks[0].lines[0].start_ms > old_l1
+    assert project.lyric_tracks[0].lines[1].start_ms == old_l2
+    assert project.lyric_tracks[1].lines[0].start_ms > old_l3
+    assert history.can_undo
+    history.undo(project)
+    assert project.lyric_tracks[0].lines[0].start_ms == old_l1
+    assert project.lyric_tracks[1].lines[0].start_ms == old_l3

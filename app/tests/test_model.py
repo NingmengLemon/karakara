@@ -792,3 +792,43 @@ def test_shift_and_lock_commands() -> None:
     assert not line.locked
     history.undo(project)
     assert (line.start_ms, line.end_ms) == (1_000, 5_000)
+
+
+def test_batch_replace_lines_command_is_atomic_and_undoable() -> None:
+    from karakara_app.model import BatchReplaceLinesCommand, touches_lyrics
+
+    project, first_line = _project()
+    second_track = LyricTrack(id=new_id("track"), name="Track 2")
+    second_line = LyricLine(
+        id=new_id("line"), text="second", start_ms=6_000, end_ms=8_000
+    )
+    second_track.lines.append(second_line)
+    project.lyric_tracks.append(second_track)
+    history = History()
+
+    bad = BatchReplaceLinesCommand(
+        (
+            (project.lyric_tracks[0].id, [first_line], []),
+            ("missing-track", [], []),
+        ),
+        "command.delete_lines",
+    )
+    with pytest.raises(ValueError, match="missing-track"):
+        history.execute(bad, project)
+    assert len(project.lyric_tracks[0].lines) == 1
+    assert not history.can_undo
+
+    good = BatchReplaceLinesCommand(
+        (
+            (project.lyric_tracks[0].id, [first_line], []),
+            (second_track.id, [second_line], []),
+        ),
+        "command.delete_lines",
+    )
+    assert touches_lyrics(good)
+    assert history.execute(good, project)
+    assert project.lyric_tracks[0].lines == []
+    assert second_track.lines == []
+    history.undo(project)
+    assert len(project.lyric_tracks[0].lines) == 1
+    assert len(second_track.lines) == 1

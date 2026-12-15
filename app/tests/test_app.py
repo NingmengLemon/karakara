@@ -894,3 +894,63 @@ def test_load_lyrics_marks_dirty(qapp: QApplication) -> None:
     assert len(window.project.lyric_tracks[0].lines) == 28
     window.history.mark_saved()
     window.close()
+
+
+def test_multi_select_batch_operations_and_inspector_menu_state(
+    qapp: QApplication,
+) -> None:
+    project, l1 = _project()
+    l2 = LyricLine(id=new_id("line"), text="second", start_ms=6_000, end_ms=8_000)
+    project.lyric_tracks[0].lines.append(l2)
+    second_track = LyricTrack(id=new_id("track"), name="Lyrics 2")
+    l3 = LyricLine(id=new_id("line"), text="third", start_ms=10_000, end_ms=12_000)
+    second_track.lines.append(l3)
+    project.lyric_tracks.append(second_track)
+    window = MainWindow(project)
+
+    window.timeline.select_lines(
+        [
+            (project.lyric_tracks[0].id, l1.id),
+            (project.lyric_tracks[0].id, l2.id),
+            (second_track.id, l3.id),
+        ]
+    )
+
+    assert "3" in window.inspector.inspector_line.text()
+    assert not window.inspector.btn_start.isEnabled()
+    assert not window.inspector.btn_split.isEnabled()
+    assert window.inspector.btn_minus.isEnabled()
+    assert window.inspector.btn_lock.isEnabled()
+    assert not window.action_split_line.isEnabled()
+    assert not window.action_merge_line.isEnabled()
+    assert not window.action_edit_line.isEnabled()
+    assert window.action_delete_line.isEnabled()
+    assert window.action_lock.isEnabled()
+
+    # 批量平移 + 一次撤销恢复
+    window.nudge(100.0)
+    assert project.lyric_tracks[0].lines[0].start_ms == 1_100.0
+    assert second_track.lines[0].start_ms == 10_100.0
+    window.undo()
+    assert project.lyric_tracks[0].lines[0].start_ms == 1_000.0
+    assert second_track.lines[0].start_ms == 10_000.0
+
+    # 批量锁定 + 批量解锁
+    window.toggle_lock()
+    assert all(line.locked for _t, line in window.timeline.selected_lines())
+    assert not window.inspector.btn_minus.isEnabled()
+    window.toggle_lock()
+    assert not any(line.locked for _t, line in window.timeline.selected_lines())
+
+    # 批量删除跳过锁定行 + 一次撤销全部恢复
+    project.lyric_tracks[0].lines[1].locked = True
+    window.delete_selected_line()
+    assert len(project.lyric_tracks[0].lines) == 1
+    assert project.lyric_tracks[0].lines[0].id == l2.id
+    assert second_track.lines == []
+    window.undo()
+    assert len(project.lyric_tracks[0].lines) == 2
+    assert len(second_track.lines) == 1
+
+    window.history.mark_saved()
+    window.close()

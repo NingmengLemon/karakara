@@ -338,5 +338,18 @@
   "status.line_one_word": "The line has only one word.",
   "status.merged_word": "Merged word",
   "status.deleted_word": "Deleted word",
-  "status.edited_word": "Edited word text"
+  "status.edited_word": "Edited word text",
+  "ui.selected_lines": "{count} lines selected",
+  "ui.locked_lines_count": "{count} locked",
+  "command.batch_replace_lines": "Batch update lyric lines",
+  "command.delete_lines": "Delete selected lines",
+  "command.toggle_lock_lines": "Toggle lock on selected lines",
+  "command.shift_lines": "Shift selected lines",
+  "status.selected_lines": "Selected {count} lines",
+  "status.deleted_lines": "Deleted {count} lines",
+  "status.deleted_lines_skipped": "Deleted {count} lines (skipped {skipped} locked)",
+  "status.locked_lines": "Locked {count} lines",
+  "status.unlocked_lines": "Unlocked {count} lines",
+  "status.shifted_lines": "Shifted {count} lines",
+  "status.shifted_lines_skipped": "Shifted {count} lines (skipped {skipped} locked)"
 }

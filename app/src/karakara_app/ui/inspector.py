@@ -130,7 +130,34 @@ class InspectorPanel(QWidget):
         self.btn_delete.setToolTip(tr("action.delete_word"))
         self.btn_edit.setToolTip(tr("action.edit_word"))
 
-    def update_selection(self, line: LyricLine | None, word: Word | None) -> None:
+    def update_selection(
+        self,
+        line: LyricLine | None,
+        word: Word | None,
+        *,
+        selected_count: int = 0,
+        locked_count: int = 0,
+    ) -> None:
+        if selected_count > 1:
+            self.inspector_line.setText(tr("ui.selected_lines", count=selected_count))
+            self.inspector_time.setText(
+                tr("ui.locked_lines_count", count=locked_count) if locked_count else ""
+            )
+            self.word_list.clear()
+            for button in (
+                self.btn_start,
+                self.btn_end,
+                self.btn_split,
+                self.btn_merge,
+                self.btn_delete,
+                self.btn_edit,
+            ):
+                button.setEnabled(False)
+            movable = locked_count < selected_count
+            self.btn_minus.setEnabled(movable)
+            self.btn_plus.setEnabled(movable)
+            self.btn_lock.setEnabled(True)
+            return
         target: LyricLine | Word | None = word if word is not None else line
         if target is None:
             self.inspector_line.setText(tr("ui.no_line_selected"))

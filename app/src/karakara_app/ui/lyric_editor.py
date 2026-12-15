@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QInputDialog, QMessageBox
 from karakara_app.i18n import tr
 from karakara_app.lrc import PLACEHOLDER_LINE_MS, text_to_draft
 from karakara_app.model import (
+    BatchReplaceLinesCommand,
     LyricLine,
     LyricTrack,
     ReplaceLinesCommand,
@@ -24,6 +25,7 @@ from karakara_app.model import (
     Word,
     merge_words,
     new_id,
+    shift_line_copy,
     split_line_into_words,
     split_word,
 )
@@ -219,6 +221,9 @@ class LyricEditor:
 
     def delete_selected_line(self) -> None:
         win = self._window
+        if win.timeline.is_multi_selected():
+            self._delete_selected_lines()
+            return
         line = win.timeline.selected_line()
         if line is None:
             win.statusBar().showMessage(tr("status.select_line_first"))
@@ -235,6 +240,44 @@ class LyricEditor:
         del new_lines[index]
         next_id = new_lines[min(index, len(new_lines) - 1)].id if new_lines else None
         self._commit_line_change(track, new_lines, next_id, "status.deleted_line")
+
+    def _delete_selected_lines(self) -> None:
+        win = self._window
+        selected = win.timeline.selected_lines()
+        deletable_ids = {line.id for _track, line in selected if not line.locked}
+        skipped = len(selected) - len(deletable_ids)
+        if not deletable_ids:
+            win.statusBar().showMessage(tr("ui.target_locked"))
+            return
+        changes: list[tuple[str, list[LyricLine], list[LyricLine]]] = []
+        for track in win.project.lyric_tracks:
+            if not any(line.id in deletable_ids for line in track.lines):
+                continue
+            new_lines = [
+                copy.deepcopy(line)
+                for line in track.lines
+                if line.id not in deletable_ids
+            ]
+            changes.append((track.id, copy.deepcopy(track.lines), new_lines))
+        if not changes:
+            return
+        command = BatchReplaceLinesCommand(tuple(changes), "command.delete_lines")
+        if win.history.execute(command, win.project):
+            win.timeline.clear_selection()
+            win.timeline.refresh()
+            win._project_edited()
+            if skipped:
+                win.statusBar().showMessage(
+                    tr(
+                        "status.deleted_lines_skipped",
+                        count=len(deletable_ids),
+                        skipped=skipped,
+                    )
+                )
+            else:
+                win.statusBar().showMessage(
+                    tr("status.deleted_lines", count=len(deletable_ids))
+                )
 
     def edit_selected_line_text(self) -> None:
         win = self._window
@@ -376,6 +419,9 @@ class LyricEditor:
 
     def nudge(self, delta_ms: float) -> None:
         win = self._window
+        if win.timeline.is_multi_selected():
+            self._nudge_selected_lines(delta_ms)
+            return
         target = self._selected_target()
         if target is None:
             return
@@ -400,8 +446,58 @@ class LyricEditor:
         if win.history.execute(command, win.project):
             win._project_edited()
 
+    def _nudge_selected_lines(self, delta_ms: float) -> None:
+        win = self._window
+        selected = win.timeline.selected_lines()
+        movable = [line for _track, line in selected if not line.locked]
+        skipped = len(selected) - len(movable)
+        if not movable:
+            win.statusBar().showMessage(tr("ui.target_locked"))
+            return
+        min_start = min(line.start_ms for line in movable)
+        applied = max(-min_start, delta_ms)
+        if applied == 0.0:
+            return
+        movable_ids = {line.id for line in movable}
+        changes: list[tuple[str, list[LyricLine], list[LyricLine]]] = []
+        for track in win.project.lyric_tracks:
+            if not any(line.id in movable_ids for line in track.lines):
+                continue
+            new_lines = [
+                shift_line_copy(line, applied)
+                if line.id in movable_ids
+                else copy.deepcopy(line)
+                for line in track.lines
+            ]
+            starts = [round(line.start_ms) for line in new_lines]
+            if len(starts) != len(set(starts)):
+                win.statusBar().showMessage(tr("status.duplicate_line_start"))
+                return
+            changes.append((track.id, copy.deepcopy(track.lines), new_lines))
+        if not changes:
+            return
+        command = BatchReplaceLinesCommand(tuple(changes), "command.shift_lines")
+        if win.history.execute(command, win.project):
+            win.timeline.refresh()
+            win._project_edited()
+            if skipped:
+                win.statusBar().showMessage(
+                    tr(
+                        "status.shifted_lines_skipped",
+                        count=len(movable_ids),
+                        skipped=skipped,
+                    )
+                )
+            else:
+                win.statusBar().showMessage(
+                    tr("status.shifted_lines", count=len(movable_ids))
+                )
+
     def toggle_lock(self) -> None:
         win = self._window
+        if win.timeline.is_multi_selected():
+            self._toggle_lock_selected_lines()
+            return
         target = self._selected_target()
         if target is None:
             return
@@ -412,6 +508,31 @@ class LyricEditor:
         )
         if win.history.execute(command, win.project):
             win._project_edited()
+
+    def _toggle_lock_selected_lines(self) -> None:
+        win = self._window
+        selected = win.timeline.selected_lines()
+        if not selected:
+            return
+        target_locked = any(not line.locked for _track, line in selected)
+        selected_ids = {line.id for _track, line in selected}
+        changes: list[tuple[str, list[LyricLine], list[LyricLine]]] = []
+        for track in win.project.lyric_tracks:
+            if not any(line.id in selected_ids for line in track.lines):
+                continue
+            new_lines = copy.deepcopy(track.lines)
+            for line in new_lines:
+                if line.id in selected_ids:
+                    line.locked = target_locked
+            changes.append((track.id, copy.deepcopy(track.lines), new_lines))
+        if not changes:
+            return
+        command = BatchReplaceLinesCommand(tuple(changes), "command.toggle_lock_lines")
+        if win.history.execute(command, win.project):
+            win.timeline.refresh()
+            win._project_edited()
+            key = "status.locked_lines" if target_locked else "status.unlocked_lines"
+            win.statusBar().showMessage(tr(key, count=len(selected_ids)))
 
     # -------------------------------------------------------------- word edits
     def _selected_word_context(self) -> tuple[LyricLine, Word, int] | None:

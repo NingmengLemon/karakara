@@ -1427,6 +1427,57 @@ class ReplaceLinesCommand:
             sort_track_lines(track)
 
 
+def shift_line_copy(line: LyricLine, delta_ms: float) -> LyricLine:
+    """返回整体平移 delta_ms 后的行副本（连同词时间一起平移，并保持非负与有序）。"""
+    shifted = copy.deepcopy(line)
+    old_start = shifted.start_ms
+    new_start = max(0.0, old_start + delta_ms)
+    applied = new_start - old_start
+    shifted.start_ms = new_start
+    shifted.end_ms = max(new_start + 1.0, shifted.end_ms + applied)
+    for word in shifted.words:
+        word.start_ms = max(0.0, word.start_ms + applied)
+        word.end_ms = max(word.start_ms + 1.0, word.end_ms + applied)
+    if shifted.words:
+        shifted.start_ms = min(shifted.start_ms, min(w.start_ms for w in shifted.words))
+        shifted.end_ms = max(shifted.end_ms, max(w.end_ms for w in shifted.words))
+    return shifted
+
+
+@dataclass
+class BatchReplaceLinesCommand:
+    """多轨原子行替换命令：所有受影响轨道在一次 apply/undo 内同步提交或回滚。"""
+
+    changes: tuple[tuple[str, list[LyricLine], list[LyricLine]], ...]
+    label: str = "command.batch_replace_lines"
+
+    @property
+    def is_noop(self) -> bool:
+        return not self.changes
+
+    def apply(self, project: Project) -> None:
+        targets: list[tuple[LyricTrack, list[LyricLine]]] = []
+        for track_id, _old_lines, new_lines in self.changes:
+            track = project.find_track(track_id)
+            if track is None:
+                raise ValueError(f"LyricTrack not found: {track_id}")
+            targets.append((track, new_lines))
+        for track, new_lines in targets:
+            track.lines = copy.deepcopy(new_lines)
+            sort_track_lines(track)
+
+    def undo(self, project: Project) -> None:
+        targets: list[tuple[LyricTrack, list[LyricLine]]] = []
+        for track_id, old_lines, _new_lines in self.changes:
+            track = project.find_track(track_id)
+            if track is None:
+                raise ValueError(f"LyricTrack not found: {track_id}")
+            targets.append((track, old_lines))
+        for track, old_lines in targets:
+            track.lines = copy.deepcopy(old_lines)
+            sort_track_lines(track)
+
+
 def touches_lyrics(command: object) -> bool:
     """命令是否改了歌词内容/时间；轨道静音、gain、颜色等不算。"""
     return isinstance(
@@ -1439,6 +1490,7 @@ def touches_lyrics(command: object) -> bool:
             SetLockedCommand,
             ReplaceWordsCommand,
             ReplaceLinesCommand,
+            BatchReplaceLinesCommand,
             FillNewLyricTrackCommand,
         ),
     )

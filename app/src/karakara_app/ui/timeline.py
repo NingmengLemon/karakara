@@ -28,6 +28,7 @@ from karakara_app.audio import AudioData
 from karakara_app.i18n import tr
 from karakara_app.model import (
     AudioTrack,
+    BatchReplaceLinesCommand,
     History,
     LyricLine,
     LyricTrack,
@@ -42,14 +43,17 @@ from karakara_app.model import (
     TrackFlag,
     TrackKind,
     Word,
+    shift_line_copy,
 )
 from karakara_app.preferences import Preferences
 from karakara_app.theme import (
+    ACCENT,
     BG,
     BUTTON_ACTIVE,
     DARK_TEXT,
     GRID,
     LINE_COLOR,
+    LOCKED,
     MUTED,
     PANEL,
     PANEL_ALT,
@@ -70,6 +74,8 @@ TRACK_MAX_H = 320.0
 TRACK_BUTTON_W = 22.0
 TRACK_BUTTON_H = 18.0
 EDGE_PX = 6.0
+DRAG_THRESHOLD_PX = 4.0
+MIN_MULTI_DRAG_MS = 0.5
 PLAYHEAD_HIT_PX = 8.0
 HIT_TOLERANCE_MS = 2.0
 RULER_MIN_LABEL_SPACING_PX = 90.0
@@ -79,6 +85,7 @@ WORD_LABEL_MIN_WIDTH_PX = 28.0
 
 SelectionKind = Literal["line", "word"]
 Edge = Literal["start", "end", "body"]
+SelectionKey = tuple[str, str]
 
 
 @dataclass(frozen=True)
@@ -99,6 +106,7 @@ class Selection:
     line_id: str
     word_id: str | None = None
     edge: Edge = "body"
+    line_ids: tuple[str, ...] = ()
 
 
 @dataclass
@@ -113,6 +121,25 @@ class _Drag:
     old_start_ms: float = 0.0
     old_end_ms: float = 0.0
     old_lines: list[LyricLine] | None = None
+
+
+@dataclass
+class _MultiDrag:
+    press_x: float
+    clicked_key: SelectionKey
+    movable_ids: frozenset[str]
+    locked_count: int
+    min_start_ms: float
+    delta_ms: float = 0.0
+    moved: bool = False
+
+
+@dataclass
+class _Marquee:
+    origin: QPointF
+    current: QPointF
+    modifiers: Qt.KeyboardModifier
+    active: bool = False
 
 
 @dataclass
@@ -163,10 +190,13 @@ class TimelineWidget(QWidget):
             project.duration_ms() + self.view_tail_ms, self.min_span_ms
         )
         self.playhead_ms = 0.0
+        self.selected_keys: list[SelectionKey] = []
         self.selected_line_id: str | None = None
         self.selected_word_id: str | None = None
         self._tracks: list[TrackView] = []
         self._drag: _Drag | None = None
+        self._multi_drag: _MultiDrag | None = None
+        self._marquee: _Marquee | None = None
         self._pan: _Pan | None = None
         self._track_resize: _TrackResize | None = None
         self._playhead_drag = False
@@ -217,6 +247,7 @@ class TimelineWidget(QWidget):
 
     def set_project(self, project: Project) -> None:
         self.project = project
+        self.selected_keys = []
         self.selected_line_id = None
         self.selected_word_id = None
         self.playhead_ms = 0.0
@@ -232,6 +263,7 @@ class TimelineWidget(QWidget):
     def refresh(self) -> None:
         self._rebuild_tracks()
         self._clamp_active_track()
+        self._prune_selection()
         self._solo_audio_id = None
         self.update()
 
@@ -325,23 +357,100 @@ class TimelineWidget(QWidget):
         self.playhead_ms = position
         self.update()
 
+    def _prune_selection(self) -> None:
+        valid: list[SelectionKey] = []
+        seen: set[SelectionKey] = set()
+        for key in self.selected_keys:
+            if key in seen:
+                continue
+            found = self.project.find_line(key[1])
+            if found is not None and found[0].id == key[0]:
+                valid.append(key)
+                seen.add(key)
+        self.selected_keys = valid
+        valid_ids = {line_id for _track_id, line_id in valid}
+        if self.selected_line_id not in valid_ids:
+            self.selected_line_id = valid[0][1] if valid else None
+            self.selected_word_id = None
+        if len(valid) != 1:
+            self.selected_word_id = None
+
     def select_line(self, line_id: str | None) -> None:
+        if line_id is None:
+            self.clear_selection()
+            return
+        found = self.project.find_line(line_id)
+        if found is None:
+            self.clear_selection()
+            return
+        self.selected_keys = [(found[0].id, line_id)]
         self.selected_line_id = line_id
         self.selected_word_id = None
         self._emit_selection()
         self.update()
 
+    def select_lines(
+        self,
+        keys: list[SelectionKey],
+        *,
+        primary_line_id: str | None = None,
+    ) -> None:
+        valid: list[SelectionKey] = []
+        seen: set[SelectionKey] = set()
+        for key in keys:
+            if key in seen:
+                continue
+            found = self.project.find_line(key[1])
+            if found is not None and found[0].id == key[0]:
+                valid.append(key)
+                seen.add(key)
+        if not valid:
+            self.clear_selection()
+            return
+        self.selected_keys = valid
+        valid_ids = {line_id for _track_id, line_id in valid}
+        self.selected_line_id = (
+            primary_line_id
+            if primary_line_id is not None and primary_line_id in valid_ids
+            else valid[0][1]
+        )
+        self.selected_word_id = None
+        self._emit_selection()
+        self.update()
+
     def select_word(self, line_id: str, word_id: str | None) -> None:
+        found = self.project.find_line(line_id)
+        if found is None:
+            self.clear_selection()
+            return
+        self.selected_keys = [(found[0].id, line_id)]
         self.selected_line_id = line_id
         self.selected_word_id = word_id
         self._emit_selection()
         self.update()
 
     def clear_selection(self) -> None:
+        self.selected_keys = []
         self.selected_line_id = None
         self.selected_word_id = None
         self._emit_selection()
         self.update()
+
+    def selected_line_ids(self) -> set[str]:
+        return {line_id for _track_id, line_id in self.selected_keys}
+
+    def is_multi_selected(self) -> bool:
+        return len(self.selected_keys) > 1
+
+    def selected_lines(self) -> list[tuple[LyricTrack, LyricLine]]:
+        self._prune_selection()
+        key_set = set(self.selected_keys)
+        result: list[tuple[LyricTrack, LyricLine]] = []
+        for track in self.project.lyric_tracks:
+            for line in track.lines:
+                if (track.id, line.id) in key_set:
+                    result.append((track, line))
+        return result
 
     def selected_line(self) -> LyricLine | None:
         if self.selected_line_id is None:
@@ -350,7 +459,11 @@ class TimelineWidget(QWidget):
         return found[1] if found is not None else None
 
     def selected_word(self) -> Word | None:
-        if self.selected_line_id is None or self.selected_word_id is None:
+        if (
+            self.selected_line_id is None
+            or self.selected_word_id is None
+            or self.is_multi_selected()
+        ):
             return None
         found = self.project.find_word(self.selected_line_id, self.selected_word_id)
         return found[1] if found is not None else None
@@ -360,6 +473,7 @@ class TimelineWidget(QWidget):
         self.selection_changed.emit(selection)
 
     def _selection_from_ids(self) -> Selection | None:
+        self._prune_selection()
         if self.selected_line_id is None:
             return None
         found = self.project.find_line(self.selected_line_id)
@@ -367,12 +481,37 @@ class TimelineWidget(QWidget):
             return None
         track, _ = found
         track_index = self.project.lyric_tracks.index(track)
+        line_ids = tuple(line_id for _track_id, line_id in self.selected_keys)
         return Selection(
-            kind="word" if self.selected_word_id else "line",
+            kind="word" if self.selected_word_id and len(line_ids) == 1 else "line",
             track_index=track_index,
             line_id=self.selected_line_id,
-            word_id=self.selected_word_id,
+            word_id=self.selected_word_id if len(line_ids) == 1 else None,
+            line_ids=line_ids,
         )
+
+    def _all_ordered_line_keys(self) -> list[SelectionKey]:
+        return [
+            (track.id, line.id)
+            for track in self.project.lyric_tracks
+            for line in track.lines
+        ]
+
+    def _marquee_hit_keys(self, rect: QRectF) -> list[SelectionKey]:
+        hits: list[SelectionKey] = []
+        for track in self._tracks:
+            if track.kind != "lyric":
+                continue
+            lyric_track = self.project.lyric_tracks[track.index]
+            for line in lyric_track.lines:
+                if line.end_ms < self.view_start_ms or line.start_ms > self.view_end_ms:
+                    continue
+                x1 = self.ms_to_x(line.start_ms)
+                x2 = max(self.ms_to_x(line.end_ms), x1 + 1.0)
+                block = QRectF(x1, track.y + 12, x2 - x1, track.height - 24)
+                if rect.intersects(block):
+                    hits.append((lyric_track.id, line.id))
+        return hits
 
     # ------------------------------------------------------------------ events
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -422,17 +561,18 @@ class TimelineWidget(QWidget):
             if found is not None:
                 track_index = self.project.lyric_tracks.index(found[0])
                 self.select_track("lyric", track_index)
-            self.selected_line_id = hit.line_id
-            self.selected_word_id = hit.word_id
-            self._emit_selection()
-            self.setFocus()
-            self.update()
-            line = self.selected_line()
-            word = self.selected_word()
-            target = word if word is not None else line
-            if target is not None and hit.edge in ("start", "end"):
-                if not target.locked:
-                    old_ms = target.start_ms if hit.edge == "start" else target.end_ms
+            modifiers = event.modifiers()
+            if hit.word_id is not None:
+                self.select_word(hit.line_id, hit.word_id)
+                self.setFocus()
+                line = self.selected_line()
+                word = self.selected_word()
+                if (
+                    word is not None
+                    and hit.edge in ("start", "end")
+                    and not word.locked
+                ):
+                    old_ms = word.start_ms if hit.edge == "start" else word.end_ms
                     self._drag = _Drag(
                         selection=hit,
                         edge=hit.edge,
@@ -444,13 +584,73 @@ class TimelineWidget(QWidget):
                         if line is not None
                         else True,
                     )
-            elif (
-                hit.edge == "body"
-                and hit.word_id is None
-                and line is not None
-                and not line.locked
-                and found is not None
+                return None
+
+            if found is None:
+                return None
+            clicked_key: SelectionKey = (found[0].id, hit.line_id)
+            if modifiers & Qt.KeyboardModifier.ControlModifier:
+                current_keys = list(self.selected_keys)
+                if clicked_key in current_keys:
+                    current_keys.remove(clicked_key)
+                    new_primary = (
+                        current_keys[0][1]
+                        if self.selected_line_id == hit.line_id and current_keys
+                        else self.selected_line_id
+                    )
+                else:
+                    current_keys.append(clicked_key)
+                    new_primary = hit.line_id
+                self.select_lines(current_keys, primary_line_id=new_primary)
+                self.setFocus()
+                return None
+            if (
+                modifiers & Qt.KeyboardModifier.ShiftModifier
+                and self.selected_line_id is not None
             ):
+                ordered = self._all_ordered_line_keys()
+                primary_key = next(
+                    (k for k in ordered if k[1] == self.selected_line_id), None
+                )
+                if primary_key is not None and clicked_key in ordered:
+                    a = ordered.index(primary_key)
+                    b = ordered.index(clicked_key)
+                    lo, hi = (a, b) if a <= b else (b, a)
+                    self.select_lines(
+                        ordered[lo : hi + 1], primary_line_id=self.selected_line_id
+                    )
+                    self.setFocus()
+                    return None
+
+            if self.is_multi_selected() and clicked_key in self.selected_keys:
+                selected = self.selected_lines()
+                movable = [item for _t, item in selected if not item.locked]
+                self._multi_drag = _MultiDrag(
+                    press_x=x,
+                    clicked_key=clicked_key,
+                    movable_ids=frozenset(item.id for item in movable),
+                    locked_count=len(selected) - len(movable),
+                    min_start_ms=min((item.start_ms for item in movable), default=0.0),
+                )
+                self.setFocus()
+                return None
+
+            self.select_line(hit.line_id)
+            self.setFocus()
+            line = self.selected_line()
+            if line is not None and hit.edge in ("start", "end"):
+                if not line.locked:
+                    old_ms = line.start_ms if hit.edge == "start" else line.end_ms
+                    self._drag = _Drag(
+                        selection=hit,
+                        edge=hit.edge,
+                        press_x=x,
+                        old_ms=old_ms,
+                        line_id=hit.line_id,
+                        word_id=None,
+                        old_end_explicit=line.end_explicit,
+                    )
+            elif hit.edge == "body" and line is not None and not line.locked:
                 self._drag = _Drag(
                     selection=hit,
                     edge="body",
@@ -464,9 +664,15 @@ class TimelineWidget(QWidget):
                     old_lines=copy.deepcopy(found[0].lines),
                 )
             return None
-        # 播放头拖动只从标尺启动。轨道里的播放头线仍可点击定位，但不进入
-        # 拖动，避免以后和块拖动、框选抢左键。
-        self.seek_requested.emit(max(0.0, self.x_to_ms(x)))
+
+        # 游标交互收口在标尺；轨道空白左键单击清选择、拖动框选，不移动游标。
+        self._marquee = _Marquee(
+            origin=event.position(),
+            current=event.position(),
+            modifiers=event.modifiers(),
+            active=False,
+        )
+        self.setFocus()
         return None
 
     def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
@@ -498,6 +704,35 @@ class TimelineWidget(QWidget):
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._playhead_drag:
             self.seek_requested.emit(max(0.0, self.x_to_ms(event.position().x())))
+            return
+        if self._marquee is not None:
+            self._marquee.current = event.position()
+            if (
+                not self._marquee.active
+                and (self._marquee.current - self._marquee.origin).manhattanLength()
+                >= DRAG_THRESHOLD_PX
+            ):
+                self._marquee.active = True
+            if self._marquee.active:
+                self.update()
+            return
+        if self._multi_drag is not None:
+            if (
+                not self._multi_drag.moved
+                and abs(event.position().x() - self._multi_drag.press_x)
+                >= DRAG_THRESHOLD_PX
+            ):
+                self._multi_drag.moved = True
+            if self._multi_drag.moved and self._multi_drag.movable_ids:
+                raw_delta = (
+                    (event.position().x() - self._multi_drag.press_x)
+                    / max(self.width() - HEADER_W, 1.0)
+                    * self._span()
+                )
+                self._multi_drag.delta_ms = max(
+                    -self._multi_drag.min_start_ms, raw_delta
+                )
+                self.update()
             return
         if self._track_resize is not None:
             resize = self._track_resize
@@ -618,7 +853,11 @@ class TimelineWidget(QWidget):
             self.setCursor(Qt.CursorShape.SizeHorCursor)
             return
         hit = self._hit_test(event.position().x(), event.position().y())
-        if isinstance(hit, Selection) and hit.edge in ("start", "end"):
+        if (
+            isinstance(hit, Selection)
+            and hit.edge in ("start", "end")
+            and not (self.is_multi_selected() and hit.word_id is None)
+        ):
             self.setCursor(Qt.CursorShape.SizeHorCursor)
         else:
             self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -627,6 +866,21 @@ class TimelineWidget(QWidget):
         if self._playhead_drag:
             self._playhead_drag = False
             self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
+        if self._marquee is not None:
+            marquee = self._marquee
+            self._marquee = None
+            if marquee.active:
+                self._finish_marquee(marquee)
+            else:
+                self.clear_selection()
+            self.update()
+            return
+        if self._multi_drag is not None:
+            drag = self._multi_drag
+            self._multi_drag = None
+            self._finish_multi_drag(drag)
+            self.update()
             return
         if self._track_resize is not None:
             self._finish_track_resize()
@@ -700,6 +954,85 @@ class TimelineWidget(QWidget):
             self.setCursor(Qt.CursorShape.ArrowCursor)
             return
         super().mouseReleaseEvent(event)
+
+    def _finish_marquee(self, marquee: _Marquee) -> None:
+        rect = QRectF(marquee.origin, marquee.current).normalized()
+        hits = self._marquee_hit_keys(rect)
+        if marquee.modifiers & Qt.KeyboardModifier.ShiftModifier:
+            merged = list(self.selected_keys)
+            for key in hits:
+                if key not in merged:
+                    merged.append(key)
+            primary = (
+                self.selected_line_id
+                if self.selected_line_id is not None
+                else (hits[0][1] if hits else None)
+            )
+            self.select_lines(merged, primary_line_id=primary)
+        elif marquee.modifiers & Qt.KeyboardModifier.ControlModifier:
+            toggled = list(self.selected_keys)
+            last_added: str | None = None
+            for key in hits:
+                if key in toggled:
+                    toggled.remove(key)
+                else:
+                    toggled.append(key)
+                    last_added = key[1]
+            primary = last_added or (
+                self.selected_line_id
+                if self.selected_line_id in {k[1] for k in toggled}
+                else (toggled[0][1] if toggled else None)
+            )
+            self.select_lines(toggled, primary_line_id=primary)
+        else:
+            primary = hits[0][1] if hits else None
+            self.select_lines(hits, primary_line_id=primary)
+        if len(self.selected_keys) > 1:
+            self.status_message.emit(
+                tr("status.selected_lines", count=len(self.selected_keys))
+            )
+
+    def _finish_multi_drag(self, drag: _MultiDrag) -> None:
+        if not drag.moved:
+            self.select_line(drag.clicked_key[1])
+            return
+        if not drag.movable_ids:
+            self.status_message.emit(tr("ui.target_locked"))
+            return
+        if abs(drag.delta_ms) < MIN_MULTI_DRAG_MS:
+            return
+        changes: list[tuple[str, list[LyricLine], list[LyricLine]]] = []
+        for track in self.project.lyric_tracks:
+            if not any(line.id in drag.movable_ids for line in track.lines):
+                continue
+            new_lines = [
+                shift_line_copy(line, drag.delta_ms)
+                if line.id in drag.movable_ids
+                else copy.deepcopy(line)
+                for line in track.lines
+            ]
+            starts = [round(line.start_ms) for line in new_lines]
+            if len(starts) != len(set(starts)):
+                self.status_message.emit(tr("status.duplicate_line_start"))
+                return
+            changes.append((track.id, copy.deepcopy(track.lines), new_lines))
+        if not changes:
+            return
+        command = BatchReplaceLinesCommand(tuple(changes), "command.shift_lines")
+        if self.history.execute(command, self.project):
+            self.project_edited.emit()
+            if drag.locked_count:
+                self.status_message.emit(
+                    tr(
+                        "status.shifted_lines_skipped",
+                        count=len(drag.movable_ids),
+                        skipped=drag.locked_count,
+                    )
+                )
+            else:
+                self.status_message.emit(
+                    tr("status.shifted_lines", count=len(drag.movable_ids))
+                )
 
     def _toggle_audio_enabled(self, track: TrackView) -> None:
         data = track.data
@@ -945,6 +1278,24 @@ class TimelineWidget(QWidget):
             else:
                 self._paint_lyric_track(painter, track)
         self._paint_playhead(painter)
+        if self._marquee is not None and self._marquee.active:
+            clip = QRectF(
+                HEADER_W,
+                RULER_H,
+                max(0.0, self.width() - HEADER_W),
+                max(0.0, self.height() - RULER_H),
+            )
+            marquee_rect = QRectF(
+                self._marquee.origin, self._marquee.current
+            ).normalized()
+            painter.save()
+            painter.setClipRect(clip)
+            fill = QColor(ACCENT)
+            fill.setAlpha(45)
+            painter.setBrush(fill)
+            painter.setPen(QPen(QColor(ACCENT), 1.5, Qt.PenStyle.DashLine))
+            painter.drawRect(marquee_rect)
+            painter.restore()
         painter.end()
 
     def _paint_ruler(self, painter: QPainter) -> None:
@@ -1262,19 +1613,39 @@ class TimelineWidget(QWidget):
             painter.setOpacity(0.35)
         span = self._span()
         ms_per_px = span / max(self.width() - HEADER_W, 1.0)
+        selected_ids = self.selected_line_ids()
+        multi_drag = self._multi_drag
         for line in lyric_track.lines:
-            if line.end_ms < self.view_start_ms or line.start_ms > self.view_end_ms:
+            drag_delta = (
+                multi_drag.delta_ms
+                if (
+                    multi_drag is not None
+                    and multi_drag.moved
+                    and line.id in multi_drag.movable_ids
+                )
+                else 0.0
+            )
+            draw_start = line.start_ms + drag_delta
+            draw_end = line.end_ms + drag_delta
+            if draw_end < self.view_start_ms or draw_start > self.view_end_ms:
                 continue
-            x1 = self.ms_to_x(line.start_ms)
-            x2 = max(self.ms_to_x(line.end_ms), x1 + 1)
+            x1 = self.ms_to_x(draw_start)
+            x2 = max(self.ms_to_x(draw_end), x1 + 1)
             block = QRectF(x1, track.y + 12, x2 - x1, track.height - 24)
+            is_selected = line.id in selected_ids
+            is_primary = line.id == self.selected_line_id
             color = QColor(MUTED if muted else track.color)
-            color.setAlpha(38)
+            color.setAlpha(64 if (is_selected and not is_primary) else 38)
             painter.setPen(QPen(QColor(LINE_COLOR), 1))
             painter.setBrush(color)
             painter.drawRoundedRect(block, 3, 3)
-            if line.id == self.selected_line_id:
-                painter.setPen(QPen(QColor(SELECTED), 2))
+            if is_selected:
+                if line.locked:
+                    painter.setPen(QPen(QColor(LOCKED), 2))
+                elif is_primary:
+                    painter.setPen(QPen(QColor(SELECTED), 2))
+                else:
+                    painter.setPen(QPen(QColor(ACCENT), 1.5))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
                 painter.drawRoundedRect(block, 3, 3)
             if x2 - x1 > LINE_LABEL_MIN_WIDTH_PX:
@@ -1289,8 +1660,8 @@ class TimelineWidget(QWidget):
                 painter.drawText(text_rect, flags, line.text)
             if ms_per_px <= self.word_lod_ms_per_px:
                 for word in line.words:
-                    wx1 = self.ms_to_x(word.start_ms)
-                    wx2 = max(self.ms_to_x(word.end_ms), wx1 + 1)
+                    wx1 = self.ms_to_x(word.start_ms + drag_delta)
+                    wx2 = max(self.ms_to_x(word.end_ms + drag_delta), wx1 + 1)
                     word_rect = QRectF(wx1 + 1, track.y + 44, max(wx2 - wx1 - 2, 1), 58)
                     painter.setPen(Qt.PenStyle.NoPen)
                     painter.setBrush(QColor(MUTED if muted else track.color))

@@ -338,5 +338,18 @@
   "status.line_one_word": "该行只有一个词。",
   "status.merged_word": "已合并词",
   "status.deleted_word": "已删除词",
-  "status.edited_word": "已编辑词文本"
+  "status.edited_word": "已编辑词文本",
+  "ui.selected_lines": "已选择 {count} 行",
+  "ui.locked_lines_count": "含 {count} 行已锁定",
+  "command.batch_replace_lines": "批量更新歌词行",
+  "command.delete_lines": "批量删除行",
+  "command.toggle_lock_lines": "批量切换行锁定",
+  "command.shift_lines": "批量平移行",
+  "status.selected_lines": "已选择 {count} 行",
+  "status.deleted_lines": "已删除 {count} 行",
+  "status.deleted_lines_skipped": "已删除 {count} 行（跳过 {skipped} 行已锁定）",
+  "status.locked_lines": "已锁定 {count} 行",
+  "status.unlocked_lines": "已解锁 {count} 行",
+  "status.shifted_lines": "已平移 {count} 行",
+  "status.shifted_lines_skipped": "已平移 {count} 行（跳过 {skipped} 行已锁定）"
 }

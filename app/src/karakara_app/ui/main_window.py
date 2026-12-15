@@ -617,9 +617,30 @@ class MainWindow(QMainWindow):
         self.edit_selected_word_text()
 
     def _update_inspector(self) -> None:
+        selected = self.timeline.selected_lines()
+        selected_count = len(selected)
+        locked_count = sum(1 for _track, item in selected if item.locked)
         self.inspector.update_selection(
-            self.timeline.selected_line(), self.timeline.selected_word()
+            self.timeline.selected_line(),
+            self.timeline.selected_word(),
+            selected_count=selected_count,
+            locked_count=locked_count,
         )
+        single_only = selected_count <= 1
+        for action in (
+            self.action_set_start,
+            self.action_set_end,
+            self.action_split_line,
+            self.action_merge_line,
+            self.action_edit_line,
+            self.action_split_line_words,
+            self.action_split_word,
+            self.action_merge_word,
+            self.action_delete_word,
+            self.action_edit_word,
+            self.action_align_selected,
+        ):
+            action.setEnabled(single_only)
 
     def _word_clicked(self, word_id: str) -> None:
         if self._current_line_id is None:
