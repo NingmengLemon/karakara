@@ -540,7 +540,7 @@ class TimelineWidget(QWidget):
                         old_height=float(track.data.height),
                     )
                     self.setCursor(Qt.CursorShape.SizeVerCursor)
-                return
+            return
         if (
             event.button() == Qt.MouseButton.MiddleButton
             or event.button() == Qt.MouseButton.RightButton
@@ -550,7 +550,7 @@ class TimelineWidget(QWidget):
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
-        if y <= RULER_H:
+        if y <= RULER_H and x >= HEADER_W:
             self._playhead_drag = True
             self.setCursor(Qt.CursorShape.SizeHorCursor)
             self.seek_requested.emit(max(0.0, self.x_to_ms(x)))
@@ -558,37 +558,13 @@ class TimelineWidget(QWidget):
         hit = self._hit_test(x, y)
         if isinstance(hit, Selection):
             found = self.project.find_line(hit.line_id)
-            if found is not None:
-                track_index = self.project.lyric_tracks.index(found[0])
-                self.select_track("lyric", track_index)
-            modifiers = event.modifiers()
-            if hit.word_id is not None:
-                self.select_word(hit.line_id, hit.word_id)
-                self.setFocus()
-                line = self.selected_line()
-                word = self.selected_word()
-                if (
-                    word is not None
-                    and hit.edge in ("start", "end")
-                    and not word.locked
-                ):
-                    old_ms = word.start_ms if hit.edge == "start" else word.end_ms
-                    self._drag = _Drag(
-                        selection=hit,
-                        edge=hit.edge,
-                        press_x=x,
-                        old_ms=old_ms,
-                        line_id=hit.line_id,
-                        word_id=hit.word_id,
-                        old_end_explicit=line.end_explicit
-                        if line is not None
-                        else True,
-                    )
-                return None
-
             if found is None:
                 return None
+            track_index = self.project.lyric_tracks.index(found[0])
+            self.select_track("lyric", track_index)
+            modifiers = event.modifiers()
             clicked_key: SelectionKey = (found[0].id, hit.line_id)
+
             if modifiers & Qt.KeyboardModifier.ControlModifier:
                 current_keys = list(self.selected_keys)
                 if clicked_key in current_keys:
@@ -623,6 +599,10 @@ class TimelineWidget(QWidget):
                     return None
 
             if self.is_multi_selected() and clicked_key in self.selected_keys:
+                self.setFocus()
+                if hit.word_id is None and hit.edge in ("start", "end"):
+                    # 边界拖动只对单一主选择开放；多选状态下边界拖动不生效。
+                    return None
                 selected = self.selected_lines()
                 movable = [item for _t, item in selected if not item.locked]
                 self._multi_drag = _MultiDrag(
@@ -632,7 +612,30 @@ class TimelineWidget(QWidget):
                     locked_count=len(selected) - len(movable),
                     min_start_ms=min((item.start_ms for item in movable), default=0.0),
                 )
+                return None
+
+            if hit.word_id is not None:
+                self.select_word(hit.line_id, hit.word_id)
                 self.setFocus()
+                line = self.selected_line()
+                word = self.selected_word()
+                if (
+                    word is not None
+                    and hit.edge in ("start", "end")
+                    and not word.locked
+                ):
+                    old_ms = word.start_ms if hit.edge == "start" else word.end_ms
+                    self._drag = _Drag(
+                        selection=hit,
+                        edge=hit.edge,
+                        press_x=x,
+                        old_ms=old_ms,
+                        line_id=hit.line_id,
+                        word_id=hit.word_id,
+                        old_end_explicit=line.end_explicit
+                        if line is not None
+                        else True,
+                    )
                 return None
 
             self.select_line(hit.line_id)
@@ -955,9 +958,21 @@ class TimelineWidget(QWidget):
             return
         super().mouseReleaseEvent(event)
 
+    def _marquee_viewport(self) -> QRectF:
+        return QRectF(
+            HEADER_W,
+            RULER_H,
+            max(0.0, self.width() - HEADER_W),
+            max(0.0, self.height() - RULER_H),
+        )
+
     def _finish_marquee(self, marquee: _Marquee) -> None:
-        rect = QRectF(marquee.origin, marquee.current).normalized()
-        hits = self._marquee_hit_keys(rect)
+        rect = (
+            QRectF(marquee.origin, marquee.current)
+            .normalized()
+            .intersected(self._marquee_viewport())
+        )
+        hits = self._marquee_hit_keys(rect) if not rect.isEmpty() else []
         if marquee.modifiers & Qt.KeyboardModifier.ShiftModifier:
             merged = list(self.selected_keys)
             for key in hits:
@@ -1163,6 +1178,8 @@ class TimelineWidget(QWidget):
 
     # --------------------------------------------------------------- selection
     def _set_selected_boundary(self, *, shift: bool) -> None:
+        if self.is_multi_selected():
+            return
         line = self.selected_line()
         word = self.selected_word()
         target = word if word is not None else line
@@ -1279,12 +1296,7 @@ class TimelineWidget(QWidget):
                 self._paint_lyric_track(painter, track)
         self._paint_playhead(painter)
         if self._marquee is not None and self._marquee.active:
-            clip = QRectF(
-                HEADER_W,
-                RULER_H,
-                max(0.0, self.width() - HEADER_W),
-                max(0.0, self.height() - RULER_H),
-            )
+            clip = self._marquee_viewport()
             marquee_rect = QRectF(
                 self._marquee.origin, self._marquee.current
             ).normalized()

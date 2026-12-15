@@ -639,3 +639,103 @@ def test_multi_drag_moves_unlocked_lines_and_skips_locked(qapp: QApplication) ->
     history.undo(project)
     assert project.lyric_tracks[0].lines[0].start_ms == old_l1
     assert project.lyric_tracks[1].lines[0].start_ms == old_l3
+
+
+def test_header_area_never_seeks_or_starts_marquee(qapp: QApplication) -> None:
+    project, [l1, _l2, _l3] = _multi_project()
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    timeline.show()
+    timeline.fit_to_project()
+    qapp.processEvents()
+    timeline.select_line(l1.id)
+    seeked: list[float] = []
+    timeline.seek_requested.connect(seeked.append)
+
+    # 左上角 (x < HEADER_W, y <= RULER_H) 和轨道头下方空白都不应 seek 或清选择
+    for pt in (QPoint(20, 10), QPoint(20, 580)):
+        QTest.mousePress(
+            timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pt
+        )
+        QTest.mouseRelease(
+            timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, pt
+        )
+
+    assert seeked == []
+    assert timeline.selected_line() is l1
+    assert timeline._marquee is None
+    assert not timeline._playhead_drag
+
+
+def test_word_lod_still_allows_ctrl_multi_select_and_blocks_edge_drag_in_multi(
+    qapp: QApplication,
+) -> None:
+    project, [l1, l2, _l3] = _multi_project()
+    l1.words = [Word(new_id("word"), "one", 2_000, 5_000)]
+    l2.words = [Word(new_id("word"), "two", 7_000, 10_000)]
+    history = History()
+    timeline = TimelineWidget(project, history)
+    timeline.resize(1_000, 600)
+    timeline.view_start_ms = 0.0
+    timeline.view_end_ms = 12_000.0  # 12ms/px -> 进入 word LOD
+    timeline.show()
+    qapp.processEvents()
+
+    lyric_view = next(v for v in timeline.tracks if v.kind == "lyric")
+    y_word = int(lyric_view.y + 60)
+    p2 = QPoint(int(timeline.ms_to_x(8_500)), y_word)
+
+    timeline.select_line(l1.id)
+    QTest.mousePress(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier, p2
+    )
+    QTest.mouseRelease(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ControlModifier, p2
+    )
+    assert timeline.selected_line_ids() == {l1.id, l2.id}
+
+    # 多选态下按 T 不改主选边界
+    timeline.set_playhead(1_500)
+    QTest.keyClick(timeline, Qt.Key.Key_T)
+    assert l1.start_ms == 2_000
+    assert l2.start_ms == 7_000
+
+    # 多选态下拖动行边界不触发移动
+    edge_pt = QPoint(int(timeline.ms_to_x(l1.start_ms)), int(lyric_view.y + 20))
+    QTest.mousePress(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, edge_pt
+    )
+    QTest.mouseMove(timeline, QPoint(edge_pt.x() + 50, edge_pt.y()))
+    QTest.mouseRelease(
+        timeline,
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.NoModifier,
+        QPoint(edge_pt.x() + 50, edge_pt.y()),
+    )
+    assert l1.start_ms == 2_000
+    assert not history.can_undo
+
+
+def test_marquee_clips_to_viewport_excluding_header_overlap(qapp: QApplication) -> None:
+    project, [l1, l2, _l3] = _multi_project()
+    timeline = TimelineWidget(project, History())
+    timeline.resize(1_000, 600)
+    # 视图从 6_000ms 开始，l1 (2_000..5_000) 在轨道头左侧不可见
+    timeline.view_start_ms = 6_000.0
+    timeline.view_end_ms = 20_000.0
+    timeline.show()
+    qapp.processEvents()
+
+    lyric_view = next(v for v in timeline.tracks if v.kind == "lyric")
+    p_start = QPoint(int(HEADER_W + 40), int(lyric_view.y + 10))
+    p_end = QPoint(10, int(lyric_view.y + lyric_view.height - 10))
+    QTest.mousePress(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p_start
+    )
+    QTest.mouseMove(timeline, p_end)
+    QTest.mouseRelease(
+        timeline, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, p_end
+    )
+
+    assert l1.id not in timeline.selected_line_ids()
+    assert l2.id not in timeline.selected_line_ids()
