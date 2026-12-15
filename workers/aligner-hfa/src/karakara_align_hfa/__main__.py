@@ -6,14 +6,11 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 from __future__ import annotations
 
 import argparse
-import json
 import logging
 import os
-import socket
-import sys
 
 from karakara_runtime.logging import add_log_file_argument, setup_worker_logging
-from karakara_runtime.node import PROTOCOL_VERSION, Capability, Handshake
+from karakara_runtime.node import Capability, run_uvicorn_node
 
 from karakara_align_hfa.inference import _load_inference
 from karakara_align_hfa.server import DEFAULT_HOST, DEFAULT_PORT, app
@@ -22,8 +19,6 @@ logger = logging.getLogger("karakara.align_hfa")
 
 
 def main(argv: list[str] | None = None) -> int:
-    import uvicorn
-
     parser = argparse.ArgumentParser(description="HubertFA 对齐服务（歌声专用）")
     parser.add_argument("--host", default=DEFAULT_HOST, help="监听地址")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help="监听端口")
@@ -36,6 +31,16 @@ def main(argv: list[str] | None = None) -> int:
         "--token",
         default=None,
         help="节点 Bearer token；缺省读 KARAKARA_NODE_TOKEN",
+    )
+    parser.add_argument(
+        "--engine-url",
+        default=None,
+        help="可选：启动后向该 engine 节点面（/v1/nodes/register）主动注册",
+    )
+    parser.add_argument(
+        "--advertise-url",
+        default=None,
+        help="可选：向 engine 注册时声明的可达 URL（缺省按 host:port 推导）",
     )
     parser.add_argument("--verbose", "-v", action="store_true", help="调试日志")
     add_log_file_argument(parser)
@@ -55,40 +60,17 @@ def main(argv: list[str] | None = None) -> int:
             detail = getattr(exc, "detail", str(exc) or type(exc).__name__)
             logger.error("预加载模型失败：%s", detail)
             return 1
-    family = socket.AF_INET6 if ":" in args.host else socket.AF_INET
-    sock = socket.socket(family, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        sock.bind((args.host, args.port))
-        sock.listen(128)
-        sock.setblocking(False)
-        actual_port = int(sock.getsockname()[1])
-        handshake = Handshake(
-            protocol=PROTOCOL_VERSION,
-            capability=str(Capability.ALIGNER),
-            backend="hfa",
-            port=actual_port,
-            pid=os.getpid(),
-        )
-        print(json.dumps(handshake.to_dict(), ensure_ascii=False), flush=True)
-        sys.stdout = sys.stderr
-        logger.info("serving on http://%s:%d", args.host, actual_port)
-        server = uvicorn.Server(
-            uvicorn.Config(
-                app,
-                log_config=None,
-                access_log=False,
-                lifespan="off",
-            )
-        )
-        app.state.node_server = server
-        server.run(sockets=[sock])
-        return 0
-    finally:
-        try:
-            sock.close()
-        except OSError:
-            pass
+    return run_uvicorn_node(
+        app,
+        capability=Capability.ALIGNER,
+        backend="hfa",
+        host=args.host,
+        port=args.port,
+        label="hfa aligner node",
+        engine_url=args.engine_url or os.environ.get("KARAKARA_ENGINE_URL"),
+        token=token,
+        advertise_url=args.advertise_url,
+    )
 
 
 if __name__ == "__main__":

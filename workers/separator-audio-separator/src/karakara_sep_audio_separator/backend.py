@@ -77,6 +77,23 @@ def classify_stem(filename: str) -> str | None:
     return None
 
 
+def _cuda_available() -> bool:
+    """不加载模型，检查当前环境是否有可用的 CUDA / ONNXRuntime GPU 后端。"""
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            return True
+    except Exception:  # noqa: BLE001 - torch 不可用时继续尝试 onnxruntime
+        pass
+    try:
+        import onnxruntime as ort
+
+        return "CUDAExecutionProvider" in ort.get_available_providers()
+    except Exception:  # noqa: BLE001 - 依赖缺失即视为不可用
+        return False
+
+
 def find_main_model_file(model_dir: Path) -> Path | None:
     """找出被 junction/软链指到别处的模型目录本体（只读用途）。"""
     try:
@@ -316,7 +333,7 @@ class AudioSeparatorBackend:
             for name in local_files
         ):
             missing.append(f"model:{resolved_model}")
-        if device and device.startswith("cuda"):
+        if device and device.startswith("cuda") and not _cuda_available():
             missing.append(f"device:{device}")
         payload: dict[str, Any] = {
             "backend": self.name,

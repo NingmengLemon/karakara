@@ -15,8 +15,16 @@ import os
 from typing import Any
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
-from karakara_runtime.node import PROTOCOL_VERSION, Capability, ErrorCode, error_body
+from karakara_runtime.node import (
+    PROTOCOL_VERSION,
+    Capability,
+    ErrorCode,
+    classify_backend_error,
+    error_body,
+    verify_bearer_token,
+)
 from pydantic import BaseModel
 
 from karakara_align_hfa.inference import align_one
@@ -40,7 +48,7 @@ _HTTP_SERVER_ERROR = 500
 
 def _require_token(request: Request) -> None:
     token = os.environ.get("KARAKARA_NODE_TOKEN")
-    if token and request.headers.get("authorization") != f"Bearer {token}":
+    if not verify_bearer_token(request.headers.get("authorization"), token):
         raise HTTPException(status_code=401, detail="unauthorized")
 
 
@@ -50,6 +58,24 @@ app = FastAPI(
     dependencies=[Depends(_require_token)],
 )
 app.state.node_server = None
+
+
+class _AlignApiError(Exception):
+    def __init__(self, status_code: int, code: ErrorCode, message: str) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.code = code
+        self.message = message
+
+
+@app.exception_handler(_AlignApiError)
+async def _align_api_error_handler(
+    _request: Request, exc: _AlignApiError
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=error_body(exc.code, exc.message),
+    )
 
 
 @app.exception_handler(HTTPException)
@@ -64,6 +90,18 @@ async def _http_exception_handler(
     return JSONResponse(
         status_code=exc.status_code,
         content=error_body(code, str(exc.detail)),
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def _validation_exception_handler(
+    _request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    return JSONResponse(
+        status_code=422,
+        content=error_body(
+            ErrorCode.INVALID_REQUEST, f"请求字段不合法: {exc.errors()}"
+        ),
     )
 
 
@@ -162,8 +200,9 @@ def align(
             raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
         except Exception as exc:
             logger.exception("对齐失败")
-            raise HTTPException(
-                status_code=500, detail=f"{type(exc).__name__}: {exc}"
+            status_code, code = classify_backend_error(exc)
+            raise _AlignApiError(
+                status_code, code, f"{type(exc).__name__}: {exc}"
             ) from exc
         responses.append(
             AlignResponse(
