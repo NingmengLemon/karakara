@@ -112,3 +112,43 @@ def test_engine_dialog_disables_operations_when_manifest_lacks_features(
     assert not dialog.warm_separator_button.isEnabled()
     assert not dialog.stop_graceful_button.isEnabled()
     assert not dialog.shutdown_button.isEnabled()
+
+
+def test_engine_dialog_reject_during_inflight_request_does_not_crash_or_refresh(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """慢请求进行中通过 reject() 关闭对话框，不会崩溃也不会在关闭后重触发 refresh。"""
+    import threading
+    import time
+
+    gate = threading.Event()
+    started = threading.Event()
+    health_calls = 0
+
+    class _SlowClient(_FakeDialogClient):
+        def health(self) -> dict[str, Any]:
+            nonlocal health_calls
+            health_calls += 1
+            return super().health()
+
+        def warm_instance(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            started.set()
+            gate.wait(timeout=5.0)
+            return {"instance_id": "i1"}
+
+    monkeypatch.setattr(engine_dialog, "EngineClient", _SlowClient)
+    dialog = engine_dialog.EngineDialog(engine_url="http://engine.test")
+    dialog.refresh()
+    assert dialog.wait_for_idle()
+    assert health_calls == 1
+
+    dialog.warm_separator()
+    assert started.wait(timeout=2.0)
+    dialog.reject()
+    gate.set()
+    deadline = time.monotonic() + 2.0
+    while engine_dialog._ACTIVE_THREADS and time.monotonic() < deadline:
+        qapp.processEvents()
+        time.sleep(0.01)
+    assert not engine_dialog._ACTIVE_THREADS
+    assert health_calls == 1
