@@ -405,7 +405,7 @@ class TapWorkspace(QDialog):
         if audio is None or not audio.path or audio.duration_ms <= 0:
             QMessageBox.warning(self, tr("tap.align"), tr("tap.align_no_audio"))
             return
-        if not self.main_window._confirm_non_vocal_alignment(audio):
+        if not self.main_window.engine.confirm_non_vocal_alignment(audio):
             return
         if all(line.anchor_ms is None for line in self.draft.lines):
             self._start_whole_align(audio)
@@ -472,7 +472,7 @@ class TapWorkspace(QDialog):
             thread.finished.connect(thread.deleteLater)
             thread.start()
 
-        self.main_window._ensure_engine_async(None, _launch)
+        self.main_window.engine.ensure_running_async(None, _launch)
 
     def _start_gap_align(self, audio: AudioTrack, specs: list[DraftGapSpec]) -> None:
         def _launch(session: object) -> None:
@@ -523,7 +523,7 @@ class TapWorkspace(QDialog):
             thread.finished.connect(thread.deleteLater)
             thread.start()
 
-        self.main_window._ensure_engine_async(None, _launch)
+        self.main_window.engine.ensure_running_async(None, _launch)
 
     def _on_gap_progress(self, event) -> None:  # noqa: ANN001
         if self._gap_progress is None:

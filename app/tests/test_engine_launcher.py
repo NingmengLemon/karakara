@@ -390,16 +390,16 @@ def test_owned_engine_is_closed_but_attached_session_is_not(
                 closed.append(session)
 
     window = MainWindow(Project.empty())
-    window._engine_launcher = cast(Any, FakeLauncher())
+    window.engine.launcher = cast(Any, FakeLauncher())
     owned = EngineSession(base_url="http://127.0.0.1:8790", owned=True, process=None)
-    window._engine_session = owned
+    window.engine.session = owned
     window.close()
     assert closed == [owned]
 
     attached = EngineSession(base_url="http://127.0.0.1:8790", owned=False)
     window2 = MainWindow(Project.empty())
-    window2._engine_launcher = cast(Any, FakeLauncher())
-    window2._engine_session = attached
+    window2.engine.launcher = cast(Any, FakeLauncher())
+    window2.engine.session = attached
     window2.close()
     assert closed == [owned]
 
@@ -428,7 +428,7 @@ def test_main_window_async_engine_launch_propagates_dynamic_port_without_blockin
             pass
 
     window = MainWindow(Project.empty())
-    window._engine_launcher = cast(Any, SlowLauncher())
+    window.engine.launcher = cast(Any, SlowLauncher())
     received: list[str] = []
 
     timer = QTimer()
@@ -441,7 +441,7 @@ def test_main_window_async_engine_launch_propagates_dynamic_port_without_blockin
     timer.timeout.connect(_on_tick)
     timer.start()
     try:
-        window._ensure_engine_async(
+        window.engine.ensure_running_async(
             None, lambda session: received.append(session.base_url)
         )
         deadline = time.monotonic() + 3.0
@@ -453,13 +453,13 @@ def test_main_window_async_engine_launch_propagates_dynamic_port_without_blockin
 
     assert received == [dynamic_url]
     assert ticks >= 2, "后台启动期间 Qt 主线程应保持可响应"
-    assert window._engine_session is not None
-    assert window._engine_session.base_url == dynamic_url
-    assert window._engine_status_key == "engine.status_owned"
+    assert window.engine.session is not None
+    assert window.engine.session.base_url == dynamic_url
+    assert window.engine.status_key == "engine.status_owned"
 
-    window._on_engine_shutdown_from_dialog()
-    assert window._engine_session is None
-    assert window._engine_status_key == "engine.status_not_started"
+    window.engine.on_shutdown_from_dialog()
+    assert window.engine.session is None
+    assert window.engine.status_key == "engine.status_not_started"
     window.close()
 
 
@@ -514,11 +514,11 @@ def test_dialog_shutdown_reaps_owned_engine_without_killing_job_immediately(
             done.set()
 
     window = MainWindow(Project.empty())
-    window._engine_launcher = cast(Any, TrackingLauncher())
+    window.engine.launcher = cast(Any, TrackingLauncher())
     session = EngineSession(base_url="http://127.0.0.1:8790", owned=True)
-    window._engine_session = session
+    window.engine.session = session
 
-    window._on_engine_shutdown_from_dialog()
+    window.engine.on_shutdown_from_dialog()
     assert done.wait(timeout=2.0)
     assert calls == [(session, False)]
     window.close()

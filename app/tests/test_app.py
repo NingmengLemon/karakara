@@ -154,11 +154,11 @@ def test_lyrics_load_does_not_prompt_for_audio_only_changes(
         return QMessageBox.StandardButton.Cancel
 
     monkeypatch.setattr(QMessageBox, "question", fail_question)
-    assert window._confirm_lyrics_discard()
+    assert window.project_io.confirm_lyrics_discard()
     assert not called
 
     window._lyrics_dirty = True
-    assert not window._confirm_lyrics_discard()
+    assert not window.project_io.confirm_lyrics_discard()
     assert called
     window.history.mark_saved()
     window.close()
@@ -187,7 +187,9 @@ def test_align_selected_uses_line_track(
     window = MainWindow(project)
     captured: list[tuple[int, ...] | None] = []
     monkeypatch.setattr(
-        window, "open_align_dialog", lambda only_lines=None: captured.append(only_lines)
+        window.engine,
+        "open_align_dialog",
+        lambda only_lines=None: captured.append(only_lines),
     )
     window.timeline.select_line(second_track.lines[0].id)
     window.align_selected()
@@ -264,8 +266,8 @@ def test_preferences_apply_live(qapp: QApplication, tmp_path: Path) -> None:
 
     assert window.timeline.auto_page_anchor == 0.5
     assert window.timeline.min_span_ms == 50.0
-    assert window.btn_minus.text() == "-25ms"
-    assert window.btn_plus.text() == "+25ms"
+    assert window.inspector.btn_minus.text() == "-25ms"
+    assert window.inspector.btn_plus.text() == "+25ms"
     window.history.mark_saved()
     window.close()
 
@@ -278,8 +280,8 @@ def test_inspector_word_buttons_explain_missing_selection(
     window.timeline.select_line(line.id)
     window._update_inspector()
 
-    assert window.btn_split.isEnabled()
-    window.btn_split.click()
+    assert window.inspector.btn_split.isEnabled()
+    window.inspector.btn_split.click()
 
     assert window.statusBar().currentMessage() == "Select a word first."
     window.history.mark_saved()
@@ -535,7 +537,7 @@ def test_save_copies_external_audio_into_the_project(
     target = tmp_path / "project" / "project.json"
     window = MainWindow(project)
 
-    assert window._save_to(target)
+    assert window.project_io.save_to(target)
 
     assert track.path == f"audio/{track.id}.wav"
     assert (target.parent / track.path).is_file()
@@ -602,7 +604,9 @@ def test_unbound_lyric_alignment_chooses_and_remembers_audio(
     monkeypatch.setattr(
         QInputDialog, "getItem", lambda *_args, **_kwargs: (audio.name, True)
     )
-    monkeypatch.setattr("karakara_app.ui.main_window.AlignDialog.exec", lambda _self: 0)
+    monkeypatch.setattr(
+        "karakara_app.ui.engine_controller.AlignDialog.exec", lambda _self: 0
+    )
 
     window.open_align_dialog()
 
@@ -631,10 +635,10 @@ def test_save_as_keeps_assets_referenced_by_undo(
     assert window.history.execute(SeparateAudioCommand(source.id, [child]), project)
     target = tmp_path / "new" / "project.json"
 
-    assert window._save_to(target)
+    assert window.project_io.save_to(target)
     window.project_path = target
     window.history.undo(project)
-    assert window._save_to(target)
+    assert window.project_io.save_to(target)
     window.history.mark_saved()
     window.close()
 
@@ -657,7 +661,7 @@ def test_failed_asset_copy_keeps_track_paths(
         lambda *_args, **_kwargs: QMessageBox.StandardButton.Ok,
     )
 
-    assert not window._save_to(tmp_path / "project" / "project.json")
+    assert not window.project_io.save_to(tmp_path / "project" / "project.json")
     assert first.path == str(existing)
     assert second.path == str(tmp_path / "missing.wav")
     window.history.mark_saved()
@@ -695,12 +699,12 @@ def test_separation_rebinds_bound_lyrics(
     vocal_path = tmp_path / "stems" / source.id / "vocals.wav"
     vocal_path.parent.mkdir(parents=True)
     sf.write(str(vocal_path), np.zeros(1_000, dtype=np.float32), 48_000)
-    window._separate_source_id = source.id
+    window.engine._separate_source_id = source.id
     monkeypatch.setattr(
         QInputDialog, "getItem", lambda *_args, **_kwargs: ("vocals", True)
     )
 
-    window._on_separate_finished({"vocals": vocal_path})
+    window.engine._on_separate_finished({"vocals": vocal_path})
 
     assert source.is_group
     assert lyric.align_audio_track_id is not None
@@ -754,7 +758,7 @@ def test_alignable_lines_skip_word_locks(qapp: QApplication) -> None:
     first.locked = True
     window = MainWindow(project)
 
-    assert window._alignable_line_indices(track) == (2,)
+    assert window.engine.alignable_line_indices(track) == (2,)
     window.history.mark_saved()
     window.close()
 
@@ -768,7 +772,9 @@ def test_align_selected_rejects_a_word_locked_line(
     window.timeline.select_line(line.id)
     captured: list[tuple[int, ...] | None] = []
     monkeypatch.setattr(
-        window, "open_align_dialog", lambda only_lines=None: captured.append(only_lines)
+        window.engine,
+        "open_align_dialog",
+        lambda only_lines=None: captured.append(only_lines),
     )
 
     window.align_selected()
