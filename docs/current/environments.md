@@ -18,7 +18,7 @@
   共享一个 lockfile 与一个根 `.venv`。CLI 不是独立包，是 `karakara_core` 的 `cli` 子包。
 - **`workers/*` 不是成员**，各自一个独立 project：自己的 `pyproject.toml`、自己的
   `uv.lock`、自己的 `.venv`。原因很硬：workspace 是单一 lockfile + 一个 `.venv`，而三个
-  worker 环境的 numpy 就不一样（实测 `separator-demucs` 是 1.26.4、`separator-audio-separator`
+  worker 环境的 numpy 就不一样（`separator-demucs` 是 1.26.4、`separator-audio-separator`
   是 2.5.3），再加上根环境刻意不要 torch（CUDA 版单独占约 2.7GB）。uv 官方对这种情况的指引
   就是「用带路径依赖的独立 project」。
 
@@ -86,7 +86,7 @@ uv lock --project workers/separator-demucs     # 或该 worker 目录下 uv lock
 
 ## HubertFA 对齐器跑在 CPU 上
 
-装的是 onnxruntime 的 **CPU 构建**（`onnxruntime>=1.19`，实测 1.30.0，可用 providers 只有
+装的是 onnxruntime 的 **CPU 构建**（`onnxruntime>=1.19`，当前 1.30.0，可用 providers 只有
 `AzureExecutionProvider` / `CPUExecutionProvider`），而上游 `onnx_infer.py` 的
 `create_session()` 请求 `['CUDAExecutionProvider', 'DmlExecutionProvider',
 'CPUExecutionProvider']`。启动时那两条
@@ -98,7 +98,7 @@ UserWarning: Specified provider 'DmlExecutionProvider' is not in available provi
 
 就是这个回退，**不是错误**（`nvidia-smi --query-compute-apps` 里也确实没有对齐服务进程）。
 
-CPU 上的实测速度：**8 秒片段约 0.5 秒**（≈16× 实时），487 行的长歌约 4 分钟。所以按「逐行
+CPU 上的速度：**8 秒片段约 0.5 秒**（≈16× 实时），487 行的长歌约 4 分钟。所以按「逐行
 片段」的调用方式 CPU 够用；真正的瓶颈是分离（它才用 GPU）。要上 GPU 的话需要
 `onnxruntime-gpu` + CUDA 12 运行库 + cuDNN 9（本机有 CUDA Toolkit 12.6/12.9，cuDNN 9 的
 DLL 在分离 worker 的 torch 环境里），属于「有收益但要多一层 DLL 版本耦合」的改动，尚未做。
@@ -121,7 +121,7 @@ explicit = true
 
 - **索引是 `explicit` 的**，必须由 `[tool.uv.sources]` 显式引用才生效。少了这一段，torch 会
   从 PyPI 解析到 CPU 版，于是在 GPU 机器上也跑在 CPU 上，慢一个数量级，而且**不看日志根本
-  发现不了**（实测同一首歌：GPU 4.2s / CPU 22.3s）。
+  发现不了**（同一首歌：GPU 4.2s / CPU 22.3s）。
 - **`[tool.uv.sources]` 只对直接依赖生效**，所以 `torch` 必须被显式列进 `dependencies`。
 - `separator-audio-separator` 刻意装**CPU 版** torch：它的人声质量优势来自模型本身，
   与设备无关，而再占 2.7GB 不值得。

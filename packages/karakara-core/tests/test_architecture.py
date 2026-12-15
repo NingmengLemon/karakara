@@ -15,8 +15,37 @@ from karakara_runtime.paths import REPO_ROOT
 
 CORE = REPO_ROOT / "packages" / "karakara-core" / "src" / "karakara_core"
 CORE_CLI = CORE / "cli"
+CORE_COMPUTE = CORE / "compute"
 ENGINE = REPO_ROOT / "packages" / "karakara-engine" / "src" / "karakara_engine"
 APP = REPO_ROOT / "app" / "src" / "karakara_app"
+WORKERS = REPO_ROOT / "workers"
+
+#: 领域模块与纯领域工具：只依赖同层与 capability/postprocess，不得碰 compute/adapters。
+DOMAIN_FILES = (
+    "pipeline.py",
+    "service.py",
+    "service_types.py",
+    "service_reports.py",
+    "offset.py",
+    "preprocess.py",
+    "trim.py",
+    "capability.py",
+    "postprocess.py",
+    "reports.py",
+    "errors.py",
+    "cancel.py",
+    "debug.py",
+    "loss_report.py",
+    "typ.py",
+)
+DOMAIN_FORBIDDEN = ("karakara_core.compute", "karakara_core.adapters")
+COMPUTE_HOST_FORBIDDEN = (
+    "karakara_core.cli",
+    "karakara_engine",
+    "karakara_app",
+    "karakara_cli",
+)
+APP_COMPUTE_FORBIDDEN = ("karakara_core.compute", "karakara_core.adapters")
 
 #: core 非 CLI 模块不允许 import 的顶层模块。`requests` 是对齐/分离的 HTTP 客户端，
 #: 属于允许项；这里挡的是 CLI、Web 框架、UI 工具包、校验库与反向依赖。
@@ -156,15 +185,127 @@ def test_engine_and_app_do_not_import_core_cli() -> None:
     )
 
 
-def test_app_does_not_import_compute_or_adapters() -> None:
+def _import_offenders_by_prefix(root: Path, prefixes: tuple[str, ...]) -> list[str]:
     offenders: list[str] = []
-    for path in _python_files(APP):
+    for path in _python_files(root):
         for name in sorted(set(_imported_names(path))):
-            if name in {
-                "karakara_core.compute",
-                "karakara_core.adapters",
-            } or name.startswith(("karakara_core.compute.", "karakara_core.adapters.")):
-                offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()}: {name}")
+            if any(
+                name == prefix or name.startswith(prefix + ".") for prefix in prefixes
+            ):
+                offenders.append(f"{path.relative_to(root).as_posix()}: {name}")
+    return offenders
+
+
+def _domain_paths() -> list[Path]:
+    paths = [CORE / name for name in DOMAIN_FILES if (CORE / name).is_file()]
+    utils = CORE / "utils"
+    if utils.is_dir():
+        paths.extend(sorted(utils.rglob("*.py")))
+    return paths
+
+
+def _domain_import_offenders(paths: list[Path] | None = None) -> list[str]:
+    offenders: list[str] = []
+    for path in paths if paths is not None else _domain_paths():
+        for name in sorted(set(_imported_names(path))):
+            if any(
+                name == prefix or name.startswith(prefix + ".")
+                for prefix in DOMAIN_FORBIDDEN
+            ):
+                offenders.append(f"{path.name}: {name}")
+    return offenders
+
+
+def _worker_core_import_offenders(workers_root: Path = WORKERS) -> list[str]:
+    offenders: list[str] = []
+    if not workers_root.is_dir():
+        return offenders
+    for project in sorted(workers_root.iterdir()):
+        src = project / "src"
+        if not src.is_dir():
+            continue
+        for path in _python_files(src):
+            for name in sorted(set(_imported_names(path))):
+                if name == "karakara_core" or name.startswith("karakara_core."):
+                    offenders.append(
+                        f"{path.relative_to(workers_root).as_posix()}: {name}"
+                    )
+    return offenders
+
+
+def _pool_references(root: Path) -> list[str]:
+    offenders: list[str] = []
+    for path in _python_files(root):
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name == "Pool":
+                        offenders.append(
+                            f"{path.relative_to(root).as_posix()}: import Pool"
+                        )
+            elif isinstance(node, ast.Call):
+                func = node.func
+                if isinstance(func, ast.Name) and func.id == "Pool":
+                    offenders.append(f"{path.relative_to(root).as_posix()}: call Pool")
+                elif isinstance(func, ast.Attribute) and func.attr == "Pool":
+                    offenders.append(
+                        f"{path.relative_to(root).as_posix()}: call *.Pool"
+                    )
+    return offenders
+
+
+def test_domain_modules_do_not_import_compute_or_adapters() -> None:
+    offenders = _domain_import_offenders()
+    assert not offenders, "领域模块越界 import：\n" + "\n".join(offenders)
+
+
+def test_compute_does_not_import_hosts() -> None:
+    offenders = _import_offenders_by_prefix(CORE_COMPUTE, COMPUTE_HOST_FORBIDDEN)
+    assert not offenders, "compute 越界 import 宿主：\n" + "\n".join(offenders)
+
+
+def test_app_does_not_import_compute_or_adapters() -> None:
+    offenders = _import_offenders_by_prefix(APP, APP_COMPUTE_FORBIDDEN)
     assert not offenders, "app 必须经 engine HTTP 使用计算资源：\n" + "\n".join(
         offenders
     )
+
+
+def test_app_does_not_create_or_import_pool() -> None:
+    offenders = _pool_references(APP)
+    assert not offenders, "app 不得创建或 import Pool：\n" + "\n".join(offenders)
+
+
+def test_worker_packages_do_not_import_core() -> None:
+    offenders = _worker_core_import_offenders()
+    assert not offenders, "worker 包只依赖 karakara_runtime：\n" + "\n".join(offenders)
+
+
+def test_architecture_gates_report_known_bad_samples(tmp_path: Path) -> None:
+    """先用已知坏样本自检闸门，避免空输出被误当成没问题。"""
+    domain_bad = tmp_path / "domain_bad.py"
+    domain_bad.write_text(
+        "from karakara_core.compute import Pool\nfrom karakara_core.adapters import HttpAligner\n",
+        encoding="utf-8",
+    )
+    assert _domain_import_offenders([domain_bad])
+
+    compute_bad = tmp_path / "compute_bad.py"
+    compute_bad.write_text("from karakara_core.cli import main\n", encoding="utf-8")
+    assert _import_offenders_by_prefix(tmp_path, COMPUTE_HOST_FORBIDDEN)
+
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "bad.py").write_text(
+        "from karakara_core.compute import Pool\n\ndef f():\n    return Pool()\n",
+        encoding="utf-8",
+    )
+    assert _import_offenders_by_prefix(app, APP_COMPUTE_FORBIDDEN)
+    assert _pool_references(app)
+
+    workers = tmp_path / "workers"
+    src = workers / "worker-a" / "src"
+    src.mkdir(parents=True)
+    (src / "bad.py").write_text("import karakara_core.capability\n", encoding="utf-8")
+    assert _worker_core_import_offenders(workers)

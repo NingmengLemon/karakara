@@ -264,7 +264,7 @@ def main(argv: list[str] | None = None) -> int:
     # ---------- 每个配置只起一个 worker，跨歌曲复用 ----------
     # 本文档开头就写了「模型只加载一次」是这套架构的要点；对比脚本自己更不能
     # 每首歌 popen 一次——那样每首歌的 seconds 里都混着一次 ``uv run --script``
-    # 的环境解析 + import torch + 模型加载（实测冷启动约 2.6s），耗时对比量的
+    # 的环境解析 + import torch + 模型加载（冷启动约 2.6s），耗时对比量的
     # 主要就是这个常数。这里显式复用，并把每个配置的首曲标成 cold_start。
     to_separate: list[SeparatorConfig] = list(configs)
     if reference.label not in {config.label for config in to_separate}:

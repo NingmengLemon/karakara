@@ -1,6 +1,6 @@
 """对齐后端的扰动稳定性检查（V4）。
 
-实测结论见 `docs/records/2026-09-18-aligner-choice-and-stability.md`；
+结论见 `docs/records/2026-09-18-aligner-choice-and-stability.md`；
 判据设计与候选评估方法见 `docs/archive/aligner-backends-research.md`。
 
 用法::
@@ -489,7 +489,7 @@ def main(argv: list[str] | None = None) -> int:
         description="对齐后端的扰动稳定性检查（±pad / 混音 vs 分离 / 删字）",
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
-            "指标口径与实测结论见 docs/records/2026-09-18-aligner-choice-and-stability.md。"
+            "指标口径与结论见 docs/records/2026-09-18-aligner-choice-and-stability.md。"
         ),
     )
     parser.add_argument("--lrc", type=Path, required=True, help="行级 LRC")

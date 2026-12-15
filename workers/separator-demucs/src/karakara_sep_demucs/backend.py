@@ -27,7 +27,7 @@ BATCHED_AUDIO_NDIM = 3
 #: 与主程序一致的默认值。
 #:
 #: 默认模型选 ``UVR_Demucs_Model_1`` 而不是 ``htdemucs_6s``：在 4 首真实歌曲上
-#: 实测前者人声泄漏更低（0.481 vs 0.533）、区间对比度更高（0.1771 vs 0.1650），
+#: 前者人声泄漏更低（0.481 vs 0.533）、区间对比度更高（0.1771 vs 0.1650），
 #: 而且更快（6.7s vs 8.0s，GPU）。度量方法与局限见 scripts/compare_separators.py。
 DEFAULT_MODEL = "UVR_Demucs_Model_1"
 #: 模型仓库在**仓库根**下（`models/` 不进 git，见 docs/current/environments.md）。
@@ -51,7 +51,7 @@ def decode_audio(path: Path, sample_rate: int) -> Any:
     """解码为 (channels, samples) 的 float32 数组，并重采样到 sample_rate。
 
     单个损坏的 packet 只跳过并告警，不让整首歌失败。真实曲库里确实存在这种文件
-    （实测 `D:\\MUSIC` 某首 mp3 有 5 个坏包 / 9569 个好包，位置在文件尾部），为它们
+    （真实语料里某首 mp3 有 5 个坏包 / 9569 个好包，位置在文件尾部），为它们
     整体报错等于把一首本来能对齐的歌白白丢掉。主进程侧的
     ``karakara_core.utils.io._decode`` 早就是这个行为（``skip_invalid`` 默认开），
     这里与它对齐。

@@ -44,6 +44,20 @@
 
 环境怎么准备、CUDA 索引怎么配、改了依赖之后要做什么，见 [environments.md](environments.md)。
 
+## 计算节点协议
+
+分离与对齐节点统一成 HTTP 计算节点，CLI、engine 与 app 不直接碰 worker 的内部端口或参数：
+
+- 本地受管节点绑定 `127.0.0.1:0`，第一行 stdout 输出启动握手
+  `{"protocol":1,"capability":"separator|aligner","backend":...,"port":...,"pid":...}`，
+  日志走 stderr；启动器直接执行已同步 venv 的 console script，不调用 uv。
+- 所有节点提供 `/v1/health`、`POST /v1/info`、`POST /v1/shutdown`；分离节点另有
+  `POST /v1/separate`、产物下载与 `DELETE /v1/requests/{id}`；对齐节点提供
+  `POST /v1/align`。有 `KARAKARA_NODE_TOKEN` 时统一要求 `Authorization: Bearer`。
+- `karakara_core.compute.Pool` 按 `EndpointSpec` 复用实例、等待、取消与空闲回收；
+  engine 也把自己的受管实例和显式注册的外部节点放进同一个池。外部节点必须由节点面
+  显式注册并经 host 白名单与令牌校验，app 不接触 pid/端口/argv。
+
 ## 与计算节点的协议
 
 分离 worker 与对齐服务都是 **HTTP 计算节点**。本地节点由 `SubprocessStemSeparator` 拉起：
@@ -85,7 +99,7 @@ HTTP；stderr 直接继承给父进程（节点日志与 Demucs 进度条从那�
 
 | 后端 | uv project | 说明 |
 |---|---|---|
-| `demucs`（默认） | `workers/separator-demucs` | 默认模型 `UVR_Demucs_Model_1`，实测比 `htdemucs_6s` 一致更好 |
+| `demucs`（默认） | `workers/separator-demucs` | 默认模型 `UVR_Demucs_Model_1`，比 `htdemucs_6s` 一致更好 |
 | `audio-separator` | `workers/separator-audio-separator` | 人声质量取向（MDX-Net / VR-Arch / MDX23C / RoFormer / ensemble），依赖更重，需要 `--separator-model` 指定模型文件名 |
 
 模型目录按**项目根目录**定位，不依赖 CWD。`demucs` 的模型在
@@ -128,21 +142,24 @@ CLI 只做参数解析与装配，流水线逻辑在 core，批处理发现与�
 | `karakara_core/cli/cli.py` | 子命令（align/batch/doctor/version）、参数表与编排 |
 | `karakara_core/cli/__main__.py` | `python -m karakara_core.cli` 入口 |
 | `karakara_core/pipeline.py` | 流水线主体：预处理 → 偏移 → 逐行切段 → 对齐 → 产物 |
-| `karakara_core/service.py` | 服务层：`KaraokeService.align`、`AlignOptions`、`AlignResult` |
+| `karakara_core/service.py` | 服务编排：`KaraokeService.align`、进度/取消/报告 |
+| `karakara_core/service_types.py` | 服务公共类型：`AlignOptions`、`AlignResult`、`AlignService`、阶段名 |
+| `karakara_core/service_reports.py` | 逐行报告的覆盖率与零长度告警构造辅助 |
 | `karakara_core/reports.py` | 进度事件与逐行/整次运行报告 |
 | `karakara_core/errors.py`、`karakara_core/cancel.py` | 服务错误类型与取消协议 |
-| `karakara_core/backends.py` | 后端登记表（分离/对齐）、默认地址、对齐后端的语言能力 |
+| `karakara_core/backends.py` | 后端登记表（分离/对齐）、默认地址、console script 解析、对齐后端的语言能力 |
+| `karakara_core/compute/` | 计算资源抽象：`EndpointSpec`、`Registry`、`Instance` 生命周期、`Pool` 租约/预热/停止/TTL、`ComputeError` 与本地进程树启动 |
 | `karakara_core/cli/batch.py` | 批处理：input glob 展开与配对、跑一组输入、逐项回收 |
 | `karakara_core/loss_report.py` | 把 llp 的读写报告汇总成「这次读/写丢了什么」的日志（见 [logging.md](logging.md)） |
 | `karakara_core/offset.py` | 全局偏移估计与两道校验 |
 | `karakara_core/preprocess.py` | 归一化 / 颤音抑制 / 可选压缩 |
 | `karakara_core/capability.py` | 计算能力的业务协议与跨能力类型（`StemSeparator`、`Aligner`、`AlignedWord`） |
-| `karakara_core/adapters/` | 计算能力的传输适配器：HTTP 分离/对齐客户端与节点拉起 |
+| `karakara_core/adapters/` | 计算能力的传输适配器：分离/对齐 HTTP 客户端、受管节点进程包装、节点握手与协议错误映射 |
 | `karakara_core/postprocess.py` | 对齐结果的后处理：零长度统计与可选细分 |
 | `karakara_core/utils/` | 音频 IO、LRC 读写、语言判定、元数据过滤 |
 | `karakara_runtime/` | 核心与 worker 共用的底座（独立发行版，只有标准库）：仓库定位、日志配置、节点协议数据，见 [logging.md](logging.md) 与 [environments.md](environments.md) |
-| `karakara_engine/` | 无状态 HTTP 后端（workspace 成员，`packages/karakara-engine`，默认 `127.0.0.1:8790`）：`/v1/align` job、状态/SSE、取消、`lyrics.lrc` 与 `report.json` artifact；不持有工程，见 [engine README](../../packages/karakara-engine/README.md) |
-| `karakara_app/` | app（产品本体，workspace 成员）：工程/撤销、LRC 导入导出、两层音频树与显式分离、歌词轨绑定、时间轴（标尺播放头、波形、行/词块）、TextDraft 与 Tap Workspace、逐行报告；计算全部经 engine HTTP，纯手动路径不依赖 engine。轨道头音频轨是 `E`/`S`，歌词轨是 `H`/`S`；入口 `uv run karakara-app`，见 [app/README.md](../../app/README.md) |
-| `workers/*/` | 重依赖的 worker 与服务：**独立 uv project**（各自 lock 与 `.venv`），通过路径依赖共用 `karakara-runtime`；启动命令由 `karakara_core/backends.py` 的登记表给出 |
+| `karakara_engine/` | 无状态 HTTP 后端（workspace 成员，`packages/karakara-engine`，默认 `127.0.0.1:8790`，控制面只监听回环）：`/v1/align`、`/v1/separate`、job/SSE/取消/artifact、实例预热与停止、`/v1/shutdown`、节点面注册；不持有工程，见 [engine README](../../packages/karakara-engine/README.md) |
+| `karakara_app/` | app（产品本体，workspace 成员）：工程/撤销、LRC 导入导出、两层音频树与显式分离、歌词轨绑定、时间轴（标尺播放头、波形、行/词块）、TextDraft 与 Tap Workspace、逐行报告、Engine 实例管理；计算全部经 engine HTTP，纯手动路径不依赖 engine，本机 engine 缺失时可拉起 owned 子进程，已有 engine 时按 attached 连接。轨道头音频轨是 `E`/`S`，歌词轨是 `H`/`S`；入口 `uv run karakara-app`，见 [app/README.md](../../app/README.md) |
+| `workers/*/` | 重依赖的 worker 与服务：**独立 uv project**（各自 lock 与 `.venv`），通过路径依赖共用 `karakara-runtime`；启动命令由 `karakara_core/backends.py` 的登记表给出，节点进程只通过 HTTP 节点协议对外服务 |
 | `scripts/check_all.py` | 一次跑完所有环境的闸门（ruff + 根环境 ty/pytest + 三个 worker 各自的 ty 与 pytest）；worker project 按目录扫描 |
 | `third_party/` | 上游代码的 git submodule（HubertFA；权重在 gitignored 的 `models/`） |

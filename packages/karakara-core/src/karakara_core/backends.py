@@ -20,10 +20,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from karakara_runtime.paths import venv_script_path
 
-from .adapters import SubprocessStemSeparator
 from .errors import InvalidOptions
 
 
@@ -81,7 +81,7 @@ SEPARATOR_BACKENDS: dict[str, SeparatorBackend] = {
 #: 对齐后端 → (服务所在的 project, 默认地址, 语言能力, 日文粒度能力)。HFA 提供
 #: ``/v1/align`` 契约，主程序只认地址、不认后端：换后端 = 换个端口，代码路径完全一致。
 #:
-#: * ``hfa``  —— HubertFA（歌声专用，10ms 帧，逐字/逐词都有真实时长）。实测在
+#: * ``hfa``  —— HubertFA（歌声专用，10ms 帧，逐字/逐词都有真实时长）。在
 #:   歌词被压扁的行上也能给出真实时长，见
 #:   docs/records/2026-09-18-aligner-choice-and-stability.md。
 #:   语言来自它自带的三份词典（`ds-zh-pinyin-lite` / `japanese_dict_full` / `ds_cmudict-07b`）。
@@ -260,13 +260,15 @@ def build_separator(
     device: str | None = None,
     model_dir: str | Path | None = None,
     request_timeout: float | None = None,
-) -> SubprocessStemSeparator:
-    """按后端构造分离器。
+) -> Any:
+    """按后端构造分离器（兼容辅助；适配器在调用时按需导入）。
 
     ``command`` 优先（便于接自有环境或远程 worker）；否则按 ``backend`` 找它的 uv
     project，直接执行已同步 venv 的 console script。命令由调用方显式传入，不读取
     KARAKARA_SEPARATOR_CMD，也不在运行时同步环境。
     """
+    from .adapters import SubprocessStemSeparator
+
     if command is None:
         validate_separator_model(model)
         entry = SEPARATOR_BACKENDS[backend]

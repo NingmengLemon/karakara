@@ -35,7 +35,7 @@ environments = ["sys_platform == \"win32\""]
 [tool.uv.sources]
 karakara-runtime = { path = "../../packages/karakara-runtime", editable = true }
 # PyTorch 的索引是 explicit 的，必须在这里显式引用才生效。不加这一段，torch 会从 PyPI
-# 解析到 CPU 版，分离会悄悄退化到 CPU（实测同一首歌：GPU 4.2s / CPU 22.3s，不看日志发现不了）。
+# 解析到 CPU 版，分离会悄悄退化到 CPU（同一首歌：GPU 4.2s / CPU 22.3s，不看日志发现不了）。
 torch = { index = "pytorch_cu130" }
 
 # 换 CUDA 版本只需改 url；只用 CPU 就把这个块与上面的 sources.torch 一起删掉。

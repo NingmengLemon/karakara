@@ -109,7 +109,7 @@ def align_one(
             # * dataset 不清会重复处理上一批请求的（已删除的）临时路径；
             # * predictions 不清则更隐蔽——`Exporter.save_textgrids()` 会遍历**全部**
             #   predictions 逐个写 TextGrid，于是第 k 次请求要写 k 份（都写成同一个
-            #   clip.TextGrid，结果仍对但工作量线性增长）。实测固定输入连发 150 次：
+            #   clip.TextGrid，结果仍对但工作量线性增长）。固定输入连发 150 次：
             #   不清时前 10 次 623ms、后 10 次 834ms（1.34×），内存 680MB→1054MB；
             #   清了之后两者都平（见 docs/records/2026-09-24-aligner-long-run-degradation.md）。
             inference.dataset.clear()
@@ -127,7 +127,7 @@ def align_one(
             raise RuntimeError(f"HubertFA 没有产出 TextGrid: {list(work.rglob('*'))}")
         units = build_units(chunks, parse_textgrid(grid))
         # 每次请求的耗时与规模。这一行是「服务是不是越跑越慢」的直接证据，
-        # 出问题时不至于只能靠猜（实测过一例，见 docs/records/）。
+        # 出问题时不至于只能靠猜（已知案例见 `docs/records/`）。
         logger.debug(
             "aligned %.1fKB audio, %d char(s) -> %d unit(s) in %.0fms "
             "(language=%s, ja_granularity=%s)",

@@ -119,7 +119,7 @@ def test_every_worker_project_has_a_lock() -> None:
 def test_every_worker_project_limits_the_platform() -> None:
     """`uv lock` 默认按所有平台解一遍，而本项目只在 Windows 上跑。
 
-    实测代价：demucs 的 git 版本在 darwin 上把 torch 钉在 <2.3，不加这行就 lock 不出来，
+    代价：demucs 的 git 版本在 darwin 上把 torch 钉在 <2.3，不加这行就 lock 不出来，
     报错还指向一个根本不会运行的平台。
     """
     missing = [

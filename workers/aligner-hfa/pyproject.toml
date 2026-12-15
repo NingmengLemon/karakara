@@ -37,7 +37,7 @@ environments = ["sys_platform == \"win32\""]
 
 [tool.uv.sources]
 karakara-runtime = { path = "../../packages/karakara-runtime", editable = true }
-# 刻意**不**装 onnxruntime-gpu：实测这个模型在 CPU 上跑 8 秒片段约 0.5 秒（约 16 倍实时），
+# 刻意**不**装 onnxruntime-gpu：这个模型在 CPU 上跑 8 秒片段约 0.5 秒（约 16 倍实时），
 # 瓶颈是分离而不是对齐，而 GPU 版要多一层 CUDA/cuDNN 的 DLL 版本耦合。
 # 换 GPU 见 docs/current/environments.md。
 

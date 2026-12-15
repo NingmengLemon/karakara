@@ -47,7 +47,7 @@ def test_load_audio_native_accepts_an_in_memory_buffer() -> None:
     """回归：`load_audio_native` 要能读内存缓冲区。
 
     它内部把容器打开**两次**（先取采样率、再解码），而同一个 `BytesIO` 被打开一次
-    之后就到末尾了，第二次必然 `InvalidDataError`——与音频是否合法无关。实测
+    之后就到末尾了，第二次必然 `InvalidDataError`——与音频是否合法无关。实际
     int16 与 float32 两种载荷都会踩到，所以这里只用一个合法 WAV 就能复现。
     """
     data = _stereo()

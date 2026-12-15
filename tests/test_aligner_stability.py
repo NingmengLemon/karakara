@@ -131,7 +131,7 @@ def test_local_drift_add_splits_at_the_perturbation(script: Any) -> None:
 
 
 def test_local_drift_prefix_is_unchanged_when_the_aligner_resyncs(script: Any) -> None:
-    """前缀完全一致时漂移必须是 0（这正是实测里日文上看到的现象）。"""
+    """前缀完全一致时漂移必须是 0（这是日文样本上看到的现象）。"""
     base_texts = ["a", "b", "c", "d", "e"]
     base = [0, 10, 20, 30, 40, 50]
     other_texts = ["a", "b", "c", "e"]

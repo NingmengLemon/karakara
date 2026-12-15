@@ -30,7 +30,7 @@ environments = ["sys_platform == \"win32\""]
 
 [tool.uv.sources]
 karakara-runtime = { path = "../../packages/karakara-runtime", editable = true }
-# 这个后端刻意走 CPU 版 torch（`audio-separator[cpu]`）：实测它的人声质量优势来自模型
+# 这个后端刻意走 CPU 版 torch（`audio-separator[cpu]`）：它的人声质量优势来自模型
 # 本身，与设备无关，而 CUDA 版会再占 2.7GB。要换成 GPU 就在依赖里改成 `audio-separator`
 # 并照 separator-demucs 那份加上 pytorch 索引。
 

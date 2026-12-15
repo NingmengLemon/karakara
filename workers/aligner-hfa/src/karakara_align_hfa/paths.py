@@ -13,6 +13,6 @@ from karakara_runtime.paths import repo_root
 
 #: 模型位置。
 HUBERTFA_ROOT = repo_root() / "models" / "aligner" / "HubertFA"
-#: 上游代码位置。**git submodule**，钉在 v0.0.7 之后、本服务实测过的那次提交上
+#: 上游代码位置。**git submodule**，钉在 v0.0.7 之后、本服务验证过的那次提交上
 #: （`b3f0869`，2026-03-19）。没初始化时 `inference._load_inference` 会给出可执行的补救命令。
 HUBERTFA_CODE = repo_root() / "third_party" / "HubertFA"
