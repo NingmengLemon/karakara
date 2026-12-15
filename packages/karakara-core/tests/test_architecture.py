@@ -18,6 +18,9 @@ CORE_CLI = CORE / "cli"
 CORE_COMPUTE = CORE / "compute"
 ENGINE = REPO_ROOT / "packages" / "karakara-engine" / "src" / "karakara_engine"
 APP = REPO_ROOT / "app" / "src" / "karakara_app"
+APP_ENGINE = APP / "engine"
+APP_WORKERS = APP / "workers"
+APP_DIALOGS = APP / "dialogs"
 WORKERS = REPO_ROOT / "workers"
 
 #: 领域模块与纯领域工具：只依赖同层与 capability/postprocess，不得碰 compute/adapters。
@@ -49,6 +52,18 @@ COMPUTE_HOST_FORBIDDEN = (
     "karakara_cli",
 )
 APP_COMPUTE_FORBIDDEN = ("karakara_core.compute", "karakara_core.adapters")
+APP_ENGINE_FORBIDDEN = (
+    "PySide6",
+    "karakara_app.workers",
+    "karakara_app.dialogs",
+    "karakara_app.ui",
+)
+APP_WORKERS_FORBIDDEN = (
+    "PySide6.QtWidgets",
+    "karakara_app.dialogs",
+    "karakara_app.ui",
+)
+APP_DIALOGS_FORBIDDEN = ("karakara_app.ui",)
 CORE_RUNTIME_SERVER_FORBIDDEN = (
     "karakara_runtime.separator_node",
     "karakara_runtime.node_server",
@@ -309,6 +324,23 @@ def test_core_does_not_import_runtime_node_server_modules() -> None:
     )
 
 
+def test_app_subpackage_layering() -> None:
+    engine_offenders = _import_offenders_by_prefix(APP_ENGINE, APP_ENGINE_FORBIDDEN)
+    assert not engine_offenders, (
+        "karakara_app.engine 不得依赖 PySide6 或上层 UI/worker：\n"
+        + "\n".join(engine_offenders)
+    )
+    workers_offenders = _import_offenders_by_prefix(APP_WORKERS, APP_WORKERS_FORBIDDEN)
+    assert not workers_offenders, (
+        "karakara_app.workers 不得依赖 dialogs/ui/QtWidgets：\n"
+        + "\n".join(workers_offenders)
+    )
+    dialogs_offenders = _import_offenders_by_prefix(APP_DIALOGS, APP_DIALOGS_FORBIDDEN)
+    assert not dialogs_offenders, (
+        "karakara_app.dialogs 不得反向依赖 ui：\n" + "\n".join(dialogs_offenders)
+    )
+
+
 def test_architecture_gates_report_known_bad_samples(tmp_path: Path) -> None:
     """先用已知坏样本自检闸门，避免空输出被误当成没问题。"""
     domain_bad = tmp_path / "domain_bad.py"
@@ -355,3 +387,21 @@ def test_architecture_gates_report_known_bad_samples(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert _import_offenders_by_prefix(core_bad, CORE_RUNTIME_SERVER_FORBIDDEN)
+
+    app_layer_bad = tmp_path / "app_layer_bad"
+    app_layer_bad.mkdir()
+    (app_layer_bad / "bad_engine.py").write_text(
+        "from PySide6.QtCore import QObject\n",
+        encoding="utf-8",
+    )
+    assert _import_offenders_by_prefix(app_layer_bad, APP_ENGINE_FORBIDDEN)
+    (app_layer_bad / "bad_worker.py").write_text(
+        "from karakara_app.dialogs.align import AlignDialog\n",
+        encoding="utf-8",
+    )
+    assert _import_offenders_by_prefix(app_layer_bad, APP_WORKERS_FORBIDDEN)
+    (app_layer_bad / "bad_dialog.py").write_text(
+        "from karakara_app.ui.main_window import MainWindow\n",
+        encoding="utf-8",
+    )
+    assert _import_offenders_by_prefix(app_layer_bad, APP_DIALOGS_FORBIDDEN)
