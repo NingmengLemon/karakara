@@ -7,8 +7,8 @@ import numpy as np
 import pytest
 import soundfile as sf
 from karakara_app.audio import AudioData
+from karakara_app.dialogs.track_properties import TrackPropertiesDialog
 from karakara_app.lrc import serialize_lrc
-from karakara_app.main_window import MainWindow, apply_dark_theme
 from karakara_app.model import (
     AudioTrack,
     LyricLine,
@@ -19,7 +19,7 @@ from karakara_app.model import (
     new_id,
 )
 from karakara_app.preferences import Preferences
-from karakara_app.track_properties_dialog import TrackPropertiesDialog
+from karakara_app.ui.main_window import MainWindow, apply_dark_theme
 from PySide6.QtCore import QPoint, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
@@ -602,7 +602,7 @@ def test_unbound_lyric_alignment_chooses_and_remembers_audio(
     monkeypatch.setattr(
         QInputDialog, "getItem", lambda *_args, **_kwargs: (audio.name, True)
     )
-    monkeypatch.setattr("karakara_app.main_window.AlignDialog.exec", lambda _self: 0)
+    monkeypatch.setattr("karakara_app.ui.main_window.AlignDialog.exec", lambda _self: 0)
 
     window.open_align_dialog()
 

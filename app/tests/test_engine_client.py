@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from karakara_app.engine_client import EngineClient, EngineError
+from karakara_app.engine.client import EngineClient, EngineError
 
 
 class _Response:

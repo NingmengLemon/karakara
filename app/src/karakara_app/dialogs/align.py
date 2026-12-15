@@ -1,15 +1,8 @@
-"""对齐选项对话框和 app 侧设置。"""
+"""对齐选项对话框。"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from karakara_core.backends import (
-    ALIGNER_BACKENDS,
-    DEFAULT_ALIGNER_BACKEND,
-    DEFAULT_SEPARATOR_BACKEND,
-    resolve_granularity,
-)
+from karakara_core.backends import ALIGNER_BACKENDS
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -22,48 +15,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from karakara_app.engine.settings import (
+    ALIGN_LANGUAGES,
+    BYWORD_POLICIES,
+    AlignSettings,
+)
 from karakara_app.i18n import tr
-
-LANGUAGES = ("auto", "zh", "ja", "en")
-POLICIES = ("realign", "preserve")
-
-
-@dataclass(frozen=True)
-class AlignSettings:
-    engine_url: str = ""
-    only_lines: tuple[int, ...] | None = None
-    aligner_backend: str = DEFAULT_ALIGNER_BACKEND
-    aligner_language: str = "auto"
-    separator_backend: str = DEFAULT_SEPARATOR_BACKEND
-    separator_model: str = ""
-    offset_ms: float = 0.0
-    min_vocal_activity: float = 0.01
-    existing_byword_policy: str = "realign"
-    trim_line_tail: bool = False
-
-    def resolved_engine_url(self) -> str:
-        return self.engine_url.strip() or "http://127.0.0.1:8790"
-
-    def to_request_options(self) -> dict[str, object]:
-        return {
-            "aligner_backend": self.aligner_backend,
-            "only_lines": list(self.only_lines)
-            if self.only_lines is not None
-            else None,
-            "aligner_timeout": None,
-            "separator_backend": self.separator_backend,
-            "separator_model": self.separator_model or None,
-            "separator_device": None,
-            "language": self.aligner_language,
-            "target_lang": None,
-            "ja_granularity": resolve_granularity(self.aligner_backend, None),
-            "offset_ms": self.offset_ms,
-            "estimate_offset": False,
-            "min_vocal_activity": self.min_vocal_activity,
-            "existing_byword_policy": self.existing_byword_policy,
-            "refine_collapsed_words": False,
-            "trim_line_tail": self.trim_line_tail,
-        }
 
 
 class AlignDialog(QDialog):
@@ -95,7 +52,7 @@ class AlignDialog(QDialog):
         form.addRow(tr("align.aligner_backend"), self.aligner_backend)
 
         self.language = QComboBox()
-        self.language.addItems(LANGUAGES)
+        self.language.addItems(ALIGN_LANGUAGES)
         self.language.setCurrentText(initial.aligner_language)
         form.addRow(tr("align.language"), self.language)
 
@@ -114,7 +71,7 @@ class AlignDialog(QDialog):
         form.addRow(tr("align.min_activity"), self.min_activity)
 
         self.policy = QComboBox()
-        self.policy.addItems(POLICIES)
+        self.policy.addItems(BYWORD_POLICIES)
         self.policy.setCurrentText(initial.existing_byword_policy)
         form.addRow(tr("align.existing_byword"), self.policy)
 

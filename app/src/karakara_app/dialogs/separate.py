@@ -1,10 +1,8 @@
-"""参考 stem 分离设置。"""
+"""参考 stem 分离选项对话框。"""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
-from karakara_core.backends import DEFAULT_SEPARATOR_BACKEND, SEPARATOR_BACKENDS
+from karakara_core.backends import SEPARATOR_BACKENDS
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -15,17 +13,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from karakara_app.engine.settings import SeparateSettings
 from karakara_app.i18n import tr
-
-
-@dataclass(frozen=True)
-class SeparateSettings:
-    backend: str = DEFAULT_SEPARATOR_BACKEND
-    model: str = ""
-    engine_url: str = ""
-
-    def resolved_engine_url(self) -> str:
-        return self.engine_url.strip() or "http://127.0.0.1:8790"
 
 
 class SeparateDialog(QDialog):

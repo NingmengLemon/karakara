@@ -3,9 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from karakara_app.align_dialog import AlignSettings
-from karakara_app.draft_gap_worker import DraftGapSpec, DraftGapWorker
+from karakara_app.engine.settings import AlignSettings
 from karakara_app.model import DraftLine
+from karakara_app.workers.draft_gap import DraftGapSpec, DraftGapWorker
 from lemony_lrc_parser import loads
 
 
@@ -53,7 +53,7 @@ def test_gap_worker_aligns_each_gap_through_engine(
         def close(self) -> None:
             pass
 
-    monkeypatch.setattr("karakara_app.draft_gap_worker.EngineClient", FakeEngineClient)
+    monkeypatch.setattr("karakara_app.workers.draft_gap.EngineClient", FakeEngineClient)
     results: list[object] = []
     worker = DraftGapWorker(
         tmp_path / "audio.wav",

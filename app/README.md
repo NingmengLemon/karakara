@@ -97,13 +97,13 @@ uv run karakara-engine
 | `karakara_app/model.py` | 工程/轨道/行/词、原子保存、撤销栈 |
 | `karakara_app/lrc.py` | 歌词导入（LRC/SRT/WebVTT）与 LRC 导出 |
 | `karakara_app/audio.py` | 音频解码、峰值、sounddevice 播放与输出设备 |
-| `karakara_app/timeline.py` | 自绘时间轴、轨道头、命中、滚轮平移/缩放、拖拽、手动打轴 |
-| `karakara_app/preview.py` | 跟随播放头的歌词预览 |
-| `karakara_app/tap_workspace.py` | TextDraft 粗打窗口、锚点编辑和 Fill |
-| `karakara_app/track_properties_dialog.py` | 轨道名称/颜色/歌手/语言/gain/offset 属性 |
+| `karakara_app/preferences.py` | 用户偏好（`QSettings` 持久化） |
 | `karakara_app/theme.py` | 应用配色与轨道默认色 |
-| `karakara_app/i18n.py` | 英文源串到界面文案的轻量翻译骨架 |
-| `karakara_app/main_window.py` | 主窗口、检查器、菜单/工具栏、文件操作 |
+| `karakara_app/i18n.py` | 字符串资源加载与中英文切换（`locales/*.json`） |
+| `karakara_app/engine/` | engine HTTP 客户端（`client.py`）、自动发现/拉起与生命周期管理（`launcher.py`）、对齐/分离纯数据配置（`settings.py`）；无 UI 依赖 |
+| `karakara_app/workers/` | 后台 `QThread` 任务（`align.py`、`separate.py`、`draft_gap.py`） |
+| `karakara_app/dialogs/` | 各类对话框（`align.py`、`separate.py`、`engine.py`、`preferences.py`、`report.py`、`track_properties.py`） |
+| `karakara_app/ui/` | 主窗口与核心视图（`main_window.py`、`timeline.py`、`tap_workspace.py`、`preview.py`） |
 
 测试：
 

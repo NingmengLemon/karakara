@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from karakara_app.dialogs.preferences import PreferencesDialog
 from karakara_app.preferences import Preferences
-from karakara_app.preferences_dialog import PreferencesDialog
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 

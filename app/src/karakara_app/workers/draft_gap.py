@@ -11,9 +11,7 @@ from karakara_core.utils.lrc import SERIALIZE
 from lemony_lrc_parser import Lyrics
 from PySide6.QtCore import QObject, Signal, Slot
 
-from karakara_app.align_dialog import AlignSettings
-from karakara_app.align_worker import AlignFailure
-from karakara_app.engine_client import (
+from karakara_app.engine.client import (
     EngineClient,
     EngineJobCancelled,
     EngineJobError,
@@ -21,8 +19,10 @@ from karakara_app.engine_client import (
     report_from_dict,
     wait_for_job,
 )
+from karakara_app.engine.settings import AlignSettings
 from karakara_app.lrc import draft_lines_to_alignment_lyrics
 from karakara_app.model import DraftLine
+from karakara_app.workers.align import AlignFailure
 
 
 @dataclass(frozen=True)

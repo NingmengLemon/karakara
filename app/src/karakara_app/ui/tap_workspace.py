@@ -26,8 +26,6 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from karakara_app.align_worker import AlignFailure, AlignWorker
-from karakara_app.draft_gap_worker import DraftGapAligned, DraftGapSpec, DraftGapWorker
 from karakara_app.i18n import tr
 from karakara_app.lrc import draft_to_alignment_lyrics
 from karakara_app.model import (
@@ -45,9 +43,11 @@ from karakara_app.model import (
     draft_to_lyric_lines,
     new_id,
 )
+from karakara_app.workers.align import AlignFailure, AlignWorker
+from karakara_app.workers.draft_gap import DraftGapAligned, DraftGapSpec, DraftGapWorker
 
 if TYPE_CHECKING:
-    from karakara_app.main_window import MainWindow
+    from karakara_app.ui.main_window import MainWindow
 
 
 class TapWorkspace(QDialog):

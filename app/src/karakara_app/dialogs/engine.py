@@ -29,8 +29,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from karakara_app.align_dialog import AlignSettings
-from karakara_app.engine_client import DEFAULT_ENGINE_URL, EngineClient
+from karakara_app.engine.client import DEFAULT_ENGINE_URL, EngineClient
+from karakara_app.engine.settings import AlignSettings
 from karakara_app.i18n import tr
 
 #: 托管尚未退出的后台线程引用，防止对话框关闭后 Python GC 提前回收正在运行的 QThread。

@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Signal, Slot
 
-from karakara_app.engine_client import EngineClient, wait_for_job
-from karakara_app.separate_dialog import SeparateSettings
+from karakara_app.engine.client import EngineClient, wait_for_job
+from karakara_app.engine.settings import SeparateSettings
 
 
 class SeparateWorker(QObject):

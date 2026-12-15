@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from karakara_app.model import LyricLine, LyricTrack, Project, Word, new_id
-from karakara_app.preview import LyricsPreview
+from karakara_app.ui.preview import LyricsPreview
 from PySide6.QtWidgets import QApplication
 
 

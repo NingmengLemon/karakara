@@ -3,10 +3,10 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
-from karakara_app.draft_gap_worker import DraftGapAligned, DraftGapSpec
-from karakara_app.main_window import MainWindow
 from karakara_app.model import AudioTrack, DraftLine, Project, TextDraft, new_id
-from karakara_app.tap_workspace import TapWorkspace
+from karakara_app.ui.main_window import MainWindow
+from karakara_app.ui.tap_workspace import TapWorkspace
+from karakara_app.workers.draft_gap import DraftGapAligned, DraftGapSpec
 from PySide6.QtWidgets import QApplication, QInputDialog
 
 

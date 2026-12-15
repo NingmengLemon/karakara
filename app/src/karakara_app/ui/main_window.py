@@ -36,8 +36,6 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from karakara_app.align_dialog import AlignDialog, AlignSettings
-from karakara_app.align_worker import AlignFailure, AlignWorker
 from karakara_app.audio import (
     AudioData,
     AudioLoadCancelled,
@@ -48,12 +46,18 @@ from karakara_app.audio import (
     output_device_key,
     output_devices,
 )
-from karakara_app.engine_dialog import EngineDialog
-from karakara_app.engine_launcher import (
+from karakara_app.dialogs.align import AlignDialog
+from karakara_app.dialogs.engine import EngineDialog
+from karakara_app.dialogs.preferences import PreferencesDialog
+from karakara_app.dialogs.report import ReportDialog
+from karakara_app.dialogs.separate import SeparateDialog
+from karakara_app.dialogs.track_properties import TrackPropertiesDialog
+from karakara_app.engine.launcher import (
     EngineLaunchCancelled,
     EngineLauncher,
     EngineSession,
 )
+from karakara_app.engine.settings import AlignSettings, SeparateSettings
 from karakara_app.i18n import current_language, set_language, tr
 from karakara_app.lrc import (
     PLACEHOLDER_LINE_MS,
@@ -97,12 +101,6 @@ from karakara_app.model import (
     touches_lyrics,
 )
 from karakara_app.preferences import Preferences
-from karakara_app.preferences_dialog import PreferencesDialog
-from karakara_app.preview import LyricsPreview
-from karakara_app.report_dialog import ReportDialog
-from karakara_app.separate_dialog import SeparateDialog, SeparateSettings
-from karakara_app.separate_worker import SeparateWorker
-from karakara_app.tap_workspace import TapWorkspace
 from karakara_app.theme import (
     ACCENT,
     BG,
@@ -116,8 +114,11 @@ from karakara_app.theme import (
     TOOLTIP_BG,
     TOOLTIP_BORDER,
 )
-from karakara_app.timeline import Selection, TimelineWidget
-from karakara_app.track_properties_dialog import TrackPropertiesDialog
+from karakara_app.ui.preview import LyricsPreview
+from karakara_app.ui.tap_workspace import TapWorkspace
+from karakara_app.ui.timeline import Selection, TimelineWidget
+from karakara_app.workers.align import AlignFailure, AlignWorker
+from karakara_app.workers.separate import SeparateWorker
 
 APP_NAME = "karakara"
 PLAYBACK_TIMER_MS = 33

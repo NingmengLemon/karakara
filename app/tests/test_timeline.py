@@ -7,7 +7,7 @@ import pytest
 from karakara_app.audio import AudioData
 from karakara_app.model import AudioTrack, History, LyricLine, Project, Word, new_id
 from karakara_app.preferences import Preferences
-from karakara_app.timeline import HEADER_W, TimelineWidget
+from karakara_app.ui.timeline import HEADER_W, TimelineWidget
 from PySide6.QtCore import QPoint, QPointF, Qt
 from PySide6.QtGui import QWheelEvent
 from PySide6.QtTest import QTest

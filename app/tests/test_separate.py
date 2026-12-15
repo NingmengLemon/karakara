@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import karakara_app.separate_worker as separate_worker
+import karakara_app.workers.separate as separate_worker
 import pytest
-from karakara_app.separate_dialog import SeparateDialog, SeparateSettings
+from karakara_app.dialogs.separate import SeparateDialog
+from karakara_app.engine.settings import SeparateSettings
 from PySide6.QtWidgets import QApplication
 
 

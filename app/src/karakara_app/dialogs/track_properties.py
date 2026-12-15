@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from karakara_app.align_dialog import LANGUAGES
+from karakara_app.engine.settings import ALIGN_LANGUAGES
 from karakara_app.i18n import tr
 from karakara_app.model import AudioTrack, LyricTrack, TrackKind
 from karakara_app.theme import default_track_color
@@ -72,8 +72,8 @@ class TrackPropertiesDialog(QDialog):
             self.singer_edit = QLineEdit(track.singer)
             form.addRow(tr("track.singer"), self.singer_edit)
             self.language_combo = QComboBox()
-            self.language_combo.addItems(LANGUAGES)
-            if track.language not in LANGUAGES:
+            self.language_combo.addItems(ALIGN_LANGUAGES)
+            if track.language not in ALIGN_LANGUAGES:
                 self.language_combo.addItem(track.language)
             self.language_combo.setCurrentText(track.language)
             form.addRow(tr("track.language"), self.language_combo)

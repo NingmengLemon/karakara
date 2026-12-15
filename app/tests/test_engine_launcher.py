@@ -11,15 +11,15 @@ from pathlib import Path
 from typing import Any, cast
 
 import pytest
-from karakara_app.engine_client import EngineError
-from karakara_app.engine_launcher import (
+from karakara_app.engine.client import EngineError
+from karakara_app.engine.launcher import (
     EngineExecutableMissing,
     EngineLaunchCancelled,
     EngineLauncher,
     EngineSession,
 )
-from karakara_app.main_window import MainWindow
 from karakara_app.model import Project
+from karakara_app.ui.main_window import MainWindow
 from karakara_runtime.runtime_dir import (
     DISCOVERY_SCHEMA_VERSION,
     ENGINE_NAME,

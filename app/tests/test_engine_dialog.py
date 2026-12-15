@@ -2,9 +2,9 @@ from __future__ import annotations
 
 from typing import Any, ClassVar
 
-import karakara_app.engine_dialog as engine_dialog
+import karakara_app.dialogs.engine as engine_dialog
 import pytest
-from karakara_app.align_dialog import AlignSettings
+from karakara_app.engine.settings import AlignSettings
 from PySide6.QtCore import QThread
 from PySide6.QtWidgets import QApplication
 

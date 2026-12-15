@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import karakara_app.align_worker as align_worker
-from karakara_app.align_dialog import AlignDialog, AlignSettings
-from karakara_app.align_worker import AlignFailure
-from karakara_app.engine_client import align_result_from_payload
+import karakara_app.workers.align as align_worker
+from karakara_app.dialogs.align import AlignDialog
+from karakara_app.dialogs.report import ReportDialog
+from karakara_app.engine.client import align_result_from_payload
+from karakara_app.engine.settings import AlignSettings
 from karakara_app.lrc import lines_from_lyrics
 from karakara_app.model import (
     History,
@@ -14,7 +15,7 @@ from karakara_app.model import (
     ReplaceLinesCommand,
     new_id,
 )
-from karakara_app.report_dialog import ReportDialog
+from karakara_app.workers.align import AlignFailure
 from karakara_core.reports import LineReport, ProgressEvent, RunCounts, RunReport
 from karakara_core.service import AlignResult
 from lemony_lrc_parser import BasicLyricLine, Lyrics, LyricToken

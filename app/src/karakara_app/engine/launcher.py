@@ -47,7 +47,7 @@ from karakara_runtime.runtime_dir import (
     read_log_tail,
 )
 
-from karakara_app.engine_client import EngineError
+from karakara_app.engine.client import EngineError
 
 logger = logging.getLogger(__name__)
 

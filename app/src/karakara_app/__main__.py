@@ -9,8 +9,8 @@ from pathlib import Path
 from PySide6.QtWidgets import QApplication, QMessageBox
 
 from karakara_app.i18n import LANGUAGES, language_from_environment, set_language, tr
-from karakara_app.main_window import MainWindow, apply_dark_theme
 from karakara_app.model import Project
+from karakara_app.ui.main_window import MainWindow, apply_dark_theme
 
 
 def main(argv: list[str] | None = None) -> int:
