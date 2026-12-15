@@ -1,6 +1,6 @@
 # Engine 启动器设计
 
-- 状态：设计稿 v2，未实现
+- 状态：已实现（v2，阶段 1 到 5 已落地）
 - 日期：2026-12-15
 - 关联：[计算资源的抽象与生命周期](2026-12-14-compute-resource-abstraction.md)、
   [Engine / App 拆分设计](2026-12-08-engine-app-refactor.md)、

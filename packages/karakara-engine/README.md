@@ -20,14 +20,20 @@ uv run python -m karakara_engine
 ```
 
 默认 `127.0.0.1:8790`。控制面只能绑定回环地址（`127.0.0.1` 或 `::1`），显式配置
-非回环地址会启动失败；跨机计算节点通过单独开启的节点面注册接入。
+非回环地址会启动失败；跨机计算节点通过单独开启的节点面注册接入。默认持有用户级单实例锁
+`runtime/engine.lock` 并原子写出发现文件 `runtime/engine.json`（开发调试多实例可传
+`--no-single-instance` 或独立的 `KARAKARA_RUNTIME_DIR`）。
 
 环境变量：
 
 | 变量 | 默认值 | 作用 |
 |---|---|---|
 | `KARAKARA_ENGINE_HOST` | `127.0.0.1` | 绑定地址 |
-| `KARAKARA_ENGINE_PORT` | `8790` | 端口 |
+| `KARAKARA_ENGINE_PORT` | `8790` | 端口（`0` 表示由内核分配空闲回环端口） |
+| `KARAKARA_ENGINE_PORT_FALLBACK` | `0` | 设为 `1` 时，首选端口冲突或落在保留区间自动回退动态端口 |
+| `KARAKARA_ENGINE_HANDSHAKE` | `0` | 设为 `1` 时向 stdout 输出一行启动握手 JSON 并重定向 fd 1 到 stderr |
+| `KARAKARA_RUNTIME_DIR` | 用户运行时目录 | 锁文件与 `engine.json` 发现目录覆盖 |
+| `KARAKARA_LOG_DIR` | 用户日志目录 | owned engine 日志轮转目录覆盖 |
 | `KARAKARA_TEMP_DIR` | 系统临时目录下的 `karakara-engine` | job 临时目录根 |
 | `KARAKARA_ALIGNER_URL` | 按后端默认值 | 默认对齐服务地址 |
 | `KARAKARA_ALIGNER_CMD` | 无 | 显式本地对齐节点启动命令；未设置 URL 时拉起受管本地对齐节点 |
