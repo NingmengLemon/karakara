@@ -363,30 +363,41 @@ def test_resolve_timeout(value: float | None, expected: float | None) -> None:
     assert resolve_timeout(value) == expected
 
 
-def test_build_separator_registry_command_uses_the_worker_console_script() -> None:
+def test_default_registry_command_uses_the_worker_console_script() -> None:
     """默认命令是已同步 venv 里的 console script，不再经过 uv。"""
+    from karakara_core.adapters import DefaultRegistry
+    from karakara_core.compute import EndpointSpec
+
     entry = SEPARATOR_BACKENDS["audio-separator"]
-    separator = backends.build_separator("audio-separator")
-    command = separator.command
+    spec = DefaultRegistry().resolve(
+        EndpointSpec(capability="separator", backend="audio-separator")
+    )
+    assert spec.command is not None
 
     expected = venv_script_path(entry.project, entry.script)
-    assert command == [str(expected)]
-    assert Path(command[0]).is_absolute()
+    assert list(spec.command) == [str(expected)]
+    assert Path(spec.command[0]).is_absolute()
 
 
-def test_build_separator_command_survives_another_cwd(
+def test_default_registry_command_survives_another_cwd(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """从仓库外运行时，默认 worker 入口路径仍然指向已同步的 venv。"""
+    from karakara_core.adapters import DefaultRegistry
+    from karakara_core.compute import EndpointSpec
+
     monkeypatch.chdir(tmp_path)
-    separator = backends.build_separator("demucs")
+    spec = DefaultRegistry().resolve(
+        EndpointSpec(capability="separator", backend="demucs")
+    )
+    assert spec.command is not None
 
     expected = venv_script_path(
         SEPARATOR_BACKENDS["demucs"].project,
         SEPARATOR_BACKENDS["demucs"].script,
     )
-    assert separator.command == [str(expected)]
-    assert Path(separator.command[0]).is_absolute()
+    assert list(spec.command) == [str(expected)]
+    assert Path(spec.command[0]).is_absolute()
     assert (_ROOT / SEPARATOR_BACKENDS["demucs"].project / "pyproject.toml").is_file()
 
 
@@ -409,8 +420,15 @@ def test_build_aligner_spec_prefers_explicit_local_command() -> None:
     assert spec.command == ("python", "fake_aligner.py")
 
 
-def test_build_separator_explicit_command_wins() -> None:
-    separator = backends.build_separator(
-        "demucs", command=["C:/some/python.exe", "my_worker.py"]
+def test_default_registry_explicit_command_wins() -> None:
+    from karakara_core.adapters import DefaultRegistry
+    from karakara_core.compute import EndpointSpec
+
+    spec = DefaultRegistry().resolve(
+        EndpointSpec(
+            capability="separator",
+            backend="demucs",
+            command=("C:/some/python.exe", "my_worker.py"),
+        )
     )
-    assert separator.command == ["C:/some/python.exe", "my_worker.py"]
+    assert spec.command == ("C:/some/python.exe", "my_worker.py")

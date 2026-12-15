@@ -72,7 +72,7 @@ APP_FORBIDDEN = {"karakara_cli", "karakara_engine", "karakara"}
 
 
 def _imported_names(path: Path) -> Iterator[str]:
-    """文件里所有绝对 import 的完整模块名（相对 import 留在包内部，跳过）。"""
+    """文件里所有绝对 import 与动态 import 的完整模块名（相对 import 跳过）。"""
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
@@ -80,6 +80,17 @@ def _imported_names(path: Path) -> Iterator[str]:
                 yield alias.name
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             yield node.module
+        elif isinstance(node, ast.Call) and node.args:
+            first = node.args[0]
+            if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+                continue
+            func = node.func
+            is_import_call = (
+                isinstance(func, ast.Name)
+                and func.id in {"import_module", "__import__"}
+            ) or (isinstance(func, ast.Attribute) and func.attr == "import_module")
+            if is_import_call:
+                yield first.value
 
 
 def _imported_roots(path: Path) -> Iterator[str]:
@@ -302,6 +313,14 @@ def test_architecture_gates_report_known_bad_samples(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert _import_offenders_by_prefix(tmp_path, COMPUTE_HOST_FORBIDDEN)
+
+    dynamic_dir = tmp_path / "dynamic_compute"
+    dynamic_dir.mkdir()
+    (dynamic_dir / "bad.py").write_text(
+        'import importlib\nimportlib.import_module("karakara_core.adapters")\n',
+        encoding="utf-8",
+    )
+    assert _import_offenders_by_prefix(dynamic_dir, COMPUTE_HOST_FORBIDDEN)
 
     app = tmp_path / "app"
     app.mkdir()

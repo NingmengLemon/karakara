@@ -57,7 +57,7 @@ class InternalError(ComputeError):
     retryable = True
 
 
-class NotImplementedError(ComputeError):
+class ComputeNotImplemented(ComputeError):
     code = "not_implemented"
 
 

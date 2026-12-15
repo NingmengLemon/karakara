@@ -14,8 +14,8 @@ from contextlib import asynccontextmanager
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
+from karakara_core.adapters import DefaultRegistry
 from karakara_core.compute import Pool
-from karakara_core.compute.registry import Registry
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from karakara_engine import __version__
@@ -230,7 +230,7 @@ def create_app(
         pool = Pool(
             idle_ttl_s=resolved_settings.worker_idle_ttl_s,
             grace_s=resolved_settings.shutdown_grace_s,
-            registry=Registry(node_token=node_token),
+            registry=DefaultRegistry(node_token=node_token),
         )
         runner = AlignJobRunner(pool=pool, settings=resolved_settings)
     else:

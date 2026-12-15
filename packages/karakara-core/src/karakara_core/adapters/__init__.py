@@ -11,6 +11,7 @@ from .aligner_http_client import (
     HttpAlignerClient,
 )
 from .aligner_local import SubprocessAligner
+from .registry import DefaultRegistry
 from .separator_http import SubprocessStemSeparator
 from .separator_http_client import HttpSeparator
 
@@ -18,6 +19,7 @@ __all__ = [
     "AlignResponsePayload",
     "AlignedWordPayload",
     "AlignerProtocolError",
+    "DefaultRegistry",
     "HttpAligner",
     "HttpAlignerClient",
     "HttpSeparator",

@@ -19,8 +19,6 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any
 
 from karakara_runtime.paths import venv_script_path
 
@@ -250,33 +248,3 @@ def resolve_timeout(value: float | None) -> float | None:
 def worker_command(project: str, script: str) -> list[str]:
     """worker 的默认启动命令：已同步 venv 里的 console script。"""
     return [str(venv_script_path(project, script))]
-
-
-def build_separator(
-    backend: str,
-    *,
-    command: list[str] | None = None,
-    model: str | None = None,
-    device: str | None = None,
-    model_dir: str | Path | None = None,
-    request_timeout: float | None = None,
-) -> Any:
-    """按后端构造分离器（兼容辅助；适配器在调用时按需导入）。
-
-    ``command`` 优先（便于接自有环境或远程 worker）；否则按 ``backend`` 找它的 uv
-    project，直接执行已同步 venv 的 console script。命令由调用方显式传入，不读取
-    KARAKARA_SEPARATOR_CMD，也不在运行时同步环境。
-    """
-    from .adapters import SubprocessStemSeparator
-
-    if command is None:
-        validate_separator_model(model)
-        entry = SEPARATOR_BACKENDS[backend]
-        command = worker_command(entry.project, entry.script)
-    return SubprocessStemSeparator(
-        command=command,
-        model=model,
-        device=device,
-        model_dir=model_dir,
-        request_timeout=request_timeout,
-    )

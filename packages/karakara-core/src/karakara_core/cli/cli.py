@@ -20,6 +20,7 @@ from karakara_runtime.logging import add_logging_arguments, setup_logging
 from karakara_runtime.paths import REPO_ROOT, repo_file, venv_script_path
 
 from karakara_core import backends
+from karakara_core.adapters import DefaultRegistry
 from karakara_core.backends import (
     ALIGNER_BACKENDS,
     DEFAULT_ALIGNER_BACKEND,
@@ -428,7 +429,7 @@ def run_batch(args: argparse.Namespace) -> int:
     options = build_align_options(args)
     aligner_spec = build_aligner_spec(args)
     separator_spec = build_separator_spec(args)
-    pool = Pool()
+    pool = Pool(registry=DefaultRegistry())
     failures = 0
     try:
         for index, job in enumerate(jobs, start=1):
@@ -495,14 +496,14 @@ def run_single(args: argparse.Namespace) -> int:
         return 1
     output_src = args.output or str(Path(lyrics_src).with_suffix(".kara.lrc"))
     if Path(output_src).resolve() == Path(lyrics_src).resolve():
-        print("Output path must differ from the input LRC.")
+        print("Output path must differ from the input LRC.", file=sys.stderr)
         return 1
 
     job = BatchJob(Path(lyrics_src), Path(audio_src), Path(output_src))
     options = build_align_options(args)
     aligner_spec = build_aligner_spec(args)
     separator_spec = build_separator_spec(args)
-    pool = Pool()
+    pool = Pool(registry=DefaultRegistry())
     try:
         with (
             pool.acquire(aligner_spec) as aligner_lease,

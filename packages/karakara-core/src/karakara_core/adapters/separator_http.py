@@ -24,6 +24,7 @@ from karakara_runtime.paths import venv_script_path
 
 from karakara_core.compute.errors import (
     ComputeError,
+    ComputeNotImplemented,
     ComputeTimeout,
     DecodeFailed,
     InternalError,
@@ -37,9 +38,6 @@ from karakara_core.compute.errors import (
     StartError,
     StopFailed,
     Stopped,
-)
-from karakara_core.compute.errors import (
-    NotImplementedError as ComputeNotImplementedError,
 )
 from karakara_core.compute.local_launch import LocalNodeProcess
 
@@ -77,7 +75,7 @@ def _wire_error(code: str, message: str, retryable: bool) -> ComputeError:
         "out_of_memory": OutOfMemory,
         "request_failed": RequestFailed,
         "internal_error": InternalError,
-        "not_implemented": ComputeNotImplementedError,
+        "not_implemented": ComputeNotImplemented,
     }
     cls = classes.get(code)
     if cls is None:

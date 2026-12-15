@@ -57,7 +57,7 @@ class _FakePool:
 @pytest.fixture
 def fake_pool(monkeypatch: pytest.MonkeyPatch) -> _FakePool:
     pool = _FakePool()
-    monkeypatch.setattr(main_module, "Pool", lambda: pool)
+    monkeypatch.setattr(main_module, "Pool", lambda *_args, **_kwargs: pool)
     return pool
 
 
@@ -210,7 +210,7 @@ def test_run_single_rejects_overwriting_the_input_lrc(
     code = main_module.run_single(_align_args("-o", "a.lrc"))
 
     assert code == 1
-    assert "must differ" in capsys.readouterr().out
+    assert "must differ" in capsys.readouterr().err
 
 
 def test_run_single_writes_json_report(

@@ -12,9 +12,9 @@ from typing import Any
 
 import requests
 from fastapi import Depends, FastAPI, Request
+from karakara_core.adapters import DefaultRegistry
 from karakara_core.compute import EndpointSpec, Pool
 from karakara_core.compute.errors import ComputeError
-from karakara_core.compute.registry import Registry
 
 from karakara_engine.app.error_handlers import install_error_handlers
 from karakara_engine.config import Settings
@@ -161,7 +161,7 @@ def create_node_app(pool: Pool, settings: Settings) -> FastAPI:
             backend=body.backend,
             url=url,
         )
-        worker, managed = Registry(node_token=settings.node_token).build(spec)
+        worker, managed = DefaultRegistry(node_token=settings.node_token).build(spec)
         if managed:
             worker.close()  # type: ignore[attr-defined]
             raise ApiError(

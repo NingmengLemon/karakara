@@ -588,10 +588,10 @@ def test_compute_error_has_code() -> None:
 
 
 def test_registry_rejects_unknown_backend() -> None:
-    from karakara_core.compute.registry import Registry
+    from karakara_core.adapters import DefaultRegistry
 
     with pytest.raises(ComputeError):
-        Registry().resolve(
+        DefaultRegistry().resolve(
             EndpointSpec(capability="separator", backend="unknown-backend")
         )
 
