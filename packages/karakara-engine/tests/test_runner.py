@@ -99,6 +99,26 @@ def test_concurrent_factory_gives_each_job_its_own_separator(
     assert all(separator.closed for separator in created)
 
 
+def test_default_factory_passes_explicit_separator_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    recorded: list[tuple[tuple[object, ...], object]] = []
+
+    def fake_build_separator(*args: object, **kwargs: object) -> _FakeSeparator:
+        recorded.append((args, kwargs.get("command")))
+        return _FakeSeparator()
+
+    monkeypatch.setattr(runner, "build_separator", fake_build_separator)
+    monkeypatch.setattr(runner, "HttpAligner", _FakeAligner)
+    factory = runner.build_default_service_factory(
+        Settings(separator_cmd=("fake-worker", "--flag"))
+    )
+
+    factory(AlignOptionsModel()).close()
+
+    assert recorded == [(("demucs",), ["fake-worker", "--flag"])]
+
+
 def test_default_factory_uses_a_separator_per_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -34,7 +34,7 @@ _STARTUP_GRACE_S = 0.5
 #: 取值要留足首次运行的时间——第一次会由 uv 准备 worker 环境并加载模型。
 DEFAULT_REQUEST_TIMEOUT_S = 900.0
 
-#: 没给命令、也没设 ``KARAKARA_SEPARATOR_CMD`` 时用的默认 worker（与登记表的默认后端一致）。
+#: 没给命令时用的默认 worker（与登记表的默认后端一致）。
 #: 正常路径是 `karakara_core.backends.build_separator` 显式给出命令；这里只是兜底，
 #: 免得直接 `SubprocessStemSeparator()` 的调用方（测试、脚本）拿到一个空命令。
 DEFAULT_WORKER_PROJECT = "workers/separator-demucs"
@@ -133,9 +133,9 @@ class SubprocessStemSeparator(AbstractStemSeparator):
     ) -> None:
         """
         Args:
-            command: worker 启动命令。``None`` 时依次尝试环境变量
-                ``KARAKARA_SEPARATOR_CMD``，再退回登记表里那个后端自己的
-                uv project（``uv --project <目录> run python -m <模块>``）。
+            command: worker 启动命令。``None`` 时退回登记表里那个后端自己的
+                uv project（``uv --project <目录> run python -m <模块>``）；自定义
+                命令必须由调用方显式传入，不读取环境变量。
             model: 传给 worker 的模型名；``None`` 用 worker 自身默认值。
             device: 传给 worker 的设备；``None`` 用 worker 自身默认值。
             model_dir: 模型仓库目录；``None`` 用 worker 自身默认值。
@@ -144,11 +144,8 @@ class SubprocessStemSeparator(AbstractStemSeparator):
                 （默认 :data:`DEFAULT_REQUEST_TIMEOUT_S`）。
             extra_env: 追加到 worker 环境变量上的额外项。
         """
-        env_command = os.environ.get("KARAKARA_SEPARATOR_CMD")
         if command is not None:
             self._command = list(command)
-        elif env_command:
-            self._command = split_command(env_command)
         else:
             self._command = _default_command()
 
@@ -178,7 +175,7 @@ class SubprocessStemSeparator(AbstractStemSeparator):
         if shutil.which(executable) is None and not Path(executable).exists():
             raise StemSeparationError(
                 f"找不到分离 worker 的可执行文件 {executable!r}；"
-                f"可用 --separator-cmd 指定，或设置 KARAKARA_SEPARATOR_CMD"
+                f"请用 --separator-cmd 或显式 command 指定 worker"
             )
 
         env = os.environ.copy()
@@ -435,20 +432,3 @@ class SubprocessStemSeparator(AbstractStemSeparator):
             self._ensure_started()
             response = self._request({"cmd": "info"}, self._request_timeout)
         return response
-
-
-def split_command(command: str) -> list[str]:
-    """切分 ``KARAKARA_SEPARATOR_CMD`` 这类命令字符串。
-
-    Windows 路径里全是反斜杠，所以不能用 ``posix=True``（它会把 ``\\`` 当转义符
-    吃掉）。改用 ``posix=False`` 再自己剥掉成对的引号。
-    """
-    import shlex
-
-    parts = shlex.split(command, posix=False)
-    stripped: list[str] = []
-    for part in parts:
-        if len(part) > 1 and part[0] == part[-1] and part[0] in "\"'":
-            part = part[1:-1]
-        stripped.append(part)
-    return [part for part in stripped if part]

@@ -92,6 +92,7 @@ class Settings:
         max_active_jobs: queued + running 的 job 上限；超出直接 429，不无限排队。
         aligner_timeout_s: 对齐 HTTP 请求默认超时；``<= 0`` 表示不超时。
         separator_timeout_s: 单次人声分离请求默认超时；``<= 0`` 表示不超时。
+        separator_cmd: 分离 worker 的显式启动命令；``None`` 用后端登记表的默认命令。
         log_level: 诊断日志级别。
         log_file: 额外写一份诊断日志的文件路径。
     """
@@ -106,6 +107,7 @@ class Settings:
     max_active_jobs: int = DEFAULT_MAX_ACTIVE_JOBS
     aligner_timeout_s: float = DEFAULT_ALIGNER_TIMEOUT_S
     separator_timeout_s: float = DEFAULT_SEPARATOR_TIMEOUT_S
+    separator_cmd: tuple[str, ...] | None = None
     log_level: str = DEFAULT_LOG_LEVEL
     log_file: str | None = None
 

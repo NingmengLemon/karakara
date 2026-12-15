@@ -8,10 +8,10 @@
 
 这里测的是**客户端**（`karakara_core.separator.SubprocessStemSeparator`），所以它住在核心的
 测试里：worker 自己跑在 `workers/separator-demucs` 那个环境里，根环境不需要 torch。
-若已经有一个装好 demucs 的解释器，可以用 ``KARAKARA_SEPARATOR_CMD`` 跳过 uv 准备环境
-这一步（那个解释器的环境里要有 ``karakara_sep_demucs``）：
+若已经有一个装好 demucs 的解释器，可以显式传入命令跳过 uv 准备环境这一步（那个
+解释器的环境里要有 ``karakara_sep_demucs``）：
 
-    $env:KARAKARA_SEPARATOR_CMD = '"E:\\path\\to\\python.exe" "-m" "karakara_sep_demucs"'
+    SubprocessStemSeparator([r"E:\\path\\to\\python.exe", "-m", "karakara_sep_demucs"])
 """
 
 from __future__ import annotations

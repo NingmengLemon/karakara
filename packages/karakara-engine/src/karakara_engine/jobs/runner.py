@@ -75,8 +75,14 @@ class _DefaultServiceFactory:
         self._separators: dict[tuple[str, str, str], SubprocessStemSeparator] = {}
 
     def _build_separator(self, options: AlignOptionsModel) -> SubprocessStemSeparator:
+        command = (
+            list(self._settings.separator_cmd)
+            if self._settings.separator_cmd is not None
+            else None
+        )
         return build_separator(
             options.separator_backend,
+            command=command,
             model=options.separator_model,
             device=options.separator_device,
             request_timeout=resolve_timeout(self._settings.separator_timeout_s),

@@ -444,15 +444,17 @@ def test_request_after_close_is_rejected(tmp_path: Path, audio: Path) -> None:
         separator.separate(audio, tmp_path / "out")
 
 
-def test_command_comes_from_env_when_not_given(
+def test_environment_command_override_is_not_used(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """自定义命令只能显式传入；环境变量不应改变 worker 的启动命令。"""
     script = write_fake_worker(tmp_path, COMPLIANT_WORKER)
     monkeypatch.setenv("KARAKARA_SEPARATOR_CMD", f'"{sys.executable}" "{script}"')
 
     separator = SubprocessStemSeparator()
     try:
-        assert separator.command == [sys.executable, str(script)]
+        assert separator.command != [sys.executable, str(script)]
+        assert separator.command[0] == "uv"
     finally:
         separator.close()
 

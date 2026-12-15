@@ -69,7 +69,7 @@ def repo_path(relative: str | Path) -> Path:
         raise FileNotFoundError(
             f"仓库内路径不存在: {resolved}（相对仓库根 {REPO_ROOT}）。"
             f"若本项目不是以 editable 方式安装的，仓库里的脚本与模型不会随包分发，"
-            f"请用 --separator-cmd 或 KARAKARA_SEPARATOR_CMD 指定 worker"
+            f"请用 --separator-cmd 或显式 command 指定 worker"
         )
     return resolved
 

@@ -141,9 +141,9 @@ uv --project workers/separator-demucs run python -m karakara_sep_demucs --info  
 ```bash
 uv run karakara --batch-dir ... \
   --separator-cmd workers/separator-demucs/.venv/Scripts/python.exe -m karakara_sep_demucs
-# 或环境变量
-KARAKARA_SEPARATOR_CMD='"C:\sep-env\Scripts\python.exe" "-m" "karakara_sep_demucs"'
 ```
+
+自定义命令只能显式传入，不读取环境变量。
 
 对齐服务没有等价的开关，但它可以起在任何地址上，用 `--aligner-url` 指过去。
 

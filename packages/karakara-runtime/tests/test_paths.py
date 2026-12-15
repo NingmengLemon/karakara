@@ -75,4 +75,4 @@ def test_repo_path_rejects_a_missing_target() -> None:
 
     message = str(excinfo.value)
     assert "definitely-not-here" in message
-    assert "KARAKARA_SEPARATOR_CMD" in message
+    assert "--separator-cmd" in message

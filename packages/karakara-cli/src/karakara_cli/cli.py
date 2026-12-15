@@ -244,10 +244,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--separator-cmd",
         nargs="+",
         default=None,
-        help=(
-            "自定义 worker 启动命令，优先级最高（缺省用 KARAKARA_SEPARATOR_CMD，"
-            "再缺省按 --separator-backend 选择脚本）"
-        ),
+        help="自定义 worker 启动命令，优先级最高（缺省按 --separator-backend 选择脚本）",
     )
     parser.add_argument(
         "--separator-model",

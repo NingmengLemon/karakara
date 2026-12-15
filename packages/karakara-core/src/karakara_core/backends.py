@@ -259,7 +259,8 @@ def build_separator(
     """按后端构造分离器。
 
     ``command`` 优先（便于接自有环境或远程 worker）；否则按 ``backend`` 找它的 uv
-    project，用 ``uv --project <目录> run python -m <模块>`` 拉起。
+    project，用 ``uv --project <目录> run python -m <模块>`` 拉起。命令由调用方显式
+    传入，不读取 KARAKARA_SEPARATOR_CMD。
     """
     if command is None:
         validate_separator_model(model)
