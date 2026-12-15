@@ -11,6 +11,7 @@ def _build_capability(spec: Any, *, node_token: str | None = None) -> tuple[Any,
     from karakara_core.adapters import (
         HttpAligner,
         HttpSeparator,
+        SubprocessAligner,
         SubprocessStemSeparator,
     )
 
@@ -41,10 +42,13 @@ def _build_capability(spec: Any, *, node_token: str | None = None) -> tuple[Any,
         )
     if spec.capability == "aligner":
         if spec.command is not None:
-            from karakara_core.compute.errors import NotImplementedError
-
-            raise NotImplementedError(
-                "本地对齐节点的默认启动尚未接入；请给出 --aligner-url 指向已启动服务"
+            return (
+                SubprocessAligner(
+                    command=list(spec.command),
+                    timeout=spec.request_timeout_s,
+                    worker_tag=f"{spec.capability}-{spec.backend}",
+                ),
+                True,
             )
         if spec.url is None:
             from karakara_core.compute.errors import InvalidRequest

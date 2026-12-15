@@ -79,7 +79,7 @@ app 可自动拉起并拥有它（退出时关闭），也可连接外部已启�
 | `doctor`、`version`、`--json` | 检查模型/worker/配置、打印版本、输出 JSON 报告 |
 | `--separator-backend {demucs,audio-separator}`、`--separator-model` | 用哪个分离 worker、哪个模型（默认 `demucs` + `UVR_Demucs_Model_1`） |
 | `--separator-device`、`--separator-model-dir`、`--separator-timeout` | 分离设备、模型仓库目录、单次请求超时（默认 900s） |
-| `--aligner-backend {hfa}`、`--aligner-url`、`--aligner-timeout` | 对齐后端（默认 `hfa`）、地址、超时（默认 120s） |
+| `--aligner-backend {hfa}`、`--aligner-url`、`--aligner-cmd`、`--aligner-timeout` | 对齐后端（默认 `hfa`）、地址、显式本地启动命令（与地址互斥）、超时（默认 120s） |
 | `--aligner-language {auto,zh,ja,en}`、`--target-lang` | 送给对齐器的语言 / 只对齐该语言的行 |
 | `--aligner-ja-granularity {word,char}` | 日文片段粒度：`char`=逐字（`hfa` 的默认）、`word`=按分词 |
 | `--offset`、`--estimate-offset` | 手动全局偏移（ms）/ 显式要求自动估计；**默认两者都不做**（即不偏移） |

@@ -10,6 +10,7 @@ from .aligner_http_client import (
     AlignResponsePayload,
     HttpAlignerClient,
 )
+from .aligner_local import SubprocessAligner
 from .separator_http import SubprocessStemSeparator
 from .separator_http_client import HttpSeparator
 
@@ -20,6 +21,7 @@ __all__ = [
     "HttpAligner",
     "HttpAlignerClient",
     "HttpSeparator",
+    "SubprocessAligner",
     "SubprocessStemSeparator",
     "extract_words",
 ]

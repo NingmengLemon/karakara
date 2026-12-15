@@ -99,6 +99,16 @@ def test_build_job_specs_maps_options_and_settings() -> None:
     assert separator.request_timeout_s == 60.0
 
 
+def test_build_job_specs_uses_aligner_cmd_when_url_absent() -> None:
+    settings = Settings(aligner_cmd=("fake-aligner", "--flag"))
+    options = AlignOptionsModel(aligner_backend="hfa")
+
+    aligner, _separator = runner.build_job_specs(options, settings)
+
+    assert aligner.url is None
+    assert aligner.command == ("fake-aligner", "--flag")
+
+
 def test_build_job_specs_uses_explicit_aligner_url_and_timeout() -> None:
     settings = Settings(aligner_url="http://127.0.0.1:9000", aligner_timeout_s=30.0)
     options = AlignOptionsModel(

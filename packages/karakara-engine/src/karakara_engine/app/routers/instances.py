@@ -72,7 +72,11 @@ def _require_pool(pool: Pool | None) -> Pool:
 def _spec_from_request(
     request: InstanceWarmRequest, settings: Settings
 ) -> EndpointSpec:
-    command = settings.separator_cmd if request.capability == "separator" else None
+    command = (
+        settings.separator_cmd
+        if request.capability == "separator"
+        else (settings.aligner_cmd if settings.aligner_url is None else None)
+    )
     url = settings.aligner_url if request.capability == "aligner" else None
     return EndpointSpec(
         capability=request.capability,

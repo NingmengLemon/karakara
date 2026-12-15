@@ -30,6 +30,7 @@ uv run python -m karakara_engine
 | `KARAKARA_ENGINE_PORT` | `8790` | 端口 |
 | `KARAKARA_TEMP_DIR` | 系统临时目录下的 `karakara-engine` | job 临时目录根 |
 | `KARAKARA_ALIGNER_URL` | 按后端默认值 | 默认对齐服务地址 |
+| `KARAKARA_ALIGNER_CMD` | 无 | 显式本地对齐节点启动命令；未设置 URL 时拉起受管本地对齐节点 |
 | `KARAKARA_ALIGNER_ALLOWED_HOSTS` | 回环地址 + `KARAKARA_ALIGNER_URL` 的 host | 允许客户端用 `options.aligner_url` 覆盖的 host（逗号分隔） |
 | `KARAKARA_CONCURRENCY` | `1` | 同时执行的 job 数 |
 | `KARAKARA_MAX_ACTIVE_JOBS` | `16` | queued + running 上限，超出 429 |

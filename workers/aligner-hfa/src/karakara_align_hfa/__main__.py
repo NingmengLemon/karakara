@@ -6,9 +6,14 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+import os
+import socket
+import sys
 
 from karakara_runtime.logging import add_log_file_argument, setup_worker_logging
+from karakara_runtime.node import PROTOCOL_VERSION, Capability, Handshake
 
 from karakara_align_hfa.inference import _load_inference
 from karakara_align_hfa.server import DEFAULT_HOST, DEFAULT_PORT, app
@@ -39,13 +44,40 @@ def main(argv: list[str] | None = None) -> int:
             detail = getattr(exc, "detail", str(exc) or type(exc).__name__)
             logger.error("预加载模型失败：%s", detail)
             return 1
-    logger.info("serving on http://%s:%d", args.host, args.port)
-    server = uvicorn.Server(
-        uvicorn.Config(app, host=args.host, port=args.port, log_level="info")
-    )
-    app.state.node_server = server
-    server.run()
-    return 0
+    family = socket.AF_INET6 if ":" in args.host else socket.AF_INET
+    sock = socket.socket(family, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        sock.bind((args.host, args.port))
+        sock.listen(128)
+        sock.setblocking(False)
+        actual_port = int(sock.getsockname()[1])
+        handshake = Handshake(
+            protocol=PROTOCOL_VERSION,
+            capability=str(Capability.ALIGNER),
+            backend="hfa",
+            port=actual_port,
+            pid=os.getpid(),
+        )
+        print(json.dumps(handshake.to_dict(), ensure_ascii=False), flush=True)
+        sys.stdout = sys.stderr
+        logger.info("serving on http://%s:%d", args.host, actual_port)
+        server = uvicorn.Server(
+            uvicorn.Config(
+                app,
+                log_config=None,
+                access_log=False,
+                lifespan="off",
+            )
+        )
+        app.state.node_server = server
+        server.run(sockets=[sock])
+        return 0
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
 
 
 if __name__ == "__main__":

@@ -21,6 +21,9 @@ uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 # 主程序：地址按后端缺省，也可以直接指地址
 uv run karakara align -l song.lrc -a song.flac
 uv run karakara align -l song.lrc -a song.flac --aligner-url http://other-host:9000
+# 显式拉起本地受管对齐节点（与 --aligner-url 互斥）
+uv run karakara align -l song.lrc -a song.flac \
+  --aligner-cmd workers/aligner-hfa/.venv/Scripts/karakara-align-hfa.exe
 # 日文逐字（默认就是 char，这里显式写出；退回按 pykakasi 分词用 word）
 uv run karakara align -l song.lrc -a song.flac --aligner-ja-granularity char
 ```

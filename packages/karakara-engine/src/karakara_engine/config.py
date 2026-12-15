@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -98,6 +99,8 @@ class Settings:
         aligner_timeout_s: 对齐 HTTP 请求默认超时；``<= 0`` 表示不超时。
         separator_timeout_s: 单次人声分离请求默认超时；``<= 0`` 表示不超时。
         separator_cmd: 分离 worker 的显式启动命令；``None`` 用后端登记表的默认命令。
+        aligner_cmd: 对齐节点的显式本地启动命令；给出且未配置 aligner_url 时
+            engine 拉起受管本地对齐节点，而不是连默认地址。
         worker_idle_ttl_s: 空闲实例回收秒数；``0`` 表示不回收。
         shutdown_grace_s: 关闭时等待在跑请求完成的秒数。
         node_host / node_port: 显式开启的节点面监听地址与端口；两者都不配置时节点面关闭。
@@ -118,6 +121,7 @@ class Settings:
     aligner_timeout_s: float = DEFAULT_ALIGNER_TIMEOUT_S
     separator_timeout_s: float = DEFAULT_SEPARATOR_TIMEOUT_S
     separator_cmd: tuple[str, ...] | None = None
+    aligner_cmd: tuple[str, ...] | None = None
     worker_idle_ttl_s: float = DEFAULT_WORKER_IDLE_TTL_S
     shutdown_grace_s: float = DEFAULT_SHUTDOWN_GRACE_S
     node_host: str | None = None
@@ -170,6 +174,12 @@ class Settings:
         allowed = frozenset(
             item.strip() for item in allowed_raw.split(",") if item.strip()
         )
+        aligner_cmd_raw = os.environ.get("KARAKARA_ALIGNER_CMD", "").strip()
+        aligner_cmd = (
+            tuple(shlex.split(aligner_cmd_raw, posix=os.name != "nt"))
+            if aligner_cmd_raw
+            else None
+        )
         return cls(
             host=_env_text("KARAKARA_ENGINE_HOST", DEFAULT_HOST),
             port=_env_int(
@@ -200,6 +210,7 @@ class Settings:
             separator_timeout_s=_env_float(
                 "KARAKARA_SEPARATOR_TIMEOUT", DEFAULT_SEPARATOR_TIMEOUT_S
             ),
+            aligner_cmd=aligner_cmd,
             worker_idle_ttl_s=_env_float(
                 "KARAKARA_WORKER_IDLE_TTL_S", DEFAULT_WORKER_IDLE_TTL_S
             ),

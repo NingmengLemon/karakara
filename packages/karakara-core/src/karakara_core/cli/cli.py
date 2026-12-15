@@ -101,6 +101,15 @@ def _add_alignment_options(
         ),
     )
     parser.add_argument(
+        "--aligner-cmd",
+        nargs="+",
+        default=None,
+        help=(
+            "显式本地对齐节点启动命令（拉起受管进程并读取启动握手）；"
+            "与 --aligner-url 互斥，缺省连接 --aligner-url 或后端默认地址"
+        ),
+    )
+    parser.add_argument(
         "--aligner-timeout",
         type=float,
         default=120.0,
@@ -317,7 +326,14 @@ def build_separator_spec(args: argparse.Namespace) -> EndpointSpec:
 
 
 def build_aligner_spec(args: argparse.Namespace) -> EndpointSpec:
-    """按 CLI 选项构造对齐节点规格（地址按后端选，超时 ``<=0`` 视为不限）。"""
+    """按 CLI 选项构造对齐节点规格（本地命令优先；超时 ``<=0`` 视为不限）。"""
+    if args.aligner_cmd is not None:
+        return EndpointSpec(
+            capability="aligner",
+            backend=args.aligner_backend,
+            command=tuple(args.aligner_cmd),
+            request_timeout_s=backends.resolve_timeout(args.aligner_timeout),
+        )
     return EndpointSpec(
         capability="aligner",
         backend=args.aligner_backend,
@@ -580,6 +596,8 @@ def run_version(args: argparse.Namespace) -> int:
 def _validate_alignment_arguments(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> None:
+    if args.aligner_cmd is not None and args.aligner_url:
+        parser.error("--aligner-cmd 与 --aligner-url 不能同时给出")
     try:
         backends.validate_separator_model(args.separator_model)
     except InvalidOptions as exc:

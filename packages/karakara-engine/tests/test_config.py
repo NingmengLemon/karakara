@@ -17,6 +17,7 @@ _ENV_NAMES = (
     "KARAKARA_JOB_TTL_S",
     "KARAKARA_MAX_ACTIVE_JOBS",
     "KARAKARA_ALIGNER_TIMEOUT",
+    "KARAKARA_ALIGNER_CMD",
     "KARAKARA_SEPARATOR_TIMEOUT",
     "KARAKARA_WORKER_IDLE_TTL_S",
     "KARAKARA_SHUTDOWN_GRACE_S",
@@ -90,6 +91,7 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("KARAKARA_JOB_TTL_S", "60")
     monkeypatch.setenv("KARAKARA_MAX_ACTIVE_JOBS", "4")
     monkeypatch.setenv("KARAKARA_ALIGNER_TIMEOUT", "0")
+    monkeypatch.setenv("KARAKARA_ALIGNER_CMD", "python fake-aligner.py --flag")
     monkeypatch.setenv("KARAKARA_SEPARATOR_TIMEOUT", "300")
     monkeypatch.setenv("KARAKARA_WORKER_IDLE_TTL_S", "42")
     monkeypatch.setenv("KARAKARA_SHUTDOWN_GRACE_S", "7")
@@ -110,6 +112,7 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert settings.job_ttl_s == 60.0
     assert settings.max_active_jobs == 4
     assert settings.aligner_timeout_s == 0.0
+    assert settings.aligner_cmd == ("python", "fake-aligner.py", "--flag")
     assert settings.separator_timeout_s == 300.0
     assert settings.worker_idle_ttl_s == 42.0
     assert settings.shutdown_grace_s == 7.0

@@ -390,6 +390,25 @@ def test_build_separator_command_survives_another_cwd(
     assert (_ROOT / SEPARATOR_BACKENDS["demucs"].project / "pyproject.toml").is_file()
 
 
+def test_build_aligner_spec_prefers_explicit_local_command() -> None:
+    parser = main_module.build_parser()
+    args = parser.parse_args(
+        [
+            "align",
+            "-l",
+            "song.lrc",
+            "-a",
+            "song.wav",
+            "--aligner-cmd",
+            "python",
+            "fake_aligner.py",
+        ]
+    )
+    spec = main_module.build_aligner_spec(args)
+    assert spec.url is None
+    assert spec.command == ("python", "fake_aligner.py")
+
+
 def test_build_separator_explicit_command_wins() -> None:
     separator = backends.build_separator(
         "demucs", command=["C:/some/python.exe", "my_worker.py"]

@@ -72,11 +72,14 @@ def build_job_specs(
         else settings.aligner_timeout_s
     )
     # 留空时不在这里补默认地址：池会优先命中已注册的外部节点，否则再由
-    # Registry 回退到后端默认地址。
+    # Registry 回退到后端默认地址；显式本地命令则拉起受管对齐节点。
+    aligner_url = options.aligner_url or settings.aligner_url
+    aligner_cmd = None if aligner_url is not None else settings.aligner_cmd
     aligner_spec = EndpointSpec(
         capability="aligner",
         backend=options.aligner_backend,
-        url=options.aligner_url or settings.aligner_url,
+        command=aligner_cmd,
+        url=aligner_url,
         request_timeout_s=resolve_timeout(aligner_timeout),
     )
     separator_spec = EndpointSpec(
