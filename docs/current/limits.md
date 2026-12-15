@@ -49,15 +49,16 @@
 
 ## 工程
 
-- **app 的计算全部经 engine HTTP，且 engine 仍需外部启动。** 纯手动编辑/打轴不依赖
-  engine；对齐与显式分离用 job 轮询而不是 SSE。失败报告不会保存，逐词生成仍受 core 的
-  “没有词级时间就报错”约束。见 [app/README.md](../../app/README.md)。
+- **app 的计算全部经 engine HTTP；engine 可由 app 拉起或外部启动。** 纯手动编辑/打轴
+  不依赖 engine；对齐与显式分离用 job 轮询而不是 SSE。失败报告不会保存，逐词生成仍受
+  core 的 “没有词级时间就报错” 约束。见 [app/README.md](../../app/README.md)。
 - **app 多轨已能混音，但还没有按歌手拆 stem。** 歌词轨/参考音频轨可增删、排序、改颜色/
   高度、启用/独奏、改 gain，并绑定歌手/语言；还没有专门的多歌手路由。Align 只针对当前
   活动歌词轨。
 - **engine 有 align/separate job、实例接口与 `/v1/shutdown`，`analyze` 尚未实现。**
   `only_lines` 与 align 时上传已分离 `vocals` 跳过分离已支持。取消本地受管分离节点会强停
-  进程树；单次对齐请求仍只能等返回或超时。job 表在内存里，重启或 TTL 过期后旧 job 会丢。
+  进程树；非受管远程节点只能取消等待与断开调用，不能停止其服务进程，单次对齐请求仍只能等
+  返回或超时。job 表在内存里，重启或 TTL 过期后旧 job 会丢。
   控制面只能绑定回环地址；远程节点通过显式开启的节点面和预共享令牌注册，app 不接触
   pid/argv/端口。对齐节点默认仍连接外部服务，显式给 `--aligner-cmd` 或
   `KARAKARA_ALIGNER_CMD` 时才由池拉起受管本地对齐节点。见
