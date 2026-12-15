@@ -132,8 +132,8 @@ karakara_engine/
 workers/*             每个节点都是 HTTP 服务，仍只依赖 karakara_runtime 和自身依赖
 ```
 
-不新开包：engine 与 core 同在 monorepo，engine 是独立 project，CLI 作为
-`karakara_core.cli` 子包存在。边界用架构测试守：
+不新开包：engine 与 core 同在 monorepo 并共享根 workspace 环境，CLI 作为
+`karakara_core.cli` 子包存在；只有 `workers/*` 因重依赖保持独立 project。边界用架构测试守：
 
 - 领域模块（`service`、`pipeline`、`offset`、`preprocess`、`trim`、`utils`）只 import
   `capability`、`postprocess` 与同层，不得 import `compute` 与 `adapters`。

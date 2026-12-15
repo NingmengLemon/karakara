@@ -62,7 +62,7 @@ docs/
   archive/             # 历史
 ```
 
-目标形态下 workspace 成员为 app、core、runtime，CLI 是 core 的 `cli` 子包；engine 仍按独立环境开发。`karakara` 命令名保留，console script 由 core 提供，Python import 名是 `karakara_core`（含 `karakara_core.cli`）/ `karakara_engine` / `karakara_runtime`；旧 `karakara-gui` 已删除，`karakara-cli` 包与 `karakara_cli` 导入名删除。桌面打包与签名仍按独立产物处理；是否分仓在阶段 6 再评估。
+目标形态下 workspace 成员为 app、core、runtime、engine，CLI 是 core 的 `cli` 子包；只有 `workers/*` 因重依赖保持独立 uv project。engine 的 Web 服务栈不算重依赖，与其余成员共享根环境；只有带 CUDA 的 torch、ONNX 等重依赖留在 worker 环境。`karakara` 命令名保留，console script 由 core 提供，Python import 名是 `karakara_core`（含 `karakara_core.cli`）/ `karakara_engine` / `karakara_runtime`；旧 `karakara-gui` 已删除，`karakara-cli` 包与 `karakara_cli` 导入名删除。桌面打包与签名仍按独立产物处理；是否分仓在阶段 6 再评估。
 
 ## 4. 包与依赖
 
@@ -473,7 +473,7 @@ CLI 位置、HTTP 节点、资源池与 app 切换计算路径的执行顺序以
 执行顺序见计算资源设计 §11 的阶段 2。
 
 - 目标形态：CLI 位于 `karakara_core.cli`，console script 由 core 提供；删除
-  `karakara-cli` 包与 `karakara_cli` 导入名；workspace 成员为 app、core、runtime。
+  `karakara-cli` 包与 `karakara_cli` 导入名；workspace 成员为 app、core、runtime、engine，只有 `workers/*` 因重依赖保持独立 project。
 - CLI 收缩为 `align`/`batch`/`doctor`/`version`、删除 `interactive.py` 与 tkinter；
   `batch` 改为 input glob 配对，移除目录扫描与 `--batch-dir`；`align` 缺少 `-o` 时
   默认写同目录 `<lyrics>.kara.lrc`，不进入交互。
