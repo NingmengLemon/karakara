@@ -10,9 +10,10 @@ from karakara_runtime.node_server import run_uvicorn_node
 from karakara_runtime.separator_node import (
     ApiError,
     SeparatorBackend,
-    _json_body,
     create_separator_app,
+    read_json_body,
 )
+from starlette.concurrency import run_in_threadpool
 
 __all__ = ["ApiError", "SeparatorBackend", "create_app", "run_node"]
 
@@ -30,11 +31,13 @@ def create_app(
 
     @app.post("/v1/list_models")
     async def list_models(request: Request) -> dict[str, Any]:
-        data = await _json_body(request)
+        data = await read_json_body(request)
         list_fn = getattr(backend, "list_models", None)
         if not callable(list_fn):
             raise ApiError(501, "not_implemented", "后端不支持 list_models")
-        models = list_fn(data.get("model_dir"), data.get("list_filter"))
+        models = await run_in_threadpool(
+            list_fn, data.get("model_dir"), data.get("list_filter")
+        )
         return {"models": models}
 
     return app

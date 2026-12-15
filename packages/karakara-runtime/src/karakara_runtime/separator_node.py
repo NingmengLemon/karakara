@@ -23,6 +23,7 @@ from typing import Any, Protocol
 from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from karakara_runtime.node import (
     Capability,
@@ -180,7 +181,7 @@ def _token_dependency(token: str | None) -> Callable[[Request], None]:
     return _check
 
 
-async def _json_body(request: Request) -> dict[str, Any]:
+async def read_json_body(request: Request) -> dict[str, Any]:
     raw = await request.body()
     if not raw:
         return {}
@@ -245,8 +246,9 @@ def create_separator_app(
 
     @app.post("/v1/info")
     async def info(request: Request) -> dict[str, Any]:
-        data = await _json_body(request)
-        info_result = backend.info(
+        data = await read_json_body(request)
+        info_result = await run_in_threadpool(
+            backend.info,
             data.get("model_dir"),
             model=data.get("model"),
             device=data.get("device"),

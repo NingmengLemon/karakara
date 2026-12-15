@@ -21,6 +21,8 @@ from urllib import request as urllib_request
 from karakara_runtime.node import PROTOCOL_VERSION, Capability, ErrorCode, Handshake
 
 logger = logging.getLogger(__name__)
+_HTTP_OK = 200
+_REGISTER_ATTEMPTS = 3
 
 
 def verify_bearer_token(header: str | None, expected: str | None) -> bool:
@@ -103,17 +105,25 @@ def _resolve_advertise_url(host: str, port: int, advertise_url: str | None) -> s
     return f"http://{connect_host}:{port}"
 
 
-def _wait_local_port(host: str, port: int, timeout_s: float = 10.0) -> bool:
+def _wait_local_health(
+    host: str, port: int, token: str | None, timeout_s: float = 15.0
+) -> bool:
     connect_host = (
         "127.0.0.1" if host in {"0.0.0.0", ""} else ("::1" if host == "::" else host)
     )
+    if ":" in connect_host and not connect_host.startswith("["):
+        connect_host = f"[{connect_host}]"
+    url = f"http://{connect_host}:{port}/v1/health"
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
         try:
-            with socket.create_connection((connect_host, port), timeout=0.5):
-                return True
-        except OSError:
-            time.sleep(0.05)
+            req = urllib_request.Request(url, headers=headers, method="GET")
+            with urllib_request.urlopen(req, timeout=1.0) as resp:
+                if resp.status == _HTTP_OK:
+                    return True
+        except (OSError, urllib_error.URLError):
+            time.sleep(0.1)
     return False
 
 
@@ -135,6 +145,7 @@ def run_uvicorn_node(
     family = socket.AF_INET6 if ":" in host else socket.AF_INET
     sock = socket.socket(family, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    original_stdout = sys.stdout
     try:
         sock.bind((host, port))
         sock.listen(128)
@@ -154,25 +165,30 @@ def run_uvicorn_node(
             node_url = _resolve_advertise_url(host, actual_port, advertise_url)
 
             def _register_when_ready() -> None:
-                if not _wait_local_port(host, actual_port):
-                    logger.error("节点本地端口未就绪，跳过向 %s 注册", engine_url)
+                if not _wait_local_health(host, actual_port, token):
+                    logger.error("节点本地 HTTP 未就绪，跳过向 %s 注册", engine_url)
                     return
-                try:
-                    result = register_with_engine(
-                        engine_url=engine_url,
-                        capability=capability,
-                        backend=backend,
-                        node_url=node_url,
-                        token=token,
-                    )
-                    logger.info(
-                        "registered node %s at %s (instance_id=%s)",
-                        node_url,
-                        engine_url,
-                        result.get("instance_id", ""),
-                    )
-                except Exception:
-                    logger.exception("向 engine %s 注册节点失败", engine_url)
+                for attempt in range(_REGISTER_ATTEMPTS):
+                    try:
+                        result = register_with_engine(
+                            engine_url=engine_url,
+                            capability=capability,
+                            backend=backend,
+                            node_url=node_url,
+                            token=token,
+                        )
+                        logger.info(
+                            "registered node %s at %s (instance_id=%s)",
+                            node_url,
+                            engine_url,
+                            result.get("instance_id", ""),
+                        )
+                        return
+                    except Exception:
+                        if attempt == _REGISTER_ATTEMPTS - 1:
+                            logger.exception("向 engine %s 注册节点失败", engine_url)
+                        else:
+                            time.sleep(0.5 * (attempt + 1))
 
             threading.Thread(
                 target=_register_when_ready,
@@ -190,6 +206,7 @@ def run_uvicorn_node(
         server.run(sockets=[sock])
         return 0
     finally:
+        sys.stdout = original_stdout
         try:
             sock.close()
         except OSError:

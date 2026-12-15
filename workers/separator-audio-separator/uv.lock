@@ -352,6 +352,13 @@ name = "karakara-runtime"
 version = "0.1.0"
 source = { editable = "../../packages/karakara-runtime" }
 
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", marker = "extra == 'node-server'" },
+    { name = "uvicorn", marker = "extra == 'node-server'" },
+]
+provides-extras = ["node-server"]
+
 [[package]]
 name = "karakara-sep-audio-separator"
 version = "0.1.0"

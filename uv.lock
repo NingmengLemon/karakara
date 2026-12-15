@@ -418,6 +418,19 @@ name = "karakara-runtime"
 version = "0.1.0"
 source = { editable = "packages/karakara-runtime" }
 
+[package.optional-dependencies]
+node-server = [
+    { name = "fastapi" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "fastapi", marker = "extra == 'node-server'" },
+    { name = "uvicorn", marker = "extra == 'node-server'" },
+]
+provides-extras = ["node-server"]
+
 [[package]]
 name = "karakara-workspace"
 version = "0.0.0"

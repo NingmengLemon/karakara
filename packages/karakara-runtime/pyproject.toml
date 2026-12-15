@@ -7,5 +7,10 @@ requires-python = "==3.12.*"
 # 那几个），多一个依赖就是给三个环境都加一份。`tests/` 里钉住了这件事。
 dependencies = []
 
+[project.optional-dependencies]
+# 仅 worker 节点服务端（separator_node / node_server）需要 Web 框架；
+# core / app / 纯协议调用方不安装也不导入这两个模块。
+node-server = ["fastapi", "uvicorn"]
+
 [tool.uv]
 package = true

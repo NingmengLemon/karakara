@@ -49,6 +49,10 @@ COMPUTE_HOST_FORBIDDEN = (
     "karakara_cli",
 )
 APP_COMPUTE_FORBIDDEN = ("karakara_core.compute", "karakara_core.adapters")
+CORE_RUNTIME_SERVER_FORBIDDEN = (
+    "karakara_runtime.separator_node",
+    "karakara_runtime.node_server",
+)
 
 #: core 非 CLI 模块不允许 import 的顶层模块。`requests` 是对齐/分离的 HTTP 客户端，
 #: 属于允许项；这里挡的是 CLI、Web 框架、UI 工具包、校验库与反向依赖。
@@ -298,6 +302,13 @@ def test_worker_packages_do_not_import_core() -> None:
     assert not offenders, "worker 包只依赖 karakara_runtime：\n" + "\n".join(offenders)
 
 
+def test_core_does_not_import_runtime_node_server_modules() -> None:
+    offenders = _import_offenders_by_prefix(CORE, CORE_RUNTIME_SERVER_FORBIDDEN)
+    assert not offenders, "karakara_core 不得导入节点服务端模块：\n" + "\n".join(
+        offenders
+    )
+
+
 def test_architecture_gates_report_known_bad_samples(tmp_path: Path) -> None:
     """先用已知坏样本自检闸门，避免空输出被误当成没问题。"""
     domain_bad = tmp_path / "domain_bad.py"
@@ -336,3 +347,11 @@ def test_architecture_gates_report_known_bad_samples(tmp_path: Path) -> None:
     src.mkdir(parents=True)
     (src / "bad.py").write_text("import karakara_core.capability\n", encoding="utf-8")
     assert _worker_core_import_offenders(workers)
+
+    core_bad = tmp_path / "core_bad"
+    core_bad.mkdir()
+    (core_bad / "bad.py").write_text(
+        "from karakara_runtime.separator_node import create_separator_app\n",
+        encoding="utf-8",
+    )
+    assert _import_offenders_by_prefix(core_bad, CORE_RUNTIME_SERVER_FORBIDDEN)
