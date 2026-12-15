@@ -12,8 +12,19 @@ from karakara_sep_audio_separator.server import create_app
 class FakeBackend:
     name = "fake-audio-separator"
 
-    def info(self, model_dir: str | None) -> dict[str, Any]:
-        return {"backend": self.name, "model_dir": model_dir}
+    def info(
+        self,
+        model_dir: str | None,
+        *,
+        model: str | None = None,
+        device: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "backend": self.name,
+            "model_dir": model_dir,
+            "model": model,
+            "device": device,
+        }
 
     def list_models(self, model_dir: str | None, list_filter: str | None) -> list[str]:
         return [f"{model_dir}:{list_filter}"]

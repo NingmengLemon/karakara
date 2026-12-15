@@ -93,6 +93,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     token = args.token or os.environ.get("KARAKARA_NODE_TOKEN")
+    if args.host not in {"127.0.0.1", "localhost", "::1"} and not token:
+        sys.stderr.write("非回环节点监听必须显式配置 --token 或 KARAKARA_NODE_TOKEN\n")
+        return 2
     app = create_app(backend, token=token)
     return run_node(
         app,

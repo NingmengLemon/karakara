@@ -8,7 +8,6 @@ from karakara_core.backends import (
     ALIGNER_BACKENDS,
     DEFAULT_ALIGNER_BACKEND,
     DEFAULT_SEPARATOR_BACKEND,
-    resolve_aligner_url,
     resolve_granularity,
 )
 from PySide6.QtWidgets import (
@@ -34,7 +33,6 @@ class AlignSettings:
     engine_url: str = ""
     only_lines: tuple[int, ...] | None = None
     aligner_backend: str = DEFAULT_ALIGNER_BACKEND
-    aligner_url: str = ""
     aligner_language: str = "auto"
     separator_backend: str = DEFAULT_SEPARATOR_BACKEND
     separator_model: str = ""
@@ -52,8 +50,6 @@ class AlignSettings:
             "only_lines": list(self.only_lines)
             if self.only_lines is not None
             else None,
-            # 留空 / None 表示用 engine 自己的配置，不把本机默认值硬编码进 job。
-            "aligner_url": self.aligner_url.strip() or None,
             "aligner_timeout": None,
             "separator_backend": self.separator_backend,
             "separator_model": self.separator_model or None,
@@ -98,13 +94,6 @@ class AlignDialog(QDialog):
         self.aligner_backend.setCurrentText(initial.aligner_backend)
         form.addRow(tr("align.aligner_backend"), self.aligner_backend)
 
-        self.aligner_url = QLineEdit(initial.aligner_url)
-        self._update_url_placeholder()
-        self.aligner_backend.currentTextChanged.connect(
-            lambda _text: self._update_url_placeholder()
-        )
-        form.addRow(tr("align.aligner_url"), self.aligner_url)
-
         self.language = QComboBox()
         self.language.addItems(LANGUAGES)
         self.language.setCurrentText(initial.aligner_language)
@@ -141,16 +130,10 @@ class AlignDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
-    def _update_url_placeholder(self) -> None:
-        self.aligner_url.setPlaceholderText(
-            resolve_aligner_url(self.aligner_backend.currentText())
-        )
-
     def settings(self) -> AlignSettings:
         return AlignSettings(
             engine_url=self.engine_url.text().strip(),
             aligner_backend=self.aligner_backend.currentText(),
-            aligner_url=self.aligner_url.text(),
             aligner_language=self.language.currentText(),
             separator_backend=self._initial_separator_backend,
             separator_model=self._initial_separator_model,

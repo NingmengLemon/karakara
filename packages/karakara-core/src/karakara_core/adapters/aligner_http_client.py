@@ -10,14 +10,62 @@ from __future__ import annotations
 import io
 import logging
 import os
+import threading
+import uuid
 from os import PathLike
 from pathlib import Path
 from typing import Any
 
 import requests
+from karakara_runtime.node import parse_error_body
 from typing_extensions import TypedDict
 
+from karakara_core.compute.errors import (
+    ComputeError,
+    DecodeFailed,
+    InternalError,
+    InvalidRequest,
+    ModelMissing,
+    NodeUnreachable,
+    OutOfMemory,
+    ProtocolMismatch,
+    RequestFailed,
+)
+
 logger = logging.getLogger(__name__)
+
+_WIRE_ERROR_TYPES: dict[str, type[ComputeError]] = {
+    "invalid_request": InvalidRequest,
+    "protocol_mismatch": ProtocolMismatch,
+    "model_missing": ModelMissing,
+    "decode_failed": DecodeFailed,
+    "out_of_memory": OutOfMemory,
+    "request_failed": RequestFailed,
+    "internal_error": InternalError,
+}
+
+
+def _raise_for_error(response: requests.Response) -> None:
+    if response.ok:
+        return
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+    parsed = parse_error_body(payload)
+    if parsed is not None:
+        code, message, retryable = parsed
+        error_type = _WIRE_ERROR_TYPES.get(code)
+        if error_type is not None:
+            raise error_type(message)
+        raise ComputeError(message, code=code, retryable=retryable)
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as exc:
+        raise NodeUnreachable(
+            f"对齐节点返回 HTTP {response.status_code}: {response.text[:200]}"
+        ) from exc
+    raise NodeUnreachable(f"对齐节点返回 HTTP {response.status_code}")
 
 
 class AlignedWordPayload(TypedDict):
@@ -64,15 +112,36 @@ class HttpAlignerClient:
         self._token = (
             token if token is not None else os.environ.get("KARAKARA_NODE_TOKEN")
         )
+        self._active_lock = threading.Lock()
+        self._active_requests: set[str] = set()
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, request_id: str | None = None) -> dict[str, str]:
+        headers: dict[str, str] = {}
         if self._token:
-            return {"Authorization": f"Bearer {self._token}"}
-        return {}
+            headers["Authorization"] = f"Bearer {self._token}"
+        if request_id is not None:
+            headers["X-Karakara-Request-Id"] = request_id
+        return headers
 
     def close(self) -> None:
         """关闭底层 HTTP 会话并释放连接池。"""
         self.session.close()
+
+    def cancel(self, request_id: str | None = None) -> None:
+        """向节点发送协作式取消；不等待远端计算真正结束。"""
+        with self._active_lock:
+            ids = (
+                [request_id] if request_id is not None else list(self._active_requests)
+            )
+        for item in ids:
+            try:
+                self.session.delete(
+                    f"{self.base_url}/v1/requests/{item}",
+                    headers=self._headers(),
+                    timeout=2.0,
+                )
+            except requests.RequestException:
+                logger.debug("对齐节点取消失败: %s", item, exc_info=True)
 
     def health(self, timeout: float | None = None) -> dict[str, Any]:
         """健康检查。
@@ -86,7 +155,7 @@ class HttpAlignerClient:
             headers=self._headers(),
             timeout=(self.timeout if timeout is None else timeout),
         )
-        resp.raise_for_status()
+        _raise_for_error(resp)
         return resp.json()
 
     def info(self, timeout: float | None = None) -> dict[str, Any]:
@@ -98,7 +167,7 @@ class HttpAlignerClient:
             headers=self._headers(),
             timeout=(self.timeout if timeout is None else timeout),
         )
-        resp.raise_for_status()
+        _raise_for_error(resp)
         payload = resp.json()
         if not isinstance(payload, dict):
             raise ValueError("节点 /v1/info 响应必须是 JSON 对象")
@@ -121,17 +190,24 @@ class HttpAlignerClient:
         :raises: requests.HTTPError
         """
         url = f"{self.base_url}/v1/align"
-        with open(str(audio_path), "rb") as file:
-            files = {"audio": (Path(audio_path).name, file)}
-            data: dict[str, str] = {"text": text, "language": language}
-            resp = self.session.post(
-                url,
-                files=files,
-                data=data,
-                headers=self._headers(),
-                timeout=(self.timeout if timeout is None else timeout),
-            )
-        resp.raise_for_status()
+        request_id = uuid.uuid4().hex
+        with self._active_lock:
+            self._active_requests.add(request_id)
+        try:
+            with open(str(audio_path), "rb") as file:
+                files = {"audio": (Path(audio_path).name, file)}
+                data: dict[str, str] = {"text": text, "language": language}
+                resp = self.session.post(
+                    url,
+                    files=files,
+                    data=data,
+                    headers=self._headers(request_id),
+                    timeout=(self.timeout if timeout is None else timeout),
+                )
+        finally:
+            with self._active_lock:
+                self._active_requests.discard(request_id)
+        _raise_for_error(resp)
         return resp.json()
 
     def align_bytes(
@@ -161,12 +237,19 @@ class HttpAlignerClient:
         data: dict[str, str] = {"text": text, "language": language}
         if ja_granularity is not None:
             data["ja_granularity"] = ja_granularity
-        resp = self.session.post(
-            url,
-            files=files,
-            data=data,
-            headers=self._headers(),
-            timeout=(self.timeout if timeout is None else timeout),
-        )
-        resp.raise_for_status()
+        request_id = uuid.uuid4().hex
+        with self._active_lock:
+            self._active_requests.add(request_id)
+        try:
+            resp = self.session.post(
+                url,
+                files=files,
+                data=data,
+                headers=self._headers(request_id),
+                timeout=(self.timeout if timeout is None else timeout),
+            )
+        finally:
+            with self._active_lock:
+                self._active_requests.discard(request_id)
+        _raise_for_error(resp)
         return resp.json()

@@ -17,7 +17,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, cast
 
-from karakara_core.cancel import CancelToken
 from karakara_core.compute.errors import (
     AcquireCancelled,
     BusyTimeout,
@@ -74,7 +73,7 @@ class Lease:
         """非阻塞地请求取消当前请求（本地分离节点走强停）。"""
         self._pool._cancel_lease(self)
 
-    def _subscribe(self, cancel: CancelToken | None) -> None:
+    def _subscribe(self, cancel: Any) -> None:
         if cancel is None or not hasattr(cancel, "subscribe"):
             return
         callback = self.cancel
@@ -131,7 +130,7 @@ class Pool:
         spec: EndpointSpec,
         *,
         wait_s: float | None = None,
-        cancel: CancelToken | None = None,
+        cancel: Any = None,
     ) -> Iterator[Lease]:
         lease = self._acquire_lease(spec, wait_s=wait_s, cancel=cancel)
         try:
@@ -172,6 +171,11 @@ class Pool:
                 raise
             with self._cond:
                 self._starting.discard(key)
+                if self._closed:
+                    entry.state = InstanceState.STOPPING
+                    self._trigger_stop_locked(entry, force=True)
+                    self._cond.notify_all()
+                    raise PoolClosed("启动期间池已关闭")
                 self._instances[entry.instance_id] = entry
                 self._cond.notify_all()
             return entry.status()
@@ -225,6 +229,14 @@ class Pool:
             expected = getattr(external, field_name)
             actual = getattr(spec, field_name)
             if expected is not None and expected != actual:
+                return False
+        # 注册接口不带模型/设备；若节点 /v1/info 报告了实际值，则请求指定了
+        # 不同模型/设备时不能命中这个外部实例。
+        info = entry.info if isinstance(entry.info, dict) else {}
+        for field_name in ("model", "device"):
+            requested = getattr(spec, field_name)
+            reported = info.get(field_name)
+            if requested is not None and reported is not None and reported != requested:
                 return False
         return True
 
@@ -358,12 +370,29 @@ class Pool:
 
     # ---------- 租约 ----------
 
+    @staticmethod
+    def _probe_worker(worker: Any) -> bool:
+        """复用实例前的轻量探活；失败由调用方标 FAILED 并移出池。"""
+        usable = getattr(worker, "usable", None)
+        if usable is False:
+            return False
+        health = getattr(worker, "health", None)
+        if callable(health):
+            try:
+                payload = health()
+            except Exception:  # noqa: BLE001 - 任何探活失败都视为节点不可用
+                return False
+            if isinstance(payload, dict):
+                return payload.get("status") in (None, "ok")
+            return True
+        return True
+
     def _acquire_lease(
         self,
         spec: EndpointSpec,
         *,
         wait_s: float | None,
-        cancel: CancelToken | None,
+        cancel: Any,
     ) -> Lease:
         prefer_external = spec.command is None and spec.url is None
         resolved = self._registry.resolve(spec)
@@ -377,6 +406,8 @@ class Pool:
             cast(Any, cancel).subscribe(wake_callback)
         try:
             while True:
+                lease: Lease | None = None
+                start_needed = False
                 with self._cond:
                     if self._closed:
                         raise PoolClosed("池已关闭")
@@ -394,23 +425,38 @@ class Pool:
                         self._cond.notify_all()
                         lease = Lease(self, entry)
                         lease._subscribe(cancel)
-                        return lease
-                    blocking_external = (
-                        prefer_external
-                        and self._find_compatible_external_locked(spec) is not None
-                    )
-                    if not blocking_external and self._can_start_locked(key):
-                        self._starting.add(key)
                     else:
-                        self._waiters += 1
-                        try:
-                            timeout = self._wait_timeout(deadline, cancel)
-                            if timeout is not None and timeout <= 0:
-                                raise BusyTimeout("等待计算实例超时")
-                            self._cond.wait(timeout=timeout)
-                        finally:
-                            self._waiters -= 1
-                        continue
+                        blocking_external = (
+                            prefer_external
+                            and self._find_compatible_external_locked(spec) is not None
+                        )
+                        if not blocking_external and self._can_start_locked(key):
+                            self._starting.add(key)
+                            start_needed = True
+                        else:
+                            self._waiters += 1
+                            try:
+                                timeout = self._wait_timeout(deadline, cancel)
+                                if timeout is not None and timeout <= 0:
+                                    raise BusyTimeout("等待计算实例超时")
+                                self._cond.wait(timeout=timeout)
+                            finally:
+                                self._waiters -= 1
+                            continue
+                if lease is not None:
+                    entry = lease._entry
+                    if self._probe_worker(entry.worker):
+                        return lease
+                    lease._unsubscribe()
+                    with self._cond:
+                        entry.active_leases = 0
+                        entry.state = InstanceState.FAILED
+                        entry.error = "节点探活失败"
+                        self._instances.pop(entry.instance_id, None)
+                        self._cond.notify_all()
+                    self._close_worker_quietly(entry.worker)
+                    continue
+                assert start_needed
                 # 启动放在锁外：握手/模型检查可能耗时，不能阻塞其它 spec。
                 try:
                     entry = self._start_for_spec(resolved, key)
@@ -440,9 +486,7 @@ class Pool:
                 if callable(unsubscribe):
                     unsubscribe(wake_callback)
 
-    def _wait_timeout(
-        self, deadline: float | None, cancel: CancelToken | None
-    ) -> float | None:
+    def _wait_timeout(self, deadline: float | None, cancel: Any) -> float | None:
         timeouts: list[float] = []
         if deadline is not None:
             timeouts.append(max(0.0, deadline - time.monotonic()))
@@ -671,7 +715,7 @@ class Pool:
             ) / 2.0
             wait_for = max(0.05, scan_interval)
             with self._cond:
-                if self._closed and not self._instances:
+                if self._closed and not self._instances and not self._starting:
                     return
                 for entry in list(self._instances.values()):
                     if entry.state is InstanceState.DRAINING:

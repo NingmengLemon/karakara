@@ -244,7 +244,15 @@ class DemucsBackend:
             "device": resolved_device,
         }
 
-    def info(self, model_dir: str | None) -> dict[str, Any]:
+    def info(
+        self,
+        model_dir: str | None,
+        *,
+        model: str | None = None,
+        device: str | None = None,
+    ) -> dict[str, Any]:
+        resolved_model = model or self._default_model
+        resolved_device = device or self._default_device
         resolved_dir = self._resolve_model_dir(model_dir)
         models: dict[str, list[str]] | None
         try:
@@ -252,11 +260,26 @@ class DemucsBackend:
         except Exception as exc:  # noqa: BLE001 - 模型仓库不可读不应让自检整体失败
             LOGGER.warning("无法枚举模型仓库: %s", exc)
             models = None
+        missing: list[str] = []
+        if resolved_dir is None:
+            if model_dir is not None or (
+                self._default_model_dir is not None
+                and not self._default_model_dir.exists()
+            ):
+                missing.append(f"model_dir:{model_dir or self._default_model_dir}")
+        elif models is not None and resolved_model not in models:
+            missing.append(f"model:{resolved_model}")
+        if resolved_device.startswith("cuda"):
+            torch_info = self._torch_info()
+            if not torch_info.get("cuda_available", False):
+                missing.append(f"device:{resolved_device}")
         return {
             "backend": self.name,
-            "device": self._default_device,
-            "model": self._default_model,
+            "device": resolved_device,
+            "model": resolved_model,
             "model_dir": str(resolved_dir) if resolved_dir is not None else None,
+            "model_available": not missing,
+            "missing": missing,
             "models": models,
             "loaded": [list(key) for key in _separator_cache],
             "torch": self._torch_info(),

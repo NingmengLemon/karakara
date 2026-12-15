@@ -415,6 +415,34 @@ def test_force_request_preempts_a_slow_graceful_close() -> None:
         pool.close()
 
 
+def test_acquire_reprobes_and_rebuilds_unhealthy_instance() -> None:
+    created: list[Any] = []
+
+    class MutableWorker(FakeWorker):
+        healthy = True
+
+        def health(self) -> dict[str, Any]:
+            return {"status": "ok" if self.healthy else "error"}
+
+    def factory(spec: EndpointSpec) -> FakeWorker:
+        worker = MutableWorker(spec)
+        created.append(worker)
+        return worker
+
+    registry = FakeRegistry(factory)
+    pool = Pool(registry=registry)
+    try:
+        with pool.acquire(separator_spec()) as lease:
+            first_id = lease.instance_id
+        created[0].healthy = False
+        with pool.acquire(separator_spec()) as lease:
+            assert lease.instance_id != first_id
+        assert len(created) == 2
+        assert created[0].closed is True
+    finally:
+        pool.close()
+
+
 def test_registered_external_node_is_preferred_and_not_managed() -> None:
     registry = FakeRegistry(managed=lambda spec: False)
     pool = Pool(registry=registry)

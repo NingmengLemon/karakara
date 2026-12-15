@@ -2,18 +2,18 @@
 
 from __future__ import annotations
 
+import importlib
 from dataclasses import replace
 from typing import Any
 
 
 def _build_capability(spec: Any, *, node_token: str | None = None) -> tuple[Any, bool]:
-    """返回 ``(能力实现, 是否受管本地节点)``；延迟 import 避免循环。"""
-    from karakara_core.adapters import (
-        HttpAligner,
-        HttpSeparator,
-        SubprocessAligner,
-        SubprocessStemSeparator,
-    )
+    """返回 ``(能力实现, 是否受管本地节点)``；按需加载适配器避免反向依赖。"""
+    adapters = importlib.import_module("karakara_core.adapters")
+    HttpAligner = adapters.HttpAligner
+    HttpSeparator = adapters.HttpSeparator
+    SubprocessAligner = adapters.SubprocessAligner
+    SubprocessStemSeparator = adapters.SubprocessStemSeparator
 
     if spec.capability == "separator":
         if spec.url is not None:
@@ -78,11 +78,10 @@ class Registry:
 
         分离默认命令是已同步 venv 里的 console script，池按普通可执行入口启动。
         """
-        from karakara_core.backends import (
-            ALIGNER_BACKENDS,
-            SEPARATOR_BACKENDS,
-            worker_command,
-        )
+        backends = importlib.import_module("karakara_core.backends")
+        ALIGNER_BACKENDS = backends.ALIGNER_BACKENDS
+        SEPARATOR_BACKENDS = backends.SEPARATOR_BACKENDS
+        worker_command = backends.worker_command
         from karakara_core.compute.errors import InvalidRequest
 
         if spec.capability == "separator":

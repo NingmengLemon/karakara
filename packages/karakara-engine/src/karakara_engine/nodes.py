@@ -176,7 +176,7 @@ def create_node_app(pool: Pool, settings: Settings) -> FastAPI:
                 worker.close()  # type: ignore[attr-defined]
             except Exception:  # noqa: BLE001
                 pass
-            raise ApiError(503, exc.code, str(exc)) from exc
+            raise ApiError(503, exc.code, str(exc), retryable=exc.retryable) from exc
         return NodeRegistrationResponse(
             instance_id=status_obj.instance_id,
             capability=status_obj.capability,

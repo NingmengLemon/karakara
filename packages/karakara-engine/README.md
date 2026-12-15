@@ -31,12 +31,12 @@ uv run python -m karakara_engine
 | `KARAKARA_TEMP_DIR` | 系统临时目录下的 `karakara-engine` | job 临时目录根 |
 | `KARAKARA_ALIGNER_URL` | 按后端默认值 | 默认对齐服务地址 |
 | `KARAKARA_ALIGNER_CMD` | 无 | 显式本地对齐节点启动命令；未设置 URL 时拉起受管本地对齐节点 |
-| `KARAKARA_ALIGNER_ALLOWED_HOSTS` | 回环地址 + `KARAKARA_ALIGNER_URL` 的 host | 允许客户端用 `options.aligner_url` 覆盖的 host（逗号分隔） |
 | `KARAKARA_CONCURRENCY` | `1` | 同时执行的 job 数 |
 | `KARAKARA_MAX_ACTIVE_JOBS` | `16` | queued + running 上限，超出 429 |
 | `KARAKARA_JOB_TTL_S` | `1800` | 结束后产物保留秒数 |
 | `KARAKARA_ALIGNER_TIMEOUT` | `120` | 对齐 HTTP 请求超时（`<=0` 不超时） |
 | `KARAKARA_SEPARATOR_TIMEOUT` | `900` | 单次分离请求超时（`<=0` 不超时） |
+| `KARAKARA_SEPARATOR_CMD` | 无 | 显式本地分离节点启动命令（优先于后端默认 console script） |
 | `KARAKARA_WORKER_IDLE_TTL_S` | `900` | 空闲节点实例回收秒数（`0` 不回收） |
 | `KARAKARA_SHUTDOWN_GRACE_S` | `15` | 关闭时等待在跑请求完成的秒数 |
 | `KARAKARA_NODE_HOST` | 不监听 | 节点面绑定地址；必须与 `KARAKARA_NODE_PORT` 同时配置 |
@@ -69,16 +69,16 @@ uv run python -m karakara_engine
 | POST | `/v1/nodes/register`（节点面） | 远程节点注册；需 `Authorization: Bearer <KARAKARA_NODE_TOKEN>` |
 
 `options` 是 `AlignOptionsModel` 的 JSON 字符串，支持 `aligner_backend` /
-`aligner_url` / `aligner_timeout` / `separator_backend` / `separator_model` /
+`aligner_timeout` / `separator_backend` / `separator_model` /
 `separator_device` / `language` / `target_lang` / `only_lines` / `ja_granularity` / `offset_ms` /
 `estimate_offset` / `min_vocal_activity` / `existing_byword_policy` /
 `refine_collapsed_words` / `trim_line_tail`。`metadata_filter` 暂不支持，engine 固定传
-`None`。`aligner_url` 只允许 http/https、不能带凭据，host 必须在
-`KARAKARA_ALIGNER_ALLOWED_HOSTS`、回环地址或 `KARAKARA_ALIGNER_URL` 的 host 里。
+`None`。对齐节点地址只能来自 engine 配置（`KARAKARA_ALIGNER_URL` /
+`KARAKARA_ALIGNER_CMD`）或节点面注册；HTTP `options` 不接受 `aligner_url`。
 
 所有非 2xx 响应使用同一形状：
-`{"code", "message", "detail", "remediation"}`；失败 job 的 `error` 还可能在 core 异常
-自带报告时附加 `report`。
+`{"code", "message", "retryable", "detail", "remediation"}`；失败 job 的 `error` 还可能
+在 core 异常自带报告时附加 `report`。`retryable` 区分可重试错误与需要改配置/输入的错误。
 
 ## 当前边界
 
@@ -91,8 +91,9 @@ uv run python -m karakara_engine
   控制面只接受回环来源，非回环来源返回 403 `control_local_only`。
 - 单次音频上传上限 512MiB，超过返回 `413 audio_too_large`；上传落在 job 的
   `audio/`（align 的 `vocals` 在 `vocals/`）子目录，LRC 落在 job 根目录。
-- 计算池按端点规格复用节点实例；取消本地受管分离节点会强停进程树，单次对齐 HTTP 请求
-  仍然只能等它返回或超时，不能中断远端推理。
+- 计算池按端点规格复用节点实例，复用时先探活；探活失败标记 `FAILED` 并移出池，受管节点
+  按同一 spec 重建。取消本地受管分离节点会强停进程树，对齐请求向节点发协作式取消信号
+  （`DELETE /v1/requests/{id}`）；远端节点无法保证立即停止计算。
 - job 表在内存里，重启后旧 job 丢失；产物按 TTL 清理，app 需要自己保存结果。
 - 默认并发 1；节点实例按规格默认常驻 1 个。本地节点直接执行已同步 venv 的 console
   script，缺入口报 `executable_missing`；运行时不同步环境。

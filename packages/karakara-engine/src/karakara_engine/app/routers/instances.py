@@ -17,6 +17,8 @@ from karakara_engine.schemas import InstanceStatusResponse, InstanceWarmRequest
 
 router = APIRouter(tags=["instances"])
 
+DEFAULT_WAIT_TIMEOUT_S = 30.0
+
 _COMPUTE_STATUS: dict[str, int] = {
     "invalid_request": 422,
     "model_missing": 422,
@@ -36,6 +38,7 @@ def _compute_api_error(exc: ComputeError) -> ApiError:
         status_code,
         exc.code,
         str(exc),
+        retryable=exc.retryable,
         detail=type(exc).__name__,
         remediation="检查计算节点是否已同步/已启动，以及模型与设备配置。",
     )
@@ -95,7 +98,10 @@ def _spec_from_request(
 
 
 def _synthetic_starting(
-    request: InstanceWarmRequest, status_obj: Any | None
+    request: InstanceWarmRequest,
+    status_obj: Any | None,
+    *,
+    managed: bool,
 ) -> InstanceStatusResponse:
     if status_obj is not None:
         return _status_response(status_obj)
@@ -107,9 +113,19 @@ def _synthetic_starting(
         device=request.device,
         model_dir=request.model_dir,
         state="starting",
-        managed=True,
+        managed=managed,
         active_leases=0,
     )
+
+
+def _is_managed_spec(spec: EndpointSpec) -> bool:
+    if spec.url is not None:
+        return False
+    if spec.command is not None:
+        return True
+    # 未显式配置 command/url 时沿用 Registry 的默认：分离默认拉本地节点，
+    # 对齐默认连已有外部服务。
+    return spec.capability == "separator"
 
 
 @router.get("/instances", response_model=list[InstanceStatusResponse])
@@ -138,13 +154,11 @@ def warm_instance(
     """预热一个本地受管实例；同 spec 幂等。"""
     resolved = _require_pool(pool)
     spec = _spec_from_request(request, settings)
-    if wait != "ready" or timeout_s is None:
+    if wait != "ready":
         try:
             status_obj = resolved.warm(spec)
         except ComputeError as exc:
             raise _compute_api_error(exc) from exc
-        if wait == "ready":
-            response.status_code = 200
         return _status_response(status_obj)
     box: dict[str, Any] = {}
     error_box: list[BaseException] = []
@@ -157,7 +171,8 @@ def warm_instance(
 
     thread = threading.Thread(target=_warm, name="karakara-warm-instance", daemon=True)
     thread.start()
-    thread.join(timeout_s)
+    effective_timeout = timeout_s if timeout_s is not None else DEFAULT_WAIT_TIMEOUT_S
+    thread.join(effective_timeout)
     if not thread.is_alive():
         if error_box:
             exc = error_box[0]
@@ -169,13 +184,10 @@ def warm_instance(
     # 超时：返回当前状态，后台线程继续把实例带就绪。
     current = None
     for item in resolved.list(capability=request.capability):
-        if (
-            item.spec.capability == spec.capability
-            and item.spec.backend == spec.backend
-        ):
+        if item.spec.key() == spec.key():
             current = item
             break
-    return _synthetic_starting(request, current)
+    return _synthetic_starting(request, current, managed=_is_managed_spec(spec))
 
 
 @router.get("/instances/{instance_id}", response_model=InstanceStatusResponse)

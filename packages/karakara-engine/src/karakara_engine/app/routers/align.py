@@ -22,7 +22,6 @@ from karakara_engine.jobs.models import AlignJobInput
 from karakara_engine.options import (
     parse_align_options,
     validate_align_options,
-    validate_aligner_url,
 )
 from karakara_engine.schemas import JobState
 
@@ -146,7 +145,6 @@ async def submit_align(
     """提交一次对齐 job；返回 202 与 queued 状态，不阻塞到完成。"""
     options_model = parse_align_options(options)
     validate_align_options(options_model)
-    validate_aligner_url(options_model.aligner_url, settings)
 
     existing = request.scope.get("karakara.reservation")
     if isinstance(existing, CapacityReservation):

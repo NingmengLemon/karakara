@@ -32,11 +32,22 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="启动时就把模型加载好（否则首次请求才加载）",
     )
+    parser.add_argument(
+        "--token",
+        default=None,
+        help="节点 Bearer token；缺省读 KARAKARA_NODE_TOKEN",
+    )
     parser.add_argument("--verbose", "-v", action="store_true", help="调试日志")
     add_log_file_argument(parser)
     args = parser.parse_args(argv)
 
     setup_worker_logging(default="hfa", verbose=args.verbose, log_file=args.log_file)
+    token = args.token or os.environ.get("KARAKARA_NODE_TOKEN")
+    if args.host not in {"127.0.0.1", "localhost", "::1"} and not token:
+        logger.error("非回环节点监听必须显式配置 --token 或 KARAKARA_NODE_TOKEN")
+        return 2
+    if args.token:
+        os.environ["KARAKARA_NODE_TOKEN"] = args.token
     if args.preload:
         try:
             _load_inference()

@@ -109,16 +109,13 @@ def test_build_job_specs_uses_aligner_cmd_when_url_absent() -> None:
     assert aligner.command == ("fake-aligner", "--flag")
 
 
-def test_build_job_specs_uses_explicit_aligner_url_and_timeout() -> None:
+def test_build_job_specs_uses_engine_aligner_url_and_option_timeout() -> None:
     settings = Settings(aligner_url="http://127.0.0.1:9000", aligner_timeout_s=30.0)
-    options = AlignOptionsModel(
-        aligner_url="http://127.0.0.1:9100",
-        aligner_timeout=5.0,
-    )
+    options = AlignOptionsModel(aligner_timeout=5.0)
 
     aligner, _separator = runner.build_job_specs(options, settings)
 
-    assert aligner.url == "http://127.0.0.1:9100"
+    assert aligner.url == "http://127.0.0.1:9000"
     assert aligner.request_timeout_s == 5.0
 
 

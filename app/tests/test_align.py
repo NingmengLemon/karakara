@@ -262,7 +262,7 @@ def test_align_settings_maps_to_request_options() -> None:
     assert request["offset_ms"] == 120
     assert request["trim_line_tail"] is True
     assert request["separator_backend"] == "demucs"
-    assert request["aligner_url"] is None
+    assert "aligner_url" not in request
     assert request["aligner_timeout"] is None
     assert request["only_lines"] is None
     assert settings.resolved_engine_url() == "http://127.0.0.1:8790"
@@ -271,7 +271,6 @@ def test_align_settings_maps_to_request_options() -> None:
 def test_align_dialog_restores_previous_settings(qapp: object) -> None:
     initial = AlignSettings(
         engine_url="http://127.0.0.1:8790",
-        aligner_url="http://127.0.0.1:8788",
         aligner_language="en",
         separator_model="model.onnx",
         offset_ms=120,
@@ -284,7 +283,6 @@ def test_align_dialog_restores_previous_settings(qapp: object) -> None:
     restored = dialog.settings()
 
     assert restored.engine_url == initial.engine_url
-    assert restored.aligner_url == initial.aligner_url
     assert restored.aligner_language == initial.aligner_language
     assert restored.separator_model == initial.separator_model
     assert restored.offset_ms == initial.offset_ms
@@ -302,8 +300,7 @@ def test_align_settings_passes_explicit_engine_values() -> None:
     settings = AlignSettings(
         engine_url="http://127.0.0.1:8790",
         aligner_backend="hfa",
-        aligner_url="http://127.0.0.1:8788",
     )
     request = settings.to_request_options()
-    assert request["aligner_url"] == "http://127.0.0.1:8788"
+    assert "aligner_url" not in request
     assert request["aligner_backend"] == "hfa"

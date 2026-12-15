@@ -364,6 +364,7 @@ class JobManager:
             else JobErrorState(
                 code=job.error.code,
                 message=job.error.message,
+                retryable=job.error.retryable,
                 detail=job.error.detail,
                 remediation=job.error.remediation,
                 report=job.error.report,

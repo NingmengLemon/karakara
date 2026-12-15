@@ -92,9 +92,13 @@ class HttpAligner:
         """询问节点的协议版本、能力、后端与模型可用性。"""
         return self._client.info()
 
+    def cancel(self) -> None:
+        """非阻塞地请求节点取消当前对齐请求。"""
+        self._client.cancel()
+
     def health(self) -> dict[str, Any]:
-        """存活检查。"""
-        return self._client.health()
+        """存活检查（使用短超时，供池复用时探活）。"""
+        return self._client.health(timeout=5.0)
 
     def align(
         self,

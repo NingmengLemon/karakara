@@ -86,7 +86,6 @@ class AlignOptionsModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     aligner_backend: str = "hfa"
-    aligner_url: str | None = None
     #: ``None`` 表示用 engine 的 ``KARAKARA_ALIGNER_TIMEOUT``（默认 120s）。
     aligner_timeout: float | None = None
     separator_backend: str = "demucs"
@@ -185,6 +184,7 @@ class JobErrorState(BaseModel):
 
     code: str
     message: str
+    retryable: bool = False
     detail: str | None = None
     remediation: str | None = None
     report: dict[str, Any] | None = None
@@ -235,6 +235,7 @@ class ErrorResponse(BaseModel):
 
     code: str
     message: str
+    retryable: bool = False
     detail: str | None = None
     remediation: str | None = None
     report: dict[str, Any] | None = None

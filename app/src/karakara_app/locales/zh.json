@@ -180,7 +180,6 @@
   "align.engine_url": "引擎地址",
   "align.engine_url_hint": "http://127.0.0.1:8790（空 = 默认本机 engine）",
   "align.aligner_backend": "对齐后端",
-  "align.aligner_url": "对齐地址",
   "align.language": "语言",
   "align.separator_backend": "分离后端",
   "align.separator_model": "分离模型",

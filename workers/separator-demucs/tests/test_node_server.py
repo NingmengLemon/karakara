@@ -15,8 +15,20 @@ class FakeBackend:
     def __init__(self, behaviour: str = "ok") -> None:
         self.behaviour = behaviour
 
-    def info(self, model_dir: str | None) -> dict[str, Any]:
-        return {"backend": "fake", "model_dir": model_dir, "extra": 1}
+    def info(
+        self,
+        model_dir: str | None,
+        *,
+        model: str | None = None,
+        device: str | None = None,
+    ) -> dict[str, Any]:
+        return {
+            "backend": "fake",
+            "model_dir": model_dir,
+            "model": model,
+            "device": device,
+            "extra": 1,
+        }
 
     def separate(
         self,

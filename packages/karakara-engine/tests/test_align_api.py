@@ -139,8 +139,9 @@ def test_invalid_options_are_rejected_before_a_job_is_created(
     assert response.status_code == 422
     body = response.json()
     assert body["code"] == "invalid_options"
-    for key in ("code", "message", "detail", "remediation"):
+    for key in ("code", "message", "retryable", "detail", "remediation"):
         assert key in body
+    assert body["retryable"] is False
     assert api.factory.services == []
 
 
@@ -148,7 +149,6 @@ def test_options_are_mapped_to_core(api: ApiHelper) -> None:
     job = api.submit(
         options={
             "aligner_backend": "hfa",
-            "aligner_url": "http://127.0.0.1:9999",
             "aligner_timeout": 30.0,
             "separator_backend": "demucs",
             "separator_model": "UVR_Demucs_Model_1",
@@ -184,7 +184,6 @@ def test_options_are_mapped_to_core(api: ApiHelper) -> None:
     assert call_options.separate_work_dir == (
         api.settings.resolved_temp_dir() / job["job_id"] / "separate"
     )
-    assert api.factory.options[0].aligner_url == "http://127.0.0.1:9999"
 
 
 def test_upload_filename_is_sanitized(api: ApiHelper) -> None:
@@ -255,6 +254,7 @@ def test_internal_error_hides_the_message(api: ApiHelper) -> None:
     state = api.wait(job["job_id"])
     assert state["status"] == "failed"
     assert state["error"]["code"] == "internal_error"
+    assert state["error"]["retryable"] is True
     assert state["error"]["message"] == "engine job failed due to an internal error"
     assert state["error"]["detail"] == "RuntimeError"
 

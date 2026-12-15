@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import atexit
 import json
 import logging
 import secrets
@@ -136,7 +135,6 @@ class SubprocessStemSeparator:
         self._lock = threading.RLock()
         self._state_lock = threading.Lock()
         self._closed = False
-        atexit.register(self.close)
 
     # ---------- 生命周期 ----------
 
@@ -527,6 +525,12 @@ class SubprocessStemSeparator:
                 return resolved
             finally:
                 self._release_request(node_request_id)
+
+    def health(self) -> dict[str, Any]:
+        """询问节点是否存活；失败时由调用方按探活失败处理。"""
+        with self._lock:
+            self._ensure_started()
+            return self._request_json("GET", "/v1/health", timeout=5.0)
 
     def info(self) -> dict[str, Any]:
         """询问节点的后端信息（后端名、可用模型、设备等）。"""

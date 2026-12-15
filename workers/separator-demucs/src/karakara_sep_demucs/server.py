@@ -44,7 +44,13 @@ _UPLOAD_CHUNK = 1024 * 1024
 class SeparatorBackend(Protocol):
     name: str
 
-    def info(self, model_dir: str | None) -> dict[str, Any]: ...
+    def info(
+        self,
+        model_dir: str | None,
+        *,
+        model: str | None = None,
+        device: str | None = None,
+    ) -> dict[str, Any]: ...
 
     def separate(
         self,
@@ -222,7 +228,11 @@ def create_app(
     @app.post("/v1/info")
     async def info(request: Request) -> dict[str, Any]:
         data = await _json_body(request)
-        info_result = backend.info(data.get("model_dir"))
+        info_result = backend.info(
+            data.get("model_dir"),
+            model=data.get("model"),
+            device=data.get("device"),
+        )
         extra = {key: value for key, value in info_result.items() if key != "backend"}
         return info_body(
             capability=Capability.SEPARATOR,

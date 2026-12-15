@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import atexit
 import logging
 import secrets
 import threading
@@ -61,7 +60,6 @@ class SubprocessAligner:
         self._lock = threading.RLock()
         self._state_lock = threading.Lock()
         self._closed = False
-        atexit.register(self.close)
 
     @property
     def command(self) -> list[str]:
@@ -130,6 +128,12 @@ class SubprocessAligner:
         if self._client is None:
             self._spawn()
 
+    def cancel(self) -> None:
+        """非阻塞地请求节点取消当前对齐请求；不停止本地对齐服务。"""
+        client = self._client
+        if client is not None:
+            client.cancel()
+
     def info(self) -> dict[str, Any]:
         with self._lock:
             self._ensure_started()
@@ -140,7 +144,7 @@ class SubprocessAligner:
         with self._lock:
             self._ensure_started()
             assert self._client is not None
-            return self._client.health()
+            return self._client.health(timeout=5.0)
 
     def align(
         self,

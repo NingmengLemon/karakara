@@ -26,6 +26,7 @@ def _error_response(
     *,
     code: str,
     message: str,
+    retryable: bool = False,
     detail: str | None = None,
     remediation: str | None = None,
     report: dict[str, Any] | None = None,
@@ -33,6 +34,7 @@ def _error_response(
     content: dict[str, Any] = {
         "code": code,
         "message": message,
+        "retryable": retryable,
         "detail": detail,
         "remediation": remediation,
     }
@@ -48,6 +50,7 @@ async def _api_error_handler(request: Request, exc: Exception) -> JSONResponse:
         exc.status_code,
         code=exc.code,
         message=exc.message,
+        retryable=exc.retryable,
         detail=exc.detail,
         remediation=exc.remediation,
         report=exc.report,
@@ -98,6 +101,7 @@ def _internal_error(request: Request, exc: BaseException) -> JSONResponse:
         500,
         code="internal_error",
         message="engine 内部错误",
+        retryable=True,
         detail=type(exc).__name__,
         remediation="查看 engine 的日志；这是未预期的内部错误。",
     )

@@ -90,9 +90,9 @@ class Settings:
             的计算接口暴露到网络，必须由部署方显式承担。
         port: uvicorn 端口；默认 8790。
         temp_dir: job 临时目录的根；``None`` 用系统临时目录下的 ``karakara-engine``。
-        aligner_url: 默认对齐服务地址；选项里的 ``aligner_url`` 优先。
-        aligner_allowed_hosts: 选项里的 ``aligner_url`` 允许的 host；空集合表示
-            只允许回环地址与 ``aligner_url`` 自己的 host。
+        aligner_url: engine 连接的对齐服务地址；HTTP 请求不能覆盖。
+        aligner_allowed_hosts: 旧版客户端 aligner_url 白名单遗留字段；HTTP 请求
+            现在不接受 aligner_url，保留字段仅为配置兼容。
         concurrency: 同时执行的 job 数；默认 1（GPU 分离/对齐会抢显存）。
         job_ttl_s: job 结束后临时产物保留秒数；默认 1800。
         max_active_jobs: queued + running 的 job 上限；超出直接 429，不无限排队。
@@ -180,6 +180,12 @@ class Settings:
             if aligner_cmd_raw
             else None
         )
+        separator_cmd_raw = os.environ.get("KARAKARA_SEPARATOR_CMD", "").strip()
+        separator_cmd = (
+            tuple(shlex.split(separator_cmd_raw, posix=os.name != "nt"))
+            if separator_cmd_raw
+            else None
+        )
         return cls(
             host=_env_text("KARAKARA_ENGINE_HOST", DEFAULT_HOST),
             port=_env_int(
@@ -210,6 +216,7 @@ class Settings:
             separator_timeout_s=_env_float(
                 "KARAKARA_SEPARATOR_TIMEOUT", DEFAULT_SEPARATOR_TIMEOUT_S
             ),
+            separator_cmd=separator_cmd,
             aligner_cmd=aligner_cmd,
             worker_idle_ttl_s=_env_float(
                 "KARAKARA_WORKER_IDLE_TTL_S", DEFAULT_WORKER_IDLE_TTL_S

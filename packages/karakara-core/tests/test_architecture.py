@@ -41,6 +41,9 @@ DOMAIN_FILES = (
 DOMAIN_FORBIDDEN = ("karakara_core.compute", "karakara_core.adapters")
 COMPUTE_HOST_FORBIDDEN = (
     "karakara_core.cli",
+    "karakara_core.adapters",
+    "karakara_core.backends",
+    "karakara_core.cancel",
     "karakara_engine",
     "karakara_app",
     "karakara_cli",
@@ -260,9 +263,11 @@ def test_domain_modules_do_not_import_compute_or_adapters() -> None:
     assert not offenders, "领域模块越界 import：\n" + "\n".join(offenders)
 
 
-def test_compute_does_not_import_hosts() -> None:
+def test_compute_does_not_import_hosts_or_adapters() -> None:
     offenders = _import_offenders_by_prefix(CORE_COMPUTE, COMPUTE_HOST_FORBIDDEN)
-    assert not offenders, "compute 越界 import 宿主：\n" + "\n".join(offenders)
+    assert not offenders, "compute 只能依赖 capability 与 runtime：\n" + "\n".join(
+        offenders
+    )
 
 
 def test_app_does_not_import_compute_or_adapters() -> None:
@@ -292,7 +297,10 @@ def test_architecture_gates_report_known_bad_samples(tmp_path: Path) -> None:
     assert _domain_import_offenders([domain_bad])
 
     compute_bad = tmp_path / "compute_bad.py"
-    compute_bad.write_text("from karakara_core.cli import main\n", encoding="utf-8")
+    compute_bad.write_text(
+        "from karakara_core.cli import main\nfrom karakara_core.adapters import HttpAligner\n",
+        encoding="utf-8",
+    )
     assert _import_offenders_by_prefix(tmp_path, COMPUTE_HOST_FORBIDDEN)
 
     app = tmp_path / "app"

@@ -31,6 +31,7 @@ class JobFailure:
 
     code: str
     message: str
+    retryable: bool = False
     detail: str | None = None
     remediation: str | None = None
     report: dict[str, Any] | None = None
@@ -49,6 +50,7 @@ class ApiError(Exception):
         code: str,
         message: str,
         *,
+        retryable: bool = False,
         detail: str | None = None,
         remediation: str | None = None,
         report: dict[str, Any] | None = None,
@@ -57,6 +59,7 @@ class ApiError(Exception):
         self.status_code = status_code
         self.code = code
         self.message = message
+        self.retryable = retryable
         self.detail = detail
         self.remediation = remediation
         self.report = report
@@ -110,6 +113,7 @@ def failure_from_exception(exc: BaseException) -> JobFailure:
         return JobFailure(
             code=exc.code,
             message=str(exc),
+            retryable=exc.retryable,
             detail=type(exc).__name__,
             remediation=(
                 "检查本地子进程环境（worker venv 是否已同步）与显式 command，"
@@ -120,6 +124,7 @@ def failure_from_exception(exc: BaseException) -> JobFailure:
         return JobFailure(
             code="worker_unavailable",
             message=str(exc),
+            retryable=True,
             detail=type(exc).__name__,
             remediation=(
                 "确认分离 worker 可启动（just sep-info），检查 models/ 与 CUDA/CPU 环境。"
@@ -161,16 +166,18 @@ def failure_from_exception(exc: BaseException) -> JobFailure:
         return JobFailure(
             code="aligner_unavailable",
             message=str(exc),
+            retryable=True,
             detail=name,
             remediation=(
                 "确认对齐服务在运行（just aligner 或 KARAKARA_ALIGNER_URL），"
-                "并检查 options.aligner_url / aligner_timeout。"
+                "并检查 engine 的对齐地址与 aligner_timeout 配置。"
             ),
         )
 
     return JobFailure(
         code="internal_error",
         message="engine job failed due to an internal error",
+        retryable=True,
         detail=name,
         remediation="查看 engine 的日志；这是未预期的内部错误。",
     )

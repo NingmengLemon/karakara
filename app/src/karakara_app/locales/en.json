@@ -180,7 +180,6 @@
   "align.engine_url": "Engine URL",
   "align.engine_url_hint": "http://127.0.0.1:8790 (empty = default local engine)",
   "align.aligner_backend": "Aligner backend",
-  "align.aligner_url": "Aligner URL",
   "align.language": "Language",
   "align.separator_backend": "Separator backend",
   "align.separator_model": "Separator model",

@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlsplit
 
 from karakara_core.backends import (
     ALIGNER_BACKENDS,
@@ -25,7 +24,6 @@ from karakara_core.service import AlignOptions
 from karakara_core.trim import TailTrimConfig
 from pydantic import ValidationError
 
-from karakara_engine.config import Settings
 from karakara_engine.errors import ApiError
 from karakara_engine.schemas import (
     AlignOptionsModel,
@@ -126,50 +124,6 @@ def validate_separate_options(options: SeparateOptionsModel) -> None:
             detail=f"separator_model={options.separator_model!r}",
             remediation="只传模型文件名；不要传路径、URL 或 hf:// 形式。",
         ) from exc
-
-
-def validate_aligner_url(url: str | None, settings: Settings) -> None:
-    """限制客户端覆盖的对齐服务地址，避免 engine 变成任意内网请求代理。"""
-    if not url:
-        return
-    try:
-        parts = urlsplit(url)
-        hostname = parts.hostname
-    except ValueError as exc:
-        raise ApiError(
-            422,
-            "invalid_options",
-            f"aligner_url 不是合法 URL: {url!r}",
-            detail=str(exc),
-            remediation="传 http(s)://host:port 形式，且 host 在允许列表里。",
-        ) from exc
-    if parts.scheme not in {"http", "https"} or hostname is None:
-        raise ApiError(
-            422,
-            "invalid_options",
-            "aligner_url 只允许 http/https 且必须带 host",
-            detail=url,
-            remediation="例如 http://127.0.0.1:8788。",
-        )
-    if parts.username is not None or parts.password is not None:
-        raise ApiError(
-            422,
-            "invalid_options",
-            "aligner_url 不能带用户名或密码",
-            remediation="凭据不要放进 URL。",
-        )
-    allowed = settings.allowed_aligner_hosts()
-    if hostname.lower() not in allowed:
-        raise ApiError(
-            422,
-            "invalid_options",
-            f"aligner_url 的 host 不在允许列表: {hostname}",
-            detail=f"allowed={sorted(allowed)}",
-            remediation=(
-                "把 host 加进 KARAKARA_ALIGNER_ALLOWED_HOSTS，"
-                "或改用 KARAKARA_ALIGNER_URL 配置的地址。"
-            ),
-        )
 
 
 def validate_align_options(options: AlignOptionsModel) -> None:

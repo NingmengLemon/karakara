@@ -292,8 +292,15 @@ class AudioSeparatorBackend:
             "model": resolved_model,
         }
 
-    def info(self, model_dir: str | None) -> dict[str, Any]:
+    def info(
+        self,
+        model_dir: str | None,
+        *,
+        model: str | None = None,
+        device: str | None = None,
+    ) -> dict[str, Any]:
         resolved_dir = self._model_dir(model_dir)
+        resolved_model = model or self._default_model
         local_files: list[str] = []
         if resolved_dir.is_dir():
             local_files = sorted(
@@ -301,8 +308,22 @@ class AudioSeparatorBackend:
                 for p in resolved_dir.iterdir()
                 if p.suffix.lower() in {".onnx", ".pth", ".ckpt", ".yaml", ".th"}
             )
+        missing: list[str] = []
+        if not resolved_model:
+            missing.append("model")
+        elif not any(
+            name == resolved_model or Path(name).stem == resolved_model
+            for name in local_files
+        ):
+            missing.append(f"model:{resolved_model}")
+        if device and device.startswith("cuda"):
+            missing.append(f"device:{device}")
         payload: dict[str, Any] = {
             "backend": self.name,
+            "model": resolved_model,
+            "device": device or "cpu",
+            "model_available": not missing,
+            "missing": missing,
             "model_dir": str(resolved_dir),
             "resolved_model_dir": (
                 str(target)
