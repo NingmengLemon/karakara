@@ -15,7 +15,11 @@ from karakara_core.cancel import Cancellation
 from karakara_core.utils.lrc import Lyrics
 
 from karakara_engine.errors import JobFailure
-from karakara_engine.schemas import AlignOptionsModel, JobStatus
+from karakara_engine.schemas import (
+    AlignOptionsModel,
+    JobStatus,
+    SeparateOptionsModel,
+)
 
 #: job 已经结束、不会再变的状态。
 TERMINAL_STATUSES: frozenset[JobStatus] = frozenset(
@@ -30,6 +34,16 @@ class AlignJobInput:
     audio_path: Path
     lyrics: Lyrics
     options: AlignOptionsModel
+    #: 已分离好的人声轨；给出时跳过分离。
+    vocals_path: Path | None = None
+
+
+@dataclass(frozen=True)
+class SeparateJobInput:
+    """一次 separate job 的输入。"""
+
+    audio_path: Path
+    options: SeparateOptionsModel
 
 
 @dataclass
@@ -38,7 +52,7 @@ class Job:
 
     job_id: str
     kind: str
-    payload: AlignJobInput
+    payload: AlignJobInput | SeparateJobInput
     work_dir: Path
     status: JobStatus = "queued"
     stage: str = "queued"

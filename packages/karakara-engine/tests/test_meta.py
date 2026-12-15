@@ -37,6 +37,7 @@ def test_engine_manifest_matches_file(api: ApiHelper) -> None:
     assert body["api_version"] == "v1"
     assert body["port"] == 8790
     assert "align" in body["capabilities"]
+    assert "separate" in body["capabilities"]
     assert body["defaults"]["aligner_backend"] == "hfa"
 
 
@@ -72,6 +73,7 @@ def test_openapi_exposes_align_and_job_paths(api: ApiHelper) -> None:
     assert "/v1/health" in paths
     assert "/v1/engine_manifest" in paths
     assert "/v1/align" in paths
+    assert "/v1/separate" in paths
     assert "/v1/jobs/{job_id}" in paths
     assert "/v1/jobs/{job_id}/events" in paths
     assert "/v1/jobs/{job_id}/cancel" in paths

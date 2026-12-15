@@ -49,17 +49,15 @@
 
 ## 工程
 
-- **app 默认进程内调 core，engine HTTP 是可选模式。** 两种模式都可以手动打行级轴、
-  做分离/对齐并查看逐行报告表格；engine 模式目前用 job 轮询而不是 SSE。失败报告不会
-  保存，逐词生成仍受 core 的“没有词级时间就报错”约束。见
-  [app/README.md](../../app/README.md)。
+- **app 的计算全部经 engine HTTP，且 engine 仍需外部启动。** 纯手动编辑/打轴不依赖
+  engine；对齐与显式分离用 job 轮询而不是 SSE。失败报告不会保存，逐词生成仍受 core 的
+  “没有词级时间就报错”约束。见 [app/README.md](../../app/README.md)。
 - **app 多轨已能混音，但还没有按歌手拆 stem。** 歌词轨/参考音频轨可增删、排序、改颜色/
   高度、启用/独奏、改 gain，并绑定歌手/语言；还没有专门的多歌手路由。Align 只针对当前
   活动歌词轨。
-- **engine 只有 align 相关 job API。** `separate` / `analyze`、工程持久化与数据库都还
-  没有实现；`only_lines` 已支持。取消会关闭正在分离的 worker，但单次对齐 HTTP 请求仍只能
-  等返回或超时，不能中断远端推理。
-  job 表在内存里，重启或 TTL 过期后旧 job 会丢。见
+- **engine 有 align 与 separate job API，`analyze` 尚未实现。** `only_lines` 与 align 时
+  上传已分离 `vocals` 跳过分离已支持。取消本地受管分离节点会强停进程树；单次对齐请求仍
+  只能等返回或超时。job 表在内存里，重启或 TTL 过期后旧 job 会丢。见
   [engine README](../../packages/karakara-engine/README.md)。
 - **CLI 已收缩为 `align` / `batch` / `doctor` / `version`。** 入口是 `karakara` 或
   `python -m karakara_core.cli`；旧的无子命令调用仍是 `align` 的迁移期别名。

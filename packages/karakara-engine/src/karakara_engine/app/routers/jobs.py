@@ -14,7 +14,11 @@ from karakara_engine.errors import ApiError
 from karakara_engine.jobs.artifacts import ARTIFACT_MEDIA_TYPES
 from karakara_engine.jobs.manager import JobManager
 from karakara_engine.jobs.models import TERMINAL_STATUSES
-from karakara_engine.schemas import AlignResultResponse, JobState
+from karakara_engine.schemas import (
+    AlignResultResponse,
+    JobState,
+    SeparateResultResponse,
+)
 
 router = APIRouter(tags=["jobs"])
 
@@ -108,11 +112,14 @@ def cancel_job(
     return state
 
 
-@router.get("/jobs/{job_id}/result", response_model=AlignResultResponse)
+@router.get(
+    "/jobs/{job_id}/result",
+    response_model=AlignResultResponse | SeparateResultResponse,
+)
 def get_job_result(
     job_id: str,
     manager: Annotated[JobManager, Depends(get_job_manager)],
-) -> AlignResultResponse:
+) -> AlignResultResponse | SeparateResultResponse:
     """成功 job 的 LRC 文本、report 与时长；未完成 409，失败/取消 422。"""
     state = _require_job(manager, job_id)
     if state.status == "queued" or state.status == "running":
@@ -150,6 +157,8 @@ def get_job_result(
             detail=f"job_id={job_id}",
             remediation="查看 engine 日志；这不该发生。",
         )
+    if state.kind == "separate":
+        return SeparateResultResponse.model_validate(payload)
     return AlignResultResponse.model_validate(payload)
 
 
@@ -167,7 +176,7 @@ def get_job_artifact(
             404,
             "artifact_not_found",
             f"artifact 不存在: {name}",
-            detail="可用: lyrics.lrc, report.json（只有成功 job 才有）",
+            detail="可用产物见 job 的 result（align: lyrics.lrc/report.json；separate: 各个音轨文件）",
             remediation="先 GET /v1/jobs/{job_id}/result 确认 job 已成功。",
         )
     return FileResponse(

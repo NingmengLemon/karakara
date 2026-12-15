@@ -27,10 +27,15 @@ from pydantic import ValidationError
 
 from karakara_engine.config import Settings
 from karakara_engine.errors import ApiError
-from karakara_engine.schemas import AlignOptionsModel, TrimLineTailOptions
+from karakara_engine.schemas import (
+    AlignOptionsModel,
+    SeparateOptionsModel,
+    TrimLineTailOptions,
+)
 
 #: options 里允许出现的字段；报错时列给客户端，免得去翻 OpenAPI。
 _OPTION_FIELDS = ", ".join(sorted(AlignOptionsModel.model_fields))
+_SEPARATE_OPTION_FIELDS = ", ".join(sorted(SeparateOptionsModel.model_fields))
 
 
 def parse_align_options(raw: str) -> AlignOptionsModel:
@@ -66,6 +71,60 @@ def parse_align_options(raw: str) -> AlignOptionsModel:
             "options 字段不合法",
             detail=exc.json(include_url=False),
             remediation=f"按 /openapi.json 的 AlignOptionsModel 修正；可用字段: {_OPTION_FIELDS}",
+        ) from exc
+
+
+def parse_separate_options(raw: str) -> SeparateOptionsModel:
+    """解析 ``POST /v1/separate`` 的 ``options`` JSON 字符串。"""
+    try:
+        data: Any = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ApiError(
+            422,
+            "invalid_options",
+            "options 不是合法的 JSON",
+            detail=f"{exc.msg}（line {exc.lineno}, column {exc.colno}）",
+            remediation=f"传一个 JSON 对象，可用字段: {_SEPARATE_OPTION_FIELDS}",
+        ) from exc
+    if not isinstance(data, dict):
+        raise ApiError(
+            422,
+            "invalid_options",
+            "options 必须是 JSON 对象",
+            detail=f"收到 {type(data).__name__}",
+            remediation=f'例如 {{"separator_backend": "demucs"}}；可用字段: {_SEPARATE_OPTION_FIELDS}',
+        )
+    try:
+        return SeparateOptionsModel.model_validate(data)
+    except ValidationError as exc:
+        raise ApiError(
+            422,
+            "invalid_options",
+            "options 字段不合法",
+            detail=exc.json(include_url=False),
+            remediation=f"按 /openapi.json 的 SeparateOptionsModel 修正；可用字段: {_SEPARATE_OPTION_FIELDS}",
+        ) from exc
+
+
+def validate_separate_options(options: SeparateOptionsModel) -> None:
+    """开跑前检查分离后端与模型名。"""
+    if options.separator_backend not in SEPARATOR_BACKENDS:
+        raise ApiError(
+            422,
+            "invalid_options",
+            f"未知的分离后端 {options.separator_backend!r}",
+            detail=f"已登记: {', '.join(sorted(SEPARATOR_BACKENDS))}",
+            remediation="把 separator_backend 改成已登记的后端名。",
+        )
+    try:
+        validate_separator_model(options.separator_model)
+    except InvalidOptions as exc:
+        raise ApiError(
+            422,
+            "invalid_options",
+            str(exc),
+            detail=f"separator_model={options.separator_model!r}",
+            remediation="只传模型文件名；不要传路径、URL 或 hf:// 形式。",
         ) from exc
 
 

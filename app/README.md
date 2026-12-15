@@ -47,9 +47,10 @@ LRC、SRT 和 WebVTT，纯文本进入 TextDraft；LRC 导出走与 CLI 相同�
 - 逐词编辑：选词后 `Split Word`、`Merge Word`、`Delete Word`、`F2` 改词文本；词边界可拖，
   `T`/`Shift+T` 把词起点/终点设到播放头，`±10ms` 平移。
 - 锁定行/词。
-- `Track -> Separate Audio...` 对根音频轨显式跑 Demucs，生成 group 和多条 stem 参考轨；
-  分离产物写到工程目录的 `stems/<源轨 id>/`。子音轨不能再次分离，`Ungroup Audio` 会把
-  group 拆掉、子轨提升为根轨。Align 使用歌词轨绑定的叶子音频轨，不再隐式分离。
+- `Track -> Separate Audio...` 通过 engine 的 `/v1/separate` job 显式分离根音频轨，
+  生成 group 和多条 stem 参考轨；分离产物写到工程目录的 `stems/<源轨 id>/`。子音轨不能
+  再次分离，`Ungroup Audio` 会把 group 拆掉、子轨提升为根轨。Align 使用歌词轨绑定的叶子
+  音频轨作为 vocals，不再隐式分离。
 - `Timing -> Align All...` 和 `Align Selected...`：对当前活动歌词轨使用它绑定的叶子音频轨，
   未绑定时先选择并记住绑定；`Align Selected` 只重对齐当前未锁定行，其余行原样保留。结果进撤销栈，
   锁定行保留，状态栏显示逐行计数摘要。真实 HFA + Demucs 已在
@@ -59,25 +60,26 @@ LRC、SRT 和 WebVTT，纯文本进入 TextDraft；LRC 导出走与 CLI 相同�
 - 保存/载入工程 JSON；导出逐字/行级 LRC，可按目录一次导出所有歌词轨。
 - 自动保存还没有；关闭有未保存改动会提示。
 
-Align 的 Engine URL 留空时走进程内 core；填 `http://127.0.0.1:8790` 时走 karakara-engine。
-两种模式都需要先起对齐服务（默认 hfa）；分离 worker 由 core/engine 按后端自动拉起：
+app 自身的对齐、草稿缺口对齐与显式分离全部经 karakara-engine 的 HTTP job；Engine URL
+留空时连默认本机 `http://127.0.0.1:8790`。engine 需要先启动，对齐服务（默认 hfa）也要先起；
+分离节点由 engine 的计算池按后端拉起：
 
 ```bash
 uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
+uv run karakara-engine
 ```
 
 ## 还没有
 
-- engine 已有可选 HTTP 模式（Engine URL），默认仍进程内调 core；engine 的 separate/analyze
-  还没做，app 用 job 轮询而不是 SSE；取消会停掉对齐请求，但显式分离目前没有取消入口，
-  已发出的对齐 HTTP 请求仍只能等它返回或超时。
+- app 用 job 轮询而不是 SSE；显式分离目前没有取消入口；`/v1/analyze` 与 app 自动拉起
+  engine 还没做（engine 仍需外部启动）。
 - 对齐报告有逐行表格，双击可定位到时间轴；失败时只有错误弹窗，没有把失败报告保存下来。
 - 还没有行/词多选批量编辑、吸附与循环播放；拆行暂不支持已有词级时间的行。
 - 多歌手还没有专门工作流；现在能增删/排序多条歌词轨、绑定歌手/语言/对齐音频、混音多条音频轨和
   加参考音频，但还没有按歌手分离 stem。
 - Demucs 分离已能通过 `Separate Audio...` 生成参考轨；歌词轨绑定和分离后的重新绑定已经可用，
-  TextDraft 粗打、整首/缺口对齐、ghost 预览和手动 Fill 已基础可用；草稿对齐（整首/缺口）目前只走
-  进程内对齐。engine HTTP 模式仍由 engine 内部处理分离/对齐，直接选 stem 的透传还没接。
+  TextDraft 粗打、整首/缺口对齐、ghost 预览和手动 Fill 已基础可用；草稿对齐（整首/缺口）与
+  对齐都经 engine 的 `/v1/align`，直接选 stem 的透传已经接通。
 - 打包、安装器、IME/DPI 回归、崩溃恢复。
 
 ## 结构

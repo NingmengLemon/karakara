@@ -32,6 +32,7 @@ from karakara_engine.jobs.models import (
     AlignJobInput,
     Job,
     JobOutcome,
+    SeparateJobInput,
 )
 from karakara_engine.schemas import JobErrorState, JobProgress, JobState
 
@@ -132,7 +133,7 @@ class JobManager:
         *,
         job_id: str,
         work_dir: Path,
-        payload: AlignJobInput,
+        payload: AlignJobInput | SeparateJobInput,
         kind: str = "align",
         reserved: bool = False,
     ) -> JobState:
@@ -201,9 +202,17 @@ class JobManager:
                 return None
             if job.status in TERMINAL_STATUSES:
                 return self._state_locked(job)
-
-            job.cancel.cancel()
-            if job.status == "queued":
+            was_queued = job.status == "queued"
+        # 订阅者（池的等待者、租约取消）会做自己的加锁与通知；不能占着
+        # manager 锁调用 cancel，否则空出来的 job 线程与等待者会互相等。
+        job.cancel.cancel()
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None
+            if job.status in TERMINAL_STATUSES:
+                return self._state_locked(job)
+            if was_queued and job.status == "queued":
                 self._mark_cancelled_locked(job, "cancelled before start")
             else:
                 job.message = "cancellation requested"
@@ -375,7 +384,7 @@ class JobManager:
                     return
                 job.status = "running"
                 job.stage = "starting"
-                job.message = "starting align job"
+                job.message = f"starting {job.kind} job"
                 job.started_at = self._now()
                 job.revision += 1
 
@@ -408,7 +417,7 @@ class JobManager:
                         return
                     job.status = "succeeded"
                     job.stage = "done"
-                    job.message = "align finished"
+                    job.message = f"{job.kind} finished"
                     job.result = outcome.result
                     job.artifacts = outcome.artifacts
                     job.finished_at = self._now()

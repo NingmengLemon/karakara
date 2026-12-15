@@ -154,3 +154,17 @@ def test_engine_and_app_do_not_import_core_cli() -> None:
     assert not offenders, "engine/app 不应 import core 的 CLI：\n" + "\n".join(
         offenders
     )
+
+
+def test_app_does_not_import_compute_or_adapters() -> None:
+    offenders: list[str] = []
+    for path in _python_files(APP):
+        for name in sorted(set(_imported_names(path))):
+            if name in {
+                "karakara_core.compute",
+                "karakara_core.adapters",
+            } or name.startswith(("karakara_core.compute.", "karakara_core.adapters.")):
+                offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()}: {name}")
+    assert not offenders, "app 必须经 engine HTTP 使用计算资源：\n" + "\n".join(
+        offenders
+    )

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Literal, cast
 
 from karakara_core.backends import (
     ALIGNER_BACKENDS,
@@ -12,8 +11,6 @@ from karakara_core.backends import (
     resolve_aligner_url,
     resolve_granularity,
 )
-from karakara_core.service import AlignOptions
-from karakara_core.trim import TailTrimConfig
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -46,8 +43,8 @@ class AlignSettings:
     existing_byword_policy: str = "realign"
     trim_line_tail: bool = False
 
-    def resolved_aligner_url(self) -> str:
-        return self.aligner_url.strip() or resolve_aligner_url(self.aligner_backend)
+    def resolved_engine_url(self) -> str:
+        return self.engine_url.strip() or "http://127.0.0.1:8790"
 
     def to_request_options(self) -> dict[str, object]:
         return {
@@ -71,22 +68,6 @@ class AlignSettings:
             "refine_collapsed_words": False,
             "trim_line_tail": self.trim_line_tail,
         }
-
-    def to_options(self) -> AlignOptions:
-        return AlignOptions(
-            aligner_language=cast(Any, self.aligner_language),
-            only_lines=self.only_lines,
-            ja_granularity=resolve_granularity(self.aligner_backend, None),
-            offset_ms=self.offset_ms,
-            min_vocal_activity=self.min_vocal_activity,
-            existing_byword_policy=cast(
-                Literal["realign", "preserve"], self.existing_byword_policy
-            ),
-            trim_line_tail=TailTrimConfig() if self.trim_line_tail else None,
-            aligner_backend=self.aligner_backend,
-            separator_backend=self.separator_backend,
-            separator_model=self.separator_model or None,
-        )
 
 
 class AlignDialog(QDialog):

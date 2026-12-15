@@ -404,11 +404,6 @@ class TapWorkspace(QDialog):
         if audio is None or not audio.path or audio.duration_ms <= 0:
             QMessageBox.warning(self, tr("tap.align"), tr("tap.align_no_audio"))
             return
-        if self.main_window.last_align_settings.engine_url.strip():
-            QMessageBox.warning(
-                self, tr("tap.align"), tr("tap.align_engine_unsupported")
-            )
-            return
         if not self.main_window._confirm_non_vocal_alignment(audio):
             return
         if all(line.anchor_ms is None for line in self.draft.lines):

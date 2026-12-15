@@ -9,7 +9,7 @@ CLI 保留为「行级 LRC -> 逐字 LRC」的单文件/批量转换工具。
 > **Kara**oke & [**KARA**KARA](https://moegirl.icu/KARAKARA)。
 
 当前有一个 PySide6 app 骨架：工程、时间轴、波形、播放、手动行级打轴、LRC 导入导出、
-进程内调用 core 做分离/对齐、逐行报告表格、逐词编辑和多轨（歌词轨/参考音频轨、音频启用/独奏、
+经 engine HTTP 做分离/对齐、逐行报告表格、逐词编辑和多轨（歌词轨/参考音频轨、音频启用/独奏、
 轨道高度、每轨 gain 混音）已经可用；多歌手专门工作流和打包还在做。CLI 仍是完整的自动逐字化入口。产品目标、
 三条人工打轴路径与 CLI 范围见 [产品目标](docs/design/2026-12-12-product-goal.md)，结构拆分见
 [engine/app 拆分](docs/design/2026-12-08-engine-app-refactor.md)。
@@ -65,9 +65,9 @@ uv run karakara-app --audio song.flac --lyrics song.lrc
 
 它已经有工程/轨道模型、时间轴、波形、播放、手动行级打轴、撤销/重做、歌词导入
 （LRC/SRT/WebVTT）、LRC 导出、工程 JSON、显式 `Separate Audio...` 分离参考轨、
-`Timing -> Align All...` 的进程内对齐、逐行报告表格，以及可选的 engine HTTP 模式、
-逐词编辑和多轨控制（多条歌词轨、参考音频、混音、音频启用/独奏、轨道高度）。
-多歌手专门工作流还在后面；Align 需要先起对齐服务，Separate 按需拉起分离 worker。
+`Timing -> Align All...` 对齐、逐行报告表格、逐词编辑和多轨控制（多条歌词轨、参考音频、
+混音、音频启用/独奏、轨道高度）。所有计算都经 karakara-engine 的 HTTP job；纯手动路径不
+依赖 engine。多歌手专门工作流还在后面。
 
 ## CLI 常用开关
 
@@ -92,7 +92,7 @@ uv run karakara-app --audio song.flac --lyrics song.lrc
 
 ## 现在到哪了
 
-- **当前有 CLI 和 PySide6 app 骨架。** app 已能手动打行级轴、逐词编辑、导入导出 LRC、进程内调 core 做分离/对齐，并查看逐行报告；engine HTTP 是可选的。
+- **当前有 CLI 和 PySide6 app 骨架。** app 已能手动打行级轴、逐词编辑、导入导出 LRC、经 engine HTTP 做分离/对齐并查看逐行报告；纯手动路径不需要 engine。
 - **默认对齐后端是 HubertFA**（为歌声训练，10ms 帧）。日文实测零长度单元 1.9%、行区间覆盖率
   88.8%；代价是日文路径会丢促音、汉字读音靠猜。
 - **全局偏移默认不动。** 自动估计实测误判偏多（两条能量判据各自都会错、且错在不同的歌上），

@@ -53,6 +53,67 @@ def test_start_align_sends_the_engine_contract(
     assert kwargs["timeout"] == client.timeout
 
 
+def test_start_align_can_send_vocals_without_audio(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = EngineClient("http://engine.test")
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def post(url: str, **kwargs: Any) -> _Response:
+        calls.append((url, kwargs))
+        return _Response({"job_id": "job-1"})
+
+    monkeypatch.setattr(client.session, "post", post)
+    vocals = tmp_path / "vocals.wav"
+    vocals.write_bytes(b"wav")
+
+    result = client.start_align(
+        None,
+        "[00:01.000]hello",
+        {"only_lines": [0]},
+        vocals_path=vocals,
+    )
+
+    assert result == {"job_id": "job-1"}
+    url, kwargs = calls[0]
+    assert url == "http://engine.test/v1/align"
+    assert set(kwargs["files"]) == {"vocals"}
+    assert kwargs["files"]["vocals"][0] == "vocals.wav"
+    assert kwargs["data"]["lyrics"] == "[00:01.000]hello"
+
+
+def test_start_separate_and_artifact_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    client = EngineClient("http://engine.test")
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def post(url: str, **kwargs: Any) -> _Response:
+        calls.append((url, kwargs))
+        return _Response({"job_id": "sep-1"})
+
+    class ArtifactResponse(_Response):
+        content = b"stem-bytes"
+
+    def get(url: str, **kwargs: Any) -> _Response:
+        calls.append((url, kwargs))
+        return ArtifactResponse({})
+
+    monkeypatch.setattr(client.session, "post", post)
+    monkeypatch.setattr(client.session, "get", get)
+    audio = tmp_path / "mix.wav"
+    audio.write_bytes(b"wav")
+
+    response = client.start_separate(audio, {"separator_backend": "demucs"})
+    payload = client.artifact("sep-1", "vocals.wav")
+
+    assert response == {"job_id": "sep-1"}
+    assert payload == b"stem-bytes"
+    assert calls[0][0] == "http://engine.test/v1/separate"
+    assert json.loads(calls[0][1]["data"]["options"]) == {"separator_backend": "demucs"}
+    assert calls[1][0] == "http://engine.test/v1/jobs/sep-1/artifacts/vocals.wav"
+
+
 def test_engine_error_keeps_structured_fields(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

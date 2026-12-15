@@ -35,6 +35,8 @@ uv run python -m karakara_engine
 | `KARAKARA_JOB_TTL_S` | `1800` | 结束后产物保留秒数 |
 | `KARAKARA_ALIGNER_TIMEOUT` | `120` | 对齐 HTTP 请求超时（`<=0` 不超时） |
 | `KARAKARA_SEPARATOR_TIMEOUT` | `900` | 单次分离请求超时（`<=0` 不超时） |
+| `KARAKARA_WORKER_IDLE_TTL_S` | `900` | 空闲节点实例回收秒数（`0` 不回收） |
+| `KARAKARA_SHUTDOWN_GRACE_S` | `15` | 关闭时等待在跑请求完成的秒数 |
 | `KARAKARA_LOG_LEVEL` | `info` | 诊断日志级别 |
 | `KARAKARA_LOG_FILE` | 不落文件 | 额外写一份诊断日志的路径 |
 
@@ -46,12 +48,13 @@ uv run python -m karakara_engine
 | GET | `/v1/version` | 名称、版本、API 版本 |
 | GET | `/v1/engine_manifest` | `engine_manifest.json`：能力、默认值、端口 |
 | GET | `/openapi.json` | FastAPI 生成的 OpenAPI |
-| POST | `/v1/align` | multipart `audio` / `lyrics` / `options`，返回 202 + job 状态 |
+| POST | `/v1/align` | multipart `audio` 或 `vocals`、`lyrics`、`options`，返回 202 + job 状态 |
+| POST | `/v1/separate` | multipart `audio`、`options`，返回 202 + job 状态 |
 | GET | `/v1/jobs/{job_id}` | 状态、阶段、进度、错误 |
 | GET | `/v1/jobs/{job_id}/events` | SSE，每行 `data: <json>` |
 | POST | `/v1/jobs/{job_id}/cancel` | 协作式取消，返回 202 |
-| GET | `/v1/jobs/{job_id}/result` | 成功时返回 `lrc`、`report`、`duration_ms` |
-| GET | `/v1/jobs/{job_id}/artifacts/{name}` | `lyrics.lrc` / `report.json` |
+| GET | `/v1/jobs/{job_id}/result` | align: `lrc`/`report`/`duration_ms`；separate: `stems` |
+| GET | `/v1/jobs/{job_id}/artifacts/{name}` | align: `lyrics.lrc`/`report.json`；separate: 音轨文件 |
 
 `options` 是 `AlignOptionsModel` 的 JSON 字符串，支持 `aligner_backend` /
 `aligner_url` / `aligner_timeout` / `separator_backend` / `separator_model` /
@@ -67,11 +70,11 @@ uv run python -m karakara_engine
 
 ## 当前边界
 
-- 只实现 align job；`separate` / `analyze` 与工程持久化尚未实现。`only_lines` 已支持，
-  只重对齐指定 0-based 行，其余行原样保留。
+- 实现 align 与 separate job；`analyze` 与工程持久化尚未实现。`only_lines` 已支持，
+  只重对齐指定 0-based 行，其余行原样保留。align 上传 `vocals` 时跳过分离。
 - 单次音频上传上限 512MiB，超过返回 `413 audio_too_large`；上传落在 job 的
-  `audio/` 子目录，LRC 落在 job 根目录，避免同名覆盖。
-- 取消会关闭正在分离的 worker（`SubprocessStemSeparator.close`），分离阶段不再等满
-  `separator_timeout`；单次对齐 HTTP 请求仍然只能等它返回或超时，不能中断远端推理。
+  `audio/`（align 的 `vocals` 在 `vocals/`）子目录，LRC 落在 job 根目录。
+- 计算池按端点规格复用节点实例；取消本地受管分离节点会强停进程树，单次对齐 HTTP 请求
+  仍然只能等它返回或超时，不能中断远端推理。
 - job 表在内存里，重启后旧 job 丢失；产物按 TTL 清理，app 需要自己保存结果。
-- 默认并发 1；模型与 worker 拉起方式沿用 core 的登记表（`karakara_core/backends.py`）。
+- 默认并发 1；节点实例按规格默认常驻 1 个。

@@ -5,16 +5,22 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from karakara_core.adapters import HttpAligner
 from karakara_core.cancel import Cancellation
-from karakara_core.errors import Cancelled, NoWordTimingError
 from karakara_core.reports import ProgressEvent
-from karakara_core.service import KaraokeService
+from karakara_core.utils.lrc import SERIALIZE
 from lemony_lrc_parser import Lyrics
 from PySide6.QtCore import QObject, Signal, Slot
 
 from karakara_app.align_dialog import AlignSettings
 from karakara_app.align_worker import AlignFailure
+from karakara_app.engine_client import (
+    EngineClient,
+    EngineJobCancelled,
+    EngineJobError,
+    align_result_from_payload,
+    report_from_dict,
+    wait_for_job,
+)
 from karakara_app.lrc import draft_lines_to_alignment_lyrics
 from karakara_app.model import DraftLine
 
@@ -59,24 +65,21 @@ class DraftGapWorker(QObject):
 
     @Slot()
     def run(self) -> None:
-        aligner: HttpAligner | None = None
+        client: EngineClient | None = None
         try:
-            aligner = HttpAligner(
-                base_url=self.settings.resolved_aligner_url(),
-                timeout=120.0,
-            )
-            service = KaraokeService(aligner=aligner, separator=None)
+            client = EngineClient(self.settings.resolved_engine_url())
             options = replace(
                 self.settings,
                 only_lines=None,
                 trim_line_tail=False,
                 offset_ms=0.0,
-            ).to_options()
+            )
             results: list[DraftGapAligned] = []
             total = len(self.specs)
             for index, spec in enumerate(self.specs):
                 if self.cancel.is_cancelled():
-                    raise Cancelled("draft gap alignment cancelled")
+                    self.cancelled.emit("draft gap alignment cancelled")
+                    return
                 raw_left = max(0.0, spec.left_ms - self.offset_ms)
                 raw_right = max(0.0, spec.right_ms - self.offset_ms)
                 if raw_right <= raw_left:
@@ -86,32 +89,42 @@ class DraftGapWorker(QObject):
                     start_ms=raw_left,
                     end_ms=raw_right,
                 )
-                result = service.align(
-                    self.audio_path,
-                    lyrics,
-                    options=options,
-                    progress=lambda event, index=index: self._emit_gap_progress(
-                        index, total, event
-                    ),
-                    cancel=self.cancel,
-                    vocals=self.audio_path,
+                job = client.start_align(
+                    None,
+                    lyrics.dumps(options=SERIALIZE),
+                    options.to_request_options(),
+                    vocals_path=self.audio_path,
                 )
+                payload = wait_for_job(
+                    client,
+                    str(job["job_id"]),
+                    cancel=self.cancel,
+                    on_state=lambda state, index=index: self._emit_gap_state(
+                        index, total, state
+                    ),
+                )
+                result = align_result_from_payload(payload)
                 results.append(DraftGapAligned(spec, result.lyrics))
                 self._emit_gap_progress(index + 1, total, None)
             self.finished.emit(results)
-        except Cancelled as exc:
+        except EngineJobCancelled as exc:
             self.cancelled.emit(str(exc))
-        except NoWordTimingError as exc:
-            self.failed.emit(
-                AlignFailure(f"没有产出任何词级时间：{exc}", report=exc.report)
+        except EngineJobError as exc:
+            report = (
+                report_from_dict(exc.report) if isinstance(exc.report, dict) else None
             )
+            self.failed.emit(AlignFailure(str(exc), detail=exc.detail, report=report))
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(
                 AlignFailure(f"{type(exc).__name__}: {exc}", detail=type(exc).__name__)
             )
         finally:
-            if aligner is not None:
-                aligner.close()
+            if client is not None:
+                client.close()
+
+    def _emit_gap_state(self, index: int, total: int, state: dict) -> None:
+        message = str(state.get("message") or "")
+        self._emit_gap_progress(index, total, ProgressEvent("draft-gap", 0, 0, message))
 
     def _emit_gap_progress(
         self, current: int, total: int, event: ProgressEvent | None

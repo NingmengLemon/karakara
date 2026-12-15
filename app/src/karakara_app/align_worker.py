@@ -1,16 +1,12 @@
-"""在后台线程里跑对齐：默认进程内 core，也可以走 karakara-engine。"""
+"""在后台线程里跑对齐：计算全部经 karakara-engine 的 HTTP job。"""
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from karakara_core.adapters import HttpAligner
 from karakara_core.cancel import Cancellation
-from karakara_core.errors import Cancelled, NoWordTimingError
 from karakara_core.reports import ProgressEvent, RunReport
-from karakara_core.service import KaraokeService
 from karakara_core.utils.lrc import SERIALIZE
 from lemony_lrc_parser import Lyrics
 from PySide6.QtCore import QObject, Signal, Slot
@@ -18,8 +14,11 @@ from PySide6.QtCore import QObject, Signal, Slot
 from karakara_app.align_dialog import AlignSettings
 from karakara_app.engine_client import (
     EngineClient,
+    EngineJobCancelled,
+    EngineJobError,
     align_result_from_payload,
     report_from_dict,
+    wait_for_job,
 )
 
 
@@ -56,99 +55,37 @@ class AlignWorker(QObject):
 
     @Slot()
     def run(self) -> None:
-        if self.settings.engine_url.strip():
-            self._run_engine()
-        else:
-            self._run_in_process()
-
-    def _run_in_process(self) -> None:
-        aligner: HttpAligner | None = None
-        try:
-            aligner = HttpAligner(
-                base_url=self.settings.resolved_aligner_url(),
-                timeout=120.0,
-            )
-            service = KaraokeService(aligner=aligner, separator=None)
-            result = service.align(
-                self.audio_path,
-                self.lyrics,
-                options=self.settings.to_options(),
-                progress=self.progress.emit,
-                cancel=self.cancel,
-                vocals=self.audio_path,
-            )
-            self.finished.emit(result)
-        except Cancelled as exc:
-            self.cancelled.emit(str(exc))
-        except NoWordTimingError as exc:
-            self.failed.emit(
-                AlignFailure(f"没有产出任何词级时间：{exc}", report=exc.report)
-            )
-        except Exception as exc:  # noqa: BLE001
-            self.failed.emit(
-                AlignFailure(f"{type(exc).__name__}: {exc}", detail=type(exc).__name__)
-            )
-        finally:
-            if aligner is not None:
-                aligner.close()
-
-    def _run_engine(self) -> None:
         client: EngineClient | None = None
         try:
-            client = EngineClient(self.settings.engine_url)
+            client = EngineClient(self.settings.resolved_engine_url())
             job = client.start_align(
-                self.audio_path,
+                None,
                 self.lyrics.dumps(options=SERIALIZE),
                 self.settings.to_request_options(),
+                vocals_path=self.audio_path,
             )
-            job_id = str(job["job_id"])
-            deadline = time.monotonic() + 3_600
-            cancelling = False
-            while time.monotonic() < deadline:
-                if self.cancel.is_cancelled() and not cancelling:
-                    cancelling = True
-                    try:
-                        client.cancel(job_id)
-                    except Exception:  # noqa: BLE001
-                        pass
-                state = client.job(job_id)
-                self._emit_state(state)
-                status = state.get("status")
-                if status == "succeeded":
-                    payload = client.result(job_id)
-                    self.finished.emit(align_result_from_payload(payload))
-                    return
-                if status == "failed":
-                    error = state.get("error") or {}
-                    message = (
-                        error.get("message") if isinstance(error, dict) else str(error)
-                    )
-                    detail = error.get("detail") if isinstance(error, dict) else None
-                    report_payload = (
-                        error.get("report") if isinstance(error, dict) else None
-                    )
-                    report = (
-                        report_from_dict(report_payload)
-                        if isinstance(report_payload, dict)
-                        else None
-                    )
-                    self.failed.emit(
-                        AlignFailure(
-                            str(message or "engine job failed"),
-                            detail=str(detail) if detail is not None else None,
-                            report=report,
-                        )
-                    )
-                    return
-                if status == "cancelled":
-                    self.cancelled.emit("engine job cancelled")
-                    return
-                time.sleep(0.5)
-            try:
-                client.cancel(job_id)
-            except Exception:  # noqa: BLE001
-                pass
-            self.failed.emit(AlignFailure("engine job timed out"))
+            payload = wait_for_job(
+                client,
+                str(job["job_id"]),
+                cancel=self.cancel,
+                on_state=self._emit_state,
+            )
+            self.finished.emit(align_result_from_payload(payload))
+        except EngineJobCancelled as exc:
+            self.cancelled.emit(str(exc))
+        except EngineJobError as exc:
+            report = (
+                report_from_dict(exc.report) if isinstance(exc.report, dict) else None
+            )
+            self.failed.emit(
+                AlignFailure(
+                    f"没有产出任何词级时间：{exc}"
+                    if exc.report is not None and exc.code == "no_word_timing"
+                    else str(exc),
+                    detail=exc.detail,
+                    report=report,
+                )
+            )
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(
                 AlignFailure(f"{type(exc).__name__}: {exc}", detail=type(exc).__name__)

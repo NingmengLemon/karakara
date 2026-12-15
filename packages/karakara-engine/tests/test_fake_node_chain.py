@@ -96,7 +96,7 @@ def _wait_terminal(
 
 
 def test_engine_align_through_fake_http_node(tmp_path: Path) -> None:
-    with _running_node() as (_, handshake):
+    with _running_node("--backend", "hfa") as (_, handshake):
         settings = Settings(
             temp_dir=tmp_path / "engine",
             aligner_url=f"http://127.0.0.1:{handshake['port']}",
@@ -121,3 +121,58 @@ def test_engine_align_through_fake_http_node(tmp_path: Path) -> None:
             result = client.get(f"/v1/jobs/{job['job_id']}/result")
             assert result.status_code == 200, result.text
             assert "hello world" in result.json()["lrc"]
+
+
+def test_engine_align_accepts_vocals_and_skips_separation(tmp_path: Path) -> None:
+    with _running_node("--backend", "hfa") as (_, handshake):
+        settings = Settings(
+            temp_dir=tmp_path / "engine",
+            aligner_url=f"http://127.0.0.1:{handshake['port']}",
+            aligner_timeout_s=10.0,
+            # 如果错误地尝试分离，这个命令会直接失败。
+            separator_cmd=(sys.executable, "-c", "raise SystemExit(3)"),
+            max_active_jobs=4,
+        )
+        app = create_app(settings=settings)
+        with TestClient(app, raise_server_exceptions=False) as client:
+            response = client.post(
+                "/v1/align",
+                data={
+                    "lyrics": "[00:00.00]hello world\n",
+                    "options": json.dumps({"min_vocal_activity": 0}),
+                },
+                files={
+                    "vocals": ("vocals.wav", _wav_bytes(), "audio/wav"),
+                },
+            )
+            assert response.status_code == 202, response.text
+            job = _wait_terminal(client, response.json()["job_id"])
+            assert job["status"] == "succeeded", job
+
+
+def test_engine_separate_job_produces_downloadable_stem(tmp_path: Path) -> None:
+    settings = Settings(
+        temp_dir=tmp_path / "engine",
+        separator_cmd=(sys.executable, str(FAKE_SEPARATOR)),
+        separator_timeout_s=30.0,
+        max_active_jobs=4,
+    )
+    app = create_app(settings=settings)
+    audio = _wav_bytes()
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post(
+            "/v1/separate",
+            data={"options": json.dumps({"separator_backend": "demucs"})},
+            files={"audio": ("song.wav", audio, "audio/wav")},
+        )
+        assert response.status_code == 202, response.text
+        job_id = response.json()["job_id"]
+        job = _wait_terminal(client, job_id)
+        assert job["status"] == "succeeded", job
+        result = client.get(f"/v1/jobs/{job_id}/result")
+        assert result.status_code == 200, result.text
+        stems = result.json()["stems"]
+        assert "vocals" in stems
+        artifact = client.get(f"/v1/jobs/{job_id}/artifacts/{stems['vocals']}")
+        assert artifact.status_code == 200
+        assert artifact.content == audio

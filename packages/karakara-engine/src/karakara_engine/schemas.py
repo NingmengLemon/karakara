@@ -95,6 +95,16 @@ class AlignOptionsModel(BaseModel):
     trim_line_tail: bool | TrimLineTailOptions | None = None
 
 
+class SeparateOptionsModel(BaseModel):
+    """``POST /v1/separate`` 的 ``options`` 字段。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    separator_backend: str = "demucs"
+    separator_model: str | None = None
+    separator_device: str | None = None
+
+
 class JobProgress(BaseModel):
     """job 当前阶段的进度计数。"""
 
@@ -142,6 +152,14 @@ class AlignResultResponse(BaseModel):
     lrc: str
     report: dict[str, Any]
     duration_ms: float
+
+
+class SeparateResultResponse(BaseModel):
+    """``GET /v1/jobs/{job_id}/result`` 对 separate job 的成功响应。"""
+
+    job_id: str
+    status: Literal["succeeded"] = "succeeded"
+    stems: dict[str, str]
 
 
 class ErrorResponse(BaseModel):

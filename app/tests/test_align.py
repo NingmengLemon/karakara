@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from collections.abc import Callable
 from pathlib import Path
 
 import karakara_app.align_worker as align_worker
@@ -16,7 +15,6 @@ from karakara_app.model import (
     new_id,
 )
 from karakara_app.report_dialog import ReportDialog
-from karakara_core.errors import NoWordTimingError
 from karakara_core.reports import LineReport, ProgressEvent, RunCounts, RunReport
 from karakara_core.service import AlignResult
 from lemony_lrc_parser import BasicLyricLine, Lyrics, LyricToken
@@ -83,54 +81,22 @@ def test_replace_lines_command_undo() -> None:
     assert project.lyric_tracks[0].lines[0].text == "old"
 
 
-class _FakeAligner:
-    def close(self) -> None:
-        pass
-
-
-class _FakeService:
-    last_separator: object = "unset"
-    last_vocals: object = "unset"
-
-    def __init__(self, *, aligner, separator=None) -> None:  # noqa: ANN001
-        del aligner
-        type(self).last_separator = separator
-
-    def align(
-        self,
-        audio: object,
-        lyrics: Lyrics,
-        *,
-        options: object,
-        progress: Callable[[ProgressEvent], None],
-        cancel: object,
-        vocals: object = None,
-    ) -> AlignResult:
-        type(self).last_vocals = vocals
-        del audio, options, cancel
-        progress(ProgressEvent("aligning", 1, 1, "done", 0, "hello"))
-        report = RunReport(
-            counts=RunCounts(total_lines=1, alignable=1, attempted=1, aligned=1),
-            lines=(
-                LineReport(
-                    index=0,
-                    text="hello",
-                    status="aligned",
-                    start_ms=1_000,
-                    end_ms=2_000,
-                    units=1,
-                ),
-            ),
-        )
-        return AlignResult(lyrics=lyrics, report=report)
-
-
 class _FakeEngineClient:
+    last_vocals_path: Path | None = None
+
     def __init__(self, base_url: str) -> None:
         self.base_url = base_url
 
-    def start_align(self, audio, lyrics, options) -> dict[str, object]:  # noqa: ANN001
+    def start_align(
+        self,
+        audio: Path | None,
+        lyrics: str,
+        options: dict[str, object],
+        *,
+        vocals_path: Path | None = None,
+    ) -> dict[str, object]:
         del audio, lyrics, options
+        type(self).last_vocals_path = vocals_path
         return {"job_id": "job-1"}
 
     def job(self, job_id: str) -> dict:
@@ -188,6 +154,7 @@ def test_align_worker_engine_result(monkeypatch) -> None:  # noqa: ANN001
     assert len(results) == 1
     assert results[0].report.counts.aligned == 1
     assert progress
+    assert _FakeEngineClient.last_vocals_path == Path("unused.flac")
 
 
 def test_engine_payload_parses_into_align_result() -> None:
@@ -219,18 +186,30 @@ def test_engine_payload_parses_into_align_result() -> None:
     assert result.report.counts.aligned == 1
 
 
-def test_align_worker_keeps_no_word_timing_report(monkeypatch) -> None:  # noqa: ANN001
-    report = RunReport(
-        counts=RunCounts(total_lines=1, alignable=1, attempted=1, failed=1)
-    )
+def test_align_worker_keeps_failed_job_report(monkeypatch) -> None:  # noqa: ANN001
+    class FailingClient(_FakeEngineClient):
+        def job(self, job_id: str) -> dict:
+            del job_id
+            return {
+                "status": "failed",
+                "stage": "failed",
+                "error": {
+                    "code": "no_word_timing",
+                    "message": "no words",
+                    "detail": "none",
+                    "report": {
+                        "counts": {
+                            "total_lines": 1,
+                            "alignable": 1,
+                            "attempted": 1,
+                            "failed": 1,
+                        },
+                        "lines": [],
+                    },
+                },
+            }
 
-    def fail(self: object, *args: object, **kwargs: object) -> None:
-        del self, args, kwargs
-        raise NoWordTimingError("no words", report=report)
-
-    monkeypatch.setattr(_FakeService, "align", fail)
-    monkeypatch.setattr(align_worker, "HttpAligner", lambda **kwargs: _FakeAligner())
-    monkeypatch.setattr(align_worker, "KaraokeService", _FakeService)
+    monkeypatch.setattr(align_worker, "EngineClient", FailingClient)
     failures: list[AlignFailure] = []
     worker = align_worker.AlignWorker(
         Path("unused.flac"), _core_lyrics(), AlignSettings()
@@ -240,25 +219,9 @@ def test_align_worker_keeps_no_word_timing_report(monkeypatch) -> None:  # noqa:
     worker.run()
 
     assert len(failures) == 1
-    assert failures[0].report is report
-
-
-def test_align_worker_emits_result(monkeypatch) -> None:  # noqa: ANN001
-    monkeypatch.setattr(align_worker, "HttpAligner", lambda **kwargs: _FakeAligner())
-    monkeypatch.setattr(align_worker, "KaraokeService", _FakeService)
-    results: list[AlignResult] = []
-    failures: list[str] = []
-    worker = align_worker.AlignWorker(
-        Path("unused.flac"), _core_lyrics(), AlignSettings()
-    )
-    worker.finished.connect(results.append)
-    worker.failed.connect(failures.append)
-    worker.run()
-    assert not failures
-    assert len(results) == 1
-    assert results[0].report.counts.aligned == 1
-    assert _FakeService.last_separator is None
-    assert _FakeService.last_vocals == Path("unused.flac")
+    assert failures[0].report is not None
+    assert failures[0].report.counts.failed == 1
+    assert "没有产出任何词级时间" in failures[0].message
 
 
 def test_report_dialog_lists_lines(qapp) -> None:  # noqa: ANN001
@@ -284,7 +247,7 @@ def test_report_dialog_lists_lines(qapp) -> None:  # noqa: ANN001
     dialog.close()
 
 
-def test_align_settings_maps_to_core_options() -> None:
+def test_align_settings_maps_to_request_options() -> None:
     settings = AlignSettings(
         aligner_backend="hfa",
         aligner_language="ja",
@@ -292,17 +255,17 @@ def test_align_settings_maps_to_core_options() -> None:
         offset_ms=120,
         trim_line_tail=True,
     )
-    options = settings.to_options()
-    assert options.aligner_language == "ja"
-    assert options.ja_granularity == "char"
-    assert options.offset_ms == 120
-    assert options.trim_line_tail is not None
-    assert options.aligner_backend == "hfa"
-    assert options.separator_backend == "demucs"
     request = settings.to_request_options()
+    assert request["aligner_backend"] == "hfa"
+    assert request["language"] == "ja"
+    assert request["ja_granularity"] == "char"
+    assert request["offset_ms"] == 120
+    assert request["trim_line_tail"] is True
+    assert request["separator_backend"] == "demucs"
     assert request["aligner_url"] is None
     assert request["aligner_timeout"] is None
     assert request["only_lines"] is None
+    assert settings.resolved_engine_url() == "http://127.0.0.1:8790"
 
 
 def test_align_dialog_restores_previous_settings(qapp: object) -> None:
@@ -332,7 +295,6 @@ def test_align_dialog_restores_previous_settings(qapp: object) -> None:
 
 def test_align_settings_limits_lines() -> None:
     settings = AlignSettings(only_lines=(1, 3))
-    assert settings.to_options().only_lines == (1, 3)
     assert settings.to_request_options()["only_lines"] == [1, 3]
 
 

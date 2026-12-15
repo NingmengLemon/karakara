@@ -1,39 +1,59 @@
 from __future__ import annotations
 
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any
 
 import pytest
 from karakara_app.align_dialog import AlignSettings
 from karakara_app.draft_gap_worker import DraftGapSpec, DraftGapWorker
 from karakara_app.model import DraftLine
+from lemony_lrc_parser import loads
 
 
-def test_gap_worker_uses_raw_audio_ranges(
+def test_gap_worker_aligns_each_gap_through_engine(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     calls: list[tuple[float, float, str]] = []
 
-    class FakeAligner:
-        def __init__(self, **_kwargs: object) -> None:
-            pass
+    class FakeEngineClient:
+        def __init__(self, base_url: str) -> None:
+            self.base_url = base_url
+            self.last_lyrics = ""
+            self.vocals_path: Path | None = None
+            self._jobs = 0
+
+        def start_align(
+            self,
+            audio: Path | None,
+            lyrics: str,
+            options: dict[str, object],
+            *,
+            vocals_path: Path | None = None,
+        ) -> dict[str, object]:
+            del audio, options
+            assert vocals_path == tmp_path / "audio.wav"
+            self.last_lyrics = lyrics
+            self.vocals_path = vocals_path
+            self._jobs += 1
+            parsed = loads(lyrics)
+            for line in parsed:
+                calls.append((line.start, line.end or 0.0, line.text))
+            return {"job_id": f"job-{self._jobs}"}
+
+        def job(self, job_id: str) -> dict:
+            del job_id
+            return {"status": "succeeded"}
+
+        def result(self, job_id: str) -> dict:
+            del job_id
+            return {"lrc": self.last_lyrics, "report": {}, "duration_ms": 0.0}
+
+        def cancel(self, job_id: str) -> None:
+            del job_id
 
         def close(self) -> None:
             pass
 
-    class FakeService:
-        def __init__(self, *, aligner: object, separator: object = None) -> None:
-            pass
-
-        def align(self, audio: Path, lyrics: Any, **kwargs: Any) -> SimpleNamespace:
-            assert kwargs["vocals"] == audio
-            line = next(iter(lyrics))
-            calls.append((line.start, line.end, line.text))
-            return SimpleNamespace(lyrics=lyrics)
-
-    monkeypatch.setattr("karakara_app.draft_gap_worker.HttpAligner", FakeAligner)
-    monkeypatch.setattr("karakara_app.draft_gap_worker.KaraokeService", FakeService)
+    monkeypatch.setattr("karakara_app.draft_gap_worker.EngineClient", FakeEngineClient)
     results: list[object] = []
     worker = DraftGapWorker(
         tmp_path / "audio.wav",
@@ -59,7 +79,7 @@ def test_gap_worker_uses_raw_audio_ranges(
     worker.run()
 
     assert calls == [
-        (500, 1_500, "first"),
-        (1_500, 2_500, "second"),
+        (500.0, 1_500.0, "first"),
+        (1_500.0, 2_500.0, "second"),
     ]
     assert len(results) == 1

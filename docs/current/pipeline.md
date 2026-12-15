@@ -142,7 +142,7 @@ CLI 只做参数解析与装配，流水线逻辑在 core，批处理发现与�
 | `karakara_core/utils/` | 音频 IO、LRC 读写、语言判定、元数据过滤 |
 | `karakara_runtime/` | 核心与 worker 共用的底座（独立发行版，只有标准库）：仓库定位、日志配置、节点协议数据，见 [logging.md](logging.md) 与 [environments.md](environments.md) |
 | `karakara_engine/` | 无状态 HTTP 后端（workspace 成员，`packages/karakara-engine`，默认 `127.0.0.1:8790`）：`/v1/align` job、状态/SSE、取消、`lyrics.lrc` 与 `report.json` artifact；不持有工程，见 [engine README](../../packages/karakara-engine/README.md) |
-| `karakara_app/` | app（产品本体，workspace 成员）：工程/撤销、LRC 导入导出、两层音频树与显式分离、歌词轨绑定、时间轴（标尺播放头、波形、行/词块）、TextDraft 与 Tap Workspace、逐行报告；对齐默认走进程内 `KaraokeService`，可切 engine HTTP。轨道头音频轨是 `E`/`S`，歌词轨是 `H`/`S`；入口 `uv run karakara-app`，见 [app/README.md](../../app/README.md) |
+| `karakara_app/` | app（产品本体，workspace 成员）：工程/撤销、LRC 导入导出、两层音频树与显式分离、歌词轨绑定、时间轴（标尺播放头、波形、行/词块）、TextDraft 与 Tap Workspace、逐行报告；计算全部经 engine HTTP，纯手动路径不依赖 engine。轨道头音频轨是 `E`/`S`，歌词轨是 `H`/`S`；入口 `uv run karakara-app`，见 [app/README.md](../../app/README.md) |
 | `workers/*/` | 重依赖的 worker 与服务：**独立 uv project**（各自 lock 与 `.venv`），通过路径依赖共用 `karakara-runtime`；启动命令由 `karakara_core/backends.py` 的登记表给出 |
 | `scripts/check_all.py` | 一次跑完所有环境的闸门（ruff + 根环境 ty/pytest + 三个 worker 各自的 ty 与 pytest）；worker project 按目录扫描 |
 | `third_party/` | 上游代码的 git submodule（HubertFA；权重在 gitignored 的 `models/`） |

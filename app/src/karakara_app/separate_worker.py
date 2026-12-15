@@ -1,13 +1,12 @@
-"""在后台 QThread 中执行显式 stem 分离。"""
+"""在后台 QThread 中通过 engine 的 ``/v1/separate`` job 执行显式分离。"""
 
 from __future__ import annotations
 
 from pathlib import Path
 
-from karakara_core.adapters import SubprocessStemSeparator
-from karakara_core.backends import build_separator
 from PySide6.QtCore import QObject, Signal, Slot
 
+from karakara_app.engine_client import EngineClient, wait_for_job
 from karakara_app.separate_dialog import SeparateSettings
 
 
@@ -28,17 +27,33 @@ class SeparateWorker(QObject):
 
     @Slot()
     def run(self) -> None:
-        separator: SubprocessStemSeparator | None = None
+        client: EngineClient | None = None
         try:
-            separator = build_separator(
-                self.settings.backend,
-                model=self.settings.model or None,
-                request_timeout=900.0,
+            client = EngineClient(self.settings.resolved_engine_url())
+            job = client.start_separate(
+                self.audio_path,
+                {
+                    "separator_backend": self.settings.backend,
+                    "separator_model": self.settings.model or None,
+                },
             )
-            stems = separator.separate(self.audio_path, self.dest_dir)
-            self.finished.emit(stems)
+            job_id = str(job["job_id"])
+            payload = wait_for_job(client, job_id)
+            stems = payload.get("stems")
+            if not isinstance(stems, dict) or not stems:
+                raise RuntimeError("engine separate 结果没有返回 stems")
+            self.dest_dir.mkdir(parents=True, exist_ok=True)
+            saved: dict[str, Path] = {}
+            for name, artifact_name in stems.items():
+                filename = Path(str(artifact_name)).name
+                if not filename:
+                    raise RuntimeError(f"分离音轨 {name!r} 缺少文件名")
+                target = self.dest_dir / filename
+                target.write_bytes(client.artifact(job_id, str(artifact_name)))
+                saved[str(name)] = target
+            self.finished.emit(saved)
         except Exception as exc:  # noqa: BLE001
             self.failed.emit(f"{type(exc).__name__}: {exc}")
         finally:
-            if separator is not None:
-                separator.close()
+            if client is not None:
+                client.close()

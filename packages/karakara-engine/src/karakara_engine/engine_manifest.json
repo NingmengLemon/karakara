@@ -5,6 +5,7 @@
   "port": 8790,
   "capabilities": [
     "align",
+    "separate",
     "jobs",
     "sse",
     "cancel",

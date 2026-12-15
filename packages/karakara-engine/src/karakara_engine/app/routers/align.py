@@ -60,11 +60,19 @@ def safe_upload_filename(filename: str | None) -> str:
     return f"{stem}{suffix}"
 
 
-async def _save_upload(audio: UploadFile, work_dir: Path) -> Path:
+async def _save_upload(
+    audio: UploadFile,
+    work_dir: Path,
+    *,
+    subdir: str = "audio",
+    filename: str | None = None,
+) -> Path:
     """把上传流式写到 job 临时目录，返回落盘路径。"""
-    audio_dir = work_dir / "audio"
+    audio_dir = work_dir / subdir
     audio_dir.mkdir(parents=True, exist_ok=True)
-    destination = audio_dir / safe_upload_filename(audio.filename)
+    destination = audio_dir / (
+        filename if filename is not None else safe_upload_filename(audio.filename)
+    )
     total = 0
     with destination.open("wb") as sink:
         while chunk := await audio.read(_UPLOAD_CHUNK_BYTES):
@@ -120,11 +128,14 @@ def _parse_lyrics(lyrics: str, work_dir: Path) -> Lyrics:
     response_model=JobState,
 )
 async def submit_align(
-    audio: Annotated[UploadFile, File(description="源音频文件")],
     lyrics: Annotated[str, Form(description="完整行级 LRC 文本")],
     manager: Annotated[JobManager, Depends(get_job_manager)],
     settings: Annotated[Settings, Depends(get_settings)],
     request: Request,
+    audio: Annotated[UploadFile | None, File(description="源音频文件")] = None,
+    vocals: Annotated[
+        UploadFile | None, File(description="已分离的人声轨；给出时跳过分离")
+    ] = None,
     options: Annotated[str, Form(description="AlignOptionsModel 的 JSON")] = "{}",
 ) -> JobState:
     """提交一次对齐 job；返回 202 与 queued 状态，不阻塞到完成。"""
@@ -153,12 +164,30 @@ async def submit_align(
         raise
     submitted = False
     try:
-        audio_path = await _save_upload(audio, work_dir)
+        if audio is None and vocals is None:
+            raise ApiError(
+                422,
+                "invalid_audio",
+                "audio 与 vocals 至少要传一个",
+                remediation="传音频文件 audio，或已分离的 vocals。",
+            )
+        audio_path = await _save_upload(audio, work_dir) if audio is not None else None
+        vocals_path = (
+            None
+            if vocals is None
+            else await _save_upload(
+                vocals, work_dir, subdir="vocals", filename="vocals.wav"
+            )
+        )
+        if audio_path is None:
+            assert vocals_path is not None
+            audio_path = vocals_path
         parsed_lyrics = _parse_lyrics(lyrics, work_dir)
         payload = AlignJobInput(
             audio_path=audio_path,
             lyrics=parsed_lyrics,
             options=options_model,
+            vocals_path=vocals_path,
         )
         try:
             state = manager.submit(

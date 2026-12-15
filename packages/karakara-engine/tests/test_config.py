@@ -18,6 +18,8 @@ _ENV_NAMES = (
     "KARAKARA_MAX_ACTIVE_JOBS",
     "KARAKARA_ALIGNER_TIMEOUT",
     "KARAKARA_SEPARATOR_TIMEOUT",
+    "KARAKARA_WORKER_IDLE_TTL_S",
+    "KARAKARA_SHUTDOWN_GRACE_S",
     "KARAKARA_LOG_LEVEL",
     "KARAKARA_LOG_FILE",
 )
@@ -39,6 +41,8 @@ def test_defaults() -> None:
     assert settings.max_active_jobs == 16
     assert settings.aligner_timeout_s == 120.0
     assert settings.separator_timeout_s == 900.0
+    assert settings.worker_idle_ttl_s == 900.0
+    assert settings.shutdown_grace_s == 15.0
     assert settings.aligner_url is None
     assert settings.log_file is None
     assert settings.allowed_aligner_hosts() == {
@@ -81,6 +85,8 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("KARAKARA_MAX_ACTIVE_JOBS", "4")
     monkeypatch.setenv("KARAKARA_ALIGNER_TIMEOUT", "0")
     monkeypatch.setenv("KARAKARA_SEPARATOR_TIMEOUT", "300")
+    monkeypatch.setenv("KARAKARA_WORKER_IDLE_TTL_S", "42")
+    monkeypatch.setenv("KARAKARA_SHUTDOWN_GRACE_S", "7")
     monkeypatch.setenv("KARAKARA_LOG_LEVEL", "debug")
     monkeypatch.setenv("KARAKARA_LOG_FILE", str(tmp_path / "engine.log"))
 
@@ -95,6 +101,8 @@ def test_env_overrides(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert settings.max_active_jobs == 4
     assert settings.aligner_timeout_s == 0.0
     assert settings.separator_timeout_s == 300.0
+    assert settings.worker_idle_ttl_s == 42.0
+    assert settings.shutdown_grace_s == 7.0
     assert settings.log_level == "debug"
     assert settings.log_file == str(tmp_path / "engine.log")
     assert settings.resolved_temp_dir() == tmp_path

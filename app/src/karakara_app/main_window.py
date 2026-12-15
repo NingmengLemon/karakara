@@ -1013,7 +1013,10 @@ class MainWindow(QMainWindow):
         dialog = SeparateDialog(self, self._last_separate_settings)
         if not dialog.exec():
             return
-        settings = dialog.settings()
+        settings = replace(
+            dialog.settings(),
+            engine_url=self._last_align_settings.resolved_engine_url(),
+        )
         self._last_separate_settings = settings
         source = self._audio_file_path(track.path)
         if not source.is_file():

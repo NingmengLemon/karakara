@@ -22,6 +22,10 @@ from karakara_app.i18n import tr
 class SeparateSettings:
     backend: str = DEFAULT_SEPARATOR_BACKEND
     model: str = ""
+    engine_url: str = ""
+
+    def resolved_engine_url(self) -> str:
+        return self.engine_url.strip() or "http://127.0.0.1:8790"
 
 
 class SeparateDialog(QDialog):

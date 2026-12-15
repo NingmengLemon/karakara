@@ -23,14 +23,16 @@ DEFAULT_JOB_TTL_S = 1800.0
 DEFAULT_MAX_ACTIVE_JOBS = 16
 DEFAULT_ALIGNER_TIMEOUT_S = 120.0
 DEFAULT_SEPARATOR_TIMEOUT_S = 900.0
+DEFAULT_WORKER_IDLE_TTL_S = 900.0
+DEFAULT_SHUTDOWN_GRACE_S = 15.0
 DEFAULT_LOG_LEVEL = "info"
 
 #: 单个音频文件的上传上限；超过时 endpoint 返回 413。
 MAX_UPLOAD_BYTES = 512 * 1024 * 1024
 #: HTTP 请求体的总上限，给 multipart 边界与 lyrics/options 字段留出余量。
 MAX_REQUEST_BODY_BYTES = MAX_UPLOAD_BYTES + 8 * 1024 * 1024
-#: `/v1/align` 只接受一个文件（audio）与两个文本字段（lyrics/options）。
-MAX_FORM_FILES = 1
+#: `/v1/align` 接受 audio（以及可选的 vocals）与两个文本字段（lyrics/options）。
+MAX_FORM_FILES = 2
 MAX_FORM_FIELDS = 2
 MAX_FORM_PART_BYTES = 8 * 1024 * 1024
 
@@ -93,6 +95,8 @@ class Settings:
         aligner_timeout_s: 对齐 HTTP 请求默认超时；``<= 0`` 表示不超时。
         separator_timeout_s: 单次人声分离请求默认超时；``<= 0`` 表示不超时。
         separator_cmd: 分离 worker 的显式启动命令；``None`` 用后端登记表的默认命令。
+        worker_idle_ttl_s: 空闲实例回收秒数；``0`` 表示不回收。
+        shutdown_grace_s: 关闭时等待在跑请求完成的秒数。
         log_level: 诊断日志级别。
         log_file: 额外写一份诊断日志的文件路径。
     """
@@ -108,6 +112,8 @@ class Settings:
     aligner_timeout_s: float = DEFAULT_ALIGNER_TIMEOUT_S
     separator_timeout_s: float = DEFAULT_SEPARATOR_TIMEOUT_S
     separator_cmd: tuple[str, ...] | None = None
+    worker_idle_ttl_s: float = DEFAULT_WORKER_IDLE_TTL_S
+    shutdown_grace_s: float = DEFAULT_SHUTDOWN_GRACE_S
     log_level: str = DEFAULT_LOG_LEVEL
     log_file: str | None = None
 
@@ -144,6 +150,12 @@ class Settings:
             ),
             separator_timeout_s=_env_float(
                 "KARAKARA_SEPARATOR_TIMEOUT", DEFAULT_SEPARATOR_TIMEOUT_S
+            ),
+            worker_idle_ttl_s=_env_float(
+                "KARAKARA_WORKER_IDLE_TTL_S", DEFAULT_WORKER_IDLE_TTL_S
+            ),
+            shutdown_grace_s=_env_float(
+                "KARAKARA_SHUTDOWN_GRACE_S", DEFAULT_SHUTDOWN_GRACE_S
             ),
             log_level=_env_text("KARAKARA_LOG_LEVEL", DEFAULT_LOG_LEVEL),
             log_file=_env_text("KARAKARA_LOG_FILE", "") or None,

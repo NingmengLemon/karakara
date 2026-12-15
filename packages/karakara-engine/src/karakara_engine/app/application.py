@@ -11,11 +11,12 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException
+from karakara_core.compute import Pool
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from karakara_engine import __version__
 from karakara_engine.app.error_handlers import install_error_handlers
-from karakara_engine.app.routers import align, jobs, meta
+from karakara_engine.app.routers import align, jobs, meta, separate
 from karakara_engine.config import (
     MAX_FORM_FIELDS,
     MAX_FORM_FILES,
@@ -25,11 +26,7 @@ from karakara_engine.config import (
 )
 from karakara_engine.engine_manifest import load_engine_manifest
 from karakara_engine.jobs.manager import JobManager, JobQueueFull
-from karakara_engine.jobs.runner import (
-    AlignJobRunner,
-    ServiceFactory,
-    build_default_service_factory,
-)
+from karakara_engine.jobs.runner import AlignJobRunner, ServiceFactory
 
 
 class _BodyLimitMiddleware:
@@ -110,7 +107,7 @@ class _UploadReservationMiddleware:
         if (
             scope["type"] != "http"
             or scope.get("method") != "POST"
-            or scope.get("path") != "/v1/align"
+            or scope.get("path") not in {"/v1/align", "/v1/separate"}
         ):
             await self.app(scope, receive, send)
             return
@@ -151,9 +148,17 @@ def create_app(
     """
     resolved_settings = settings or Settings.from_env()
     manifest = load_engine_manifest()
-    factory = service_factory or build_default_service_factory(resolved_settings)
+    pool: Pool | None = None
+    if service_factory is None:
+        pool = Pool(
+            idle_ttl_s=resolved_settings.worker_idle_ttl_s,
+            grace_s=resolved_settings.shutdown_grace_s,
+        )
+        runner = AlignJobRunner(pool=pool, settings=resolved_settings)
+    else:
+        runner = AlignJobRunner(service_factory=service_factory)
     manager = JobManager(
-        runner=AlignJobRunner(factory),
+        runner=runner,
         concurrency=resolved_settings.concurrency,
         job_ttl_s=resolved_settings.job_ttl_s,
         max_active_jobs=resolved_settings.max_active_jobs,
@@ -166,9 +171,12 @@ def create_app(
         try:
             yield
         finally:
-            close = getattr(factory, "close", None)
-            if callable(close):
-                close()
+            if pool is not None:
+                pool.close()
+            elif service_factory is not None:
+                close = getattr(service_factory, "close", None)
+                if callable(close):
+                    close()
 
     app = FastAPI(
         title="karakara-engine",
@@ -186,7 +194,8 @@ def create_app(
     app.state.settings = resolved_settings
     app.state.manifest = manifest
     app.state.job_manager = manager
-    app.state.service_factory = factory
+    app.state.pool = pool
+    app.state.service_factory = service_factory
 
     if max_body_size is not None:
         app.add_middleware(_BodyLimitMiddleware, max_body_size=max_body_size)
@@ -194,5 +203,6 @@ def create_app(
     install_error_handlers(app)
     app.include_router(meta.router, prefix="/v1")
     app.include_router(align.router, prefix="/v1")
+    app.include_router(separate.router, prefix="/v1")
     app.include_router(jobs.router, prefix="/v1")
     return app
