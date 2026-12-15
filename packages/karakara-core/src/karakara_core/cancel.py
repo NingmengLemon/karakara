@@ -11,7 +11,8 @@ CLI 与测试用。
 
 from __future__ import annotations
 
-from threading import Event
+from collections.abc import Callable
+from threading import Event, RLock
 from typing import Protocol, runtime_checkable
 
 
@@ -29,17 +30,47 @@ class CancelToken(Protocol):
 
 
 class Cancellation:
-    """基于 :class:`threading.Event` 的最小取消实现。"""
+    """基于 :class:`threading.Event` 的最小取消实现。
+
+    ``subscribe``/``unsubscribe`` 让池在等待租约时能被立即唤醒，而不是轮询
+    Event；回调只应做非阻塞的通知。
+    """
 
     def __init__(self) -> None:
         self._event = Event()
+        self._lock = RLock()
+        self._subscribers: list[Callable[[], None]] = []
 
     def cancel(self) -> None:
-        """请求取消（可重复调用）。"""
-        self._event.set()
+        """请求取消（可重复调用）；订阅者只触发一次。"""
+        with self._lock:
+            if self._event.is_set():
+                return
+            self._event.set()
+            callbacks = list(self._subscribers)
+            self._subscribers.clear()
+        for callback in callbacks:
+            callback()
 
     def is_cancelled(self) -> bool:
         return self._event.is_set()
 
     def wait(self, timeout: float | None = None) -> bool:
         return self._event.wait(timeout)
+
+    def subscribe(self, callback: Callable[[], None]) -> None:
+        """订阅取消；已经取消时立刻回调一次。"""
+        with self._lock:
+            if self._event.is_set():
+                already_cancelled = True
+            else:
+                already_cancelled = False
+                if callback not in self._subscribers:
+                    self._subscribers.append(callback)
+        if already_cancelled:
+            callback()
+
+    def unsubscribe(self, callback: Callable[[], None]) -> None:
+        with self._lock:
+            if callback in self._subscribers:
+                self._subscribers.remove(callback)

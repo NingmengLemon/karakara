@@ -85,6 +85,14 @@ class HttpAligner:
         """关闭底层 HTTP 会话并释放连接池。"""
         self._client.close()
 
+    def info(self) -> dict[str, Any]:
+        """询问节点的协议版本、能力、后端与模型可用性。"""
+        return self._client.info()
+
+    def health(self) -> dict[str, Any]:
+        """存活检查。"""
+        return self._client.health()
+
     def align(
         self,
         audio: NpAudioData | NpAudioSamples,

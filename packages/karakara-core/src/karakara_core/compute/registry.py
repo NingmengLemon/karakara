@@ -1,0 +1,89 @@
+"""后端登记表的计算侧入口：补全 spec 默认值并构造节点客户端。"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import Any
+
+
+def _build_capability(spec: Any) -> tuple[Any, bool]:
+    """返回 ``(能力实现, 是否受管本地节点)``；延迟 import 避免循环。"""
+    from karakara_core.adapters import HttpAligner, SubprocessStemSeparator
+
+    if spec.capability == "separator":
+        if spec.command is None:
+            from karakara_core.compute.errors import NotImplementedError
+
+            raise NotImplementedError(
+                "外部 URL 的分离节点客户端尚未接入；请给出本地启动命令"
+            )
+        return (
+            SubprocessStemSeparator(
+                command=list(spec.command),
+                model=spec.model,
+                device=spec.device,
+                model_dir=spec.model_dir,
+                request_timeout=spec.request_timeout_s,
+            ),
+            True,
+        )
+    if spec.capability == "aligner":
+        if spec.command is not None:
+            from karakara_core.compute.errors import NotImplementedError
+
+            raise NotImplementedError(
+                "本地对齐节点的默认启动尚未接入；请给出 --aligner-url 指向已启动服务"
+            )
+        if spec.url is None:
+            from karakara_core.compute.errors import InvalidRequest
+
+            raise InvalidRequest("对齐节点缺少 url")
+        return (
+            HttpAligner(
+                base_url=spec.url,
+                timeout=spec.request_timeout_s,
+            ),
+            False,
+        )
+    from karakara_core.compute.errors import InvalidRequest
+
+    raise InvalidRequest(f"未知能力: {spec.capability!r}")
+
+
+class Registry:
+    """把 :class:`EndpointSpec` 补成可创建执行节点的形状。"""
+
+    def resolve(self, spec: Any) -> Any:
+        """补全默认命令/URL，并校验后端已登记。
+
+        默认命令暂时仍指向 ``uv --project ... run``；阶段 4 会换成已同步 venv 的
+        console script，池不需要知道区别。
+        """
+        from karakara_core.backends import (
+            ALIGNER_BACKENDS,
+            SEPARATOR_BACKENDS,
+            worker_command,
+        )
+        from karakara_core.compute.errors import InvalidRequest
+
+        if spec.capability == "separator":
+            entry = SEPARATOR_BACKENDS.get(spec.backend)
+            if entry is None:
+                raise InvalidRequest(f"未登记的分离后端: {spec.backend!r}")
+            if spec.command is None and spec.url is None:
+                spec = replace(
+                    spec, command=tuple(worker_command(entry.project, entry.module))
+                )
+            return spec
+        if spec.capability == "aligner":
+            entry_al = ALIGNER_BACKENDS.get(spec.backend)
+            if entry_al is None:
+                raise InvalidRequest(f"未登记的对齐后端: {spec.backend!r}")
+            if spec.command is None and spec.url is None:
+                spec = replace(spec, url=entry_al.default_url)
+            return spec
+        raise InvalidRequest(f"未知能力: {spec.capability!r}")
+
+    def build(self, spec: Any) -> tuple[Any, bool]:
+        """构造节点客户端并返回 ``(capability, managed)``。"""
+        return _build_capability(spec)

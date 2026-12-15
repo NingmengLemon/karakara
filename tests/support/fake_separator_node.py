@@ -13,7 +13,14 @@ from pathlib import Path
 
 def main() -> None:
     script = Path(__file__).with_name("fake_http_node.py")
-    sys.argv = [str(script), "--capability", "separator", *sys.argv[1:]]
+    sys.argv = [
+        str(script),
+        "--capability",
+        "separator",
+        "--backend",
+        "demucs",
+        *sys.argv[1:],
+    ]
     runpy.run_path(str(script), run_name="__main__")
 
 

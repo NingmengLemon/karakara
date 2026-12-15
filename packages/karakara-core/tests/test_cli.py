@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from karakara_core.backends import ALIGNER_BACKENDS, SEPARATOR_BACKENDS
@@ -12,7 +15,6 @@ from karakara_core.cli import cli as main_module
 from karakara_core.cli.batch import BatchJob
 from karakara_core.reports import RunReport
 from karakara_core.service import AlignResult
-from karakara_runtime.paths import REPO_ROOT as _ROOT
 from lemony_lrc_parser import Lyrics
 
 
@@ -33,14 +35,30 @@ def _write_pair(directory: Path, stem: str, suffix: str = ".flac") -> None:
     (directory / f"{stem}{suffix}").write_bytes(b"audio")
 
 
-class _Closable:
-    def __init__(self, calls: list[str] | None = None, label: str = "") -> None:
-        self._calls = calls
-        self._label = label
+class _FakeLease:
+    def __init__(self, capability: str) -> None:
+        self.capability = capability
+
+
+class _FakePool:
+    def __init__(self) -> None:
+        self.acquired: list[str] = []
+        self.closed = False
+
+    @contextmanager
+    def acquire(self, spec: Any) -> Iterator[_FakeLease]:
+        self.acquired.append(spec.capability)
+        yield _FakeLease(f"fake-{spec.capability}")
 
     def close(self) -> None:
-        if self._calls is not None:
-            self._calls.append(self._label)
+        self.closed = True
+
+
+@pytest.fixture
+def fake_pool(monkeypatch: pytest.MonkeyPatch) -> _FakePool:
+    pool = _FakePool()
+    monkeypatch.setattr(main_module, "Pool", lambda: pool)
+    return pool
 
 
 # --------------------------------------------------------------------------
@@ -137,38 +155,58 @@ def test_doctor_returns_nonzero_when_something_is_missing(
 
 
 # --------------------------------------------------------------------------
-# run_single
+# run_single：租约与输出
 # --------------------------------------------------------------------------
 
 
-def test_run_single_defaults_output_without_prompting(
+def test_run_single_defaults_output_without_prompting_and_uses_pool(
     monkeypatch: pytest.MonkeyPatch,
+    fake_pool: _FakePool,
 ) -> None:
     jobs: list[BatchJob] = []
+    services: list[object] = []
 
-    def fake_process_job(job: BatchJob, **_kwargs: object) -> None:
+    def fake_process_job(job: BatchJob, **kwargs: object) -> None:
         jobs.append(job)
+        services.append(kwargs["service"])
 
     def fail_input(*_args: object, **_kwargs: object) -> str:
         raise AssertionError("run_single must not prompt")
 
     monkeypatch.setattr(main_module, "process_job", fake_process_job)
-    monkeypatch.setattr(main_module, "build_aligner", lambda _args: _Closable())
-    monkeypatch.setattr(main_module, "build_separator", lambda _args: _Closable())
+    monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
     monkeypatch.setattr("builtins.input", fail_input)
 
     assert main_module.run_single(_align_args()) == 0
 
     assert len(jobs) == 1
     assert jobs[0].output_path == Path("a.kara.lrc")
+    # 先对齐后分离，退出时归还租约并关闭池。
+    assert fake_pool.acquired == ["aligner", "separator"]
+    assert fake_pool.closed is True
+    service = services[0]
+    assert service is not None
+
+
+def test_run_single_closes_pool_when_job_fails(
+    monkeypatch: pytest.MonkeyPatch, fake_pool: _FakePool
+) -> None:
+    monkeypatch.setattr(
+        main_module,
+        "process_job",
+        lambda *_a, **_k: (_ for _ in ()).throw(RuntimeError("boom")),
+    )
+    monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
+
+    with pytest.raises(RuntimeError, match="boom"):
+        main_module.run_single(_align_args())
+
+    assert fake_pool.closed is True
 
 
 def test_run_single_rejects_overwriting_the_input_lrc(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    monkeypatch.setattr(main_module, "build_aligner", lambda _args: _Closable())
-    monkeypatch.setattr(main_module, "build_separator", lambda _args: _Closable())
-
     code = main_module.run_single(_align_args("-o", "a.lrc"))
 
     assert code == 1
@@ -176,12 +214,12 @@ def test_run_single_rejects_overwriting_the_input_lrc(
 
 
 def test_run_single_writes_json_report(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    monkeypatch: pytest.MonkeyPatch,
+    fake_pool: _FakePool,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     result = AlignResult(lyrics=Lyrics.loads(""), report=RunReport(), duration_ms=0.0)
     monkeypatch.setattr(main_module, "process_job", lambda *_a, **_k: result)
-    monkeypatch.setattr(main_module, "build_aligner", lambda _args: _Closable())
-    monkeypatch.setattr(main_module, "build_separator", lambda _args: _Closable())
     monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
 
     assert main_module.run_single(_align_args("--json")) == 0
@@ -192,7 +230,7 @@ def test_run_single_writes_json_report(
 
 
 def test_run_single_forwards_granularity_and_resolves_default(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, fake_pool: _FakePool
 ) -> None:
     seen: list[dict[str, object]] = []
 
@@ -200,8 +238,6 @@ def test_run_single_forwards_granularity_and_resolves_default(
         seen.append(kwargs)
 
     monkeypatch.setattr(main_module, "process_job", fake_process_job)
-    monkeypatch.setattr(main_module, "build_aligner", lambda _args: _Closable())
-    monkeypatch.setattr(main_module, "build_separator", lambda _args: _Closable())
     monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
 
     main_module.run_single(_align_args("--aligner-ja-granularity", "char"))
@@ -220,56 +256,33 @@ def test_run_single_forwards_granularity_and_resolves_default(
 # --------------------------------------------------------------------------
 
 
-def _install_batch_fakes(
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    process_job: object | None = None,
-) -> tuple[list[str], list[str], list[str]]:
-    created_aligners: list[str] = []
-    created_separators: list[str] = []
-    released: list[str] = []
-
-    monkeypatch.setattr(
-        main_module,
-        "build_aligner",
-        lambda _args: (created_aligners.append("aligner"), _Closable())[1],
-    )
-    monkeypatch.setattr(
-        main_module,
-        "build_separator",
-        lambda _args: (created_separators.append("separator"), _Closable())[1],
-    )
-    monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
-    monkeypatch.setattr(
-        main_module,
-        "release_item_resources",
-        lambda: released.append("released"),
-    )
-    if process_job is not None:
-        monkeypatch.setattr(main_module, "process_job", process_job)
-    return created_aligners, created_separators, released
-
-
-def test_run_batch_shares_workers_and_releases_after_each_job(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_run_batch_acquires_per_job_and_closes_pool(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_pool: _FakePool
 ) -> None:
     _write_pair(tmp_path, "one")
     _write_pair(tmp_path, "two")
     processed: list[object] = []
-    aligners, separators, released = _install_batch_fakes(
-        monkeypatch, process_job=lambda job, **_k: processed.append(job)
+    released: list[str] = []
+
+    monkeypatch.setattr(
+        main_module, "process_job", lambda job, **_kwargs: processed.append(job)
     )
+    monkeypatch.setattr(
+        main_module, "release_item_resources", lambda: released.append("released")
+    )
+    monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
 
     assert main_module.run_batch(_batch_args(str(tmp_path / "*.lrc"))) == 0
 
     assert len(processed) == 2
     assert len(released) == 2
-    assert len(aligners) == 1
-    assert len(separators) == 1
+    # 每首一对租约，顺序对齐 -> 分离。
+    assert fake_pool.acquired == ["aligner", "separator", "aligner", "separator"]
+    assert fake_pool.closed is True
 
 
 def test_run_batch_reports_failures_but_continues(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_pool: _FakePool
 ) -> None:
     _write_pair(tmp_path, "one")
     _write_pair(tmp_path, "two")
@@ -280,14 +293,16 @@ def test_run_batch_reports_failures_but_continues(
         if len(attempted) == 1:
             raise RuntimeError("boom")
 
-    _install_batch_fakes(monkeypatch, process_job=fake_process)
+    monkeypatch.setattr(main_module, "process_job", fake_process)
+    monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
 
     assert main_module.run_batch(_batch_args(str(tmp_path / "*.lrc"))) == 1
     assert len(attempted) == 2
+    assert fake_pool.closed is True
 
 
-def test_run_batch_fail_fast_closes_workers(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+def test_run_batch_fail_fast_closes_pool(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, fake_pool: _FakePool
 ) -> None:
     for name in ("one", "two", "three"):
         _write_pair(tmp_path, name)
@@ -297,9 +312,8 @@ def test_run_batch_fail_fast_closes_workers(
         attempted.append(str(job))
         raise RuntimeError("boom")
 
-    aligners, separators, _released = _install_batch_fakes(
-        monkeypatch, process_job=fake_process
-    )
+    monkeypatch.setattr(main_module, "process_job", fake_process)
+    monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
 
     with pytest.raises(RuntimeError, match="boom"):
         main_module.run_batch(
@@ -307,8 +321,7 @@ def test_run_batch_fail_fast_closes_workers(
         )
 
     assert len(attempted) == 1
-    assert aligners == ["aligner"]
-    assert separators == ["separator"]
+    assert fake_pool.closed is True
 
 
 def test_run_batch_returns_nonzero_when_no_pairs_are_found(tmp_path: Path) -> None:
@@ -331,11 +344,13 @@ def test_run_batch_strict_pairs_returns_nonzero(
 def test_run_batch_json_prints_one_json_line_per_job(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
+    fake_pool: _FakePool,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     _write_pair(tmp_path, "one")
     result = AlignResult(lyrics=Lyrics.loads(""), report=RunReport(), duration_ms=0.0)
-    _install_batch_fakes(monkeypatch, process_job=lambda *_a, **_k: result)
+    monkeypatch.setattr(main_module, "process_job", lambda *_a, **_k: result)
+    monkeypatch.setattr(main_module.MetadataFilter, "from_file", lambda _path: object())
 
     assert (
         main_module.run_batch(_batch_args(str(tmp_path / "*.lrc"), extra=["--json"]))
@@ -350,82 +365,65 @@ def test_run_batch_json_prints_one_json_line_per_job(
 
 
 # --------------------------------------------------------------------------
-# 构造器与预检
+# spec 构造与预检
 # --------------------------------------------------------------------------
 
 
-def test_build_separator_uses_the_backend_project() -> None:
-    separator = main_module.build_separator(_align_args())
-
-    assert separator.command[:2] == ["uv", "--project"]
-    assert (
-        Path(separator.command[2]).resolve()
-        == (_ROOT / SEPARATOR_BACKENDS["demucs"].project).resolve()
-    )
-    assert separator.command[3:] == [
-        "run",
-        "python",
-        "-m",
-        SEPARATOR_BACKENDS["demucs"].module,
-    ]
-
-
-def test_build_separator_selects_audio_separator_backend() -> None:
-    separator = main_module.build_separator(
+def test_build_separator_spec_maps_cli_options() -> None:
+    spec = main_module.build_separator_spec(
         _align_args(
             "--separator-backend",
             "audio-separator",
             "--separator-model",
             "UVR_MDXNET_KARA_2.onnx",
-        )
-    )
-    entry = SEPARATOR_BACKENDS["audio-separator"]
-
-    assert Path(separator.command[2]).resolve() == (_ROOT / entry.project).resolve()
-    assert separator.command[3:] == ["run", "python", "-m", entry.module]
-
-
-def test_explicit_separator_cmd_wins_over_backend() -> None:
-    separator = main_module.build_separator(
-        _align_args(
-            "--separator-backend",
-            "audio-separator",
-            "--separator-cmd",
-            "C:/some/python.exe",
-            "my_worker.py",
+            "--separator-device",
+            "cpu",
+            "--separator-model-dir",
+            "models/x",
+            "--separator-timeout",
+            "30",
         )
     )
 
-    assert separator.command == ["C:/some/python.exe", "my_worker.py"]
+    assert spec.capability == "separator"
+    assert spec.backend == "audio-separator"
+    assert spec.model == "UVR_MDXNET_KARA_2.onnx"
+    assert spec.device == "cpu"
+    assert spec.model_dir == Path("models/x")
+    assert spec.command is None
+    assert spec.request_timeout_s == 30.0
 
 
-def test_build_aligner_uses_the_backend_default_url(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    recorded: dict[str, object] = {}
+def test_build_separator_spec_uses_explicit_command() -> None:
+    spec = main_module.build_separator_spec(
+        _align_args("--separator-cmd", "C:/some/python.exe", "my_worker.py")
+    )
+    assert spec.command == ("C:/some/python.exe", "my_worker.py")
 
-    class FakeAligner:
-        def __init__(self, **kwargs: object) -> None:
-            recorded.update(kwargs)
 
-    monkeypatch.setattr(main_module, "HttpAligner", FakeAligner)
+def test_build_aligner_spec_uses_backend_url_and_timeout() -> None:
+    spec = main_module.build_aligner_spec(_align_args())
+    assert spec.capability == "aligner"
+    assert spec.backend == "hfa"
+    assert spec.url == ALIGNER_BACKENDS["hfa"].default_url
+    assert spec.request_timeout_s == 120.0
 
-    main_module.build_aligner(_align_args())
-    assert recorded["base_url"] == ALIGNER_BACKENDS["hfa"].default_url
-    assert recorded["timeout"] == 120.0
+    other = main_module.build_aligner_spec(
+        _align_args("--aligner-url", "http://other:9000", "--aligner-timeout", "0")
+    )
+    assert other.url == "http://other:9000"
+    assert other.request_timeout_s is None
 
-    main_module.build_aligner(_align_args("--aligner-url", "http://other:9000"))
-    assert recorded["base_url"] == "http://other:9000"
 
-    main_module.build_aligner(_align_args("--aligner-timeout", "0"))
-    assert recorded["timeout"] is None
+def test_default_separator_backend_exists() -> None:
+    spec = main_module.build_separator_spec(_align_args())
+    assert spec.backend in SEPARATOR_BACKENDS
 
 
 def test_main_accepts_char_granularity_on_hfa(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     seen: list[argparse.Namespace] = []
-
     monkeypatch.setattr(main_module, "run_single", lambda args: seen.append(args) or 0)
 
     with pytest.raises(SystemExit):

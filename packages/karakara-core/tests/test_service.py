@@ -301,7 +301,8 @@ def test_cancel_terminates_blocking_separator() -> None:
     assert not thread.is_alive()
     assert errors and isinstance(errors[0], Cancelled)
     assert errors[0].report is not None
-    assert separator.closed
+    assert not separator.closed, "core 只抛出取消，不再直接关闭节点"
+    separator.release.set()
 
 
 def test_report_tracks_line_statuses_reasons_and_counts() -> None:

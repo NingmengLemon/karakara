@@ -105,15 +105,13 @@ def _separate_vocals(
                 )
                 thread.start()
                 while thread.is_alive():
-                    thread.join(timeout=0.1)
                     if cancel.is_cancelled():
-                        close = getattr(separator, "close", None)
-                        if close is not None:
-                            close()
-                        thread.join(timeout=2.0)
+                        # 取消由池的租约订阅负责（本地分离节点会被强停）；
+                        # core 只抛出取消，不直接关闭任何节点。
                         raise Cancelled(
                             "cancelled during separation", stage="separating"
                         )
+                    thread.join(timeout=0.1)
                 if errors:
                     raise errors[0]
                 stems = result[0]

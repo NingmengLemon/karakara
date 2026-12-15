@@ -70,7 +70,10 @@ def test_cli_align_through_fake_http_node(tmp_path: Path) -> None:
     lyrics.write_text("[00:00.00]hello world\n", encoding="utf-8")
     output = tmp_path / "song.kara.lrc"
 
-    with _running_node() as (_, handshake):
+    with _running_node("--capability", "aligner", "--backend", "hfa") as (
+        _,
+        handshake,
+    ):
         url = f"http://127.0.0.1:{handshake['port']}"
         with pytest.raises(SystemExit) as excinfo:
             cli_module.main(

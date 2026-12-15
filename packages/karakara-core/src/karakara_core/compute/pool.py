@@ -1,0 +1,566 @@
+"""计算节点池：按 :class:`EndpointSpec` 复用、排队、回收与停止实例。
+
+engine 与 CLI 各持有一个池；app 不持有。池只关心节点生命周期与租约，不知道
+job、HTTP API 或业务进度。
+"""
+
+from __future__ import annotations
+
+import atexit
+import logging
+import threading
+import time
+import uuid
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any, cast
+
+from karakara_core.cancel import CancelToken
+from karakara_core.compute.errors import (
+    AcquireCancelled,
+    BusyTimeout,
+    ComputeError,
+    InvalidRequest,
+    ModelMissing,
+    NotManaged,
+    PoolClosed,
+    ProtocolMismatch,
+    SpawnFailed,
+    StartError,
+)
+from karakara_core.compute.instance import (
+    InstanceState,
+    InstanceStatus,
+    NodeInstance,
+    StopMode,
+)
+from karakara_core.compute.registry import Registry
+from karakara_core.compute.spec import EndpointSpec
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_IDLE_TTL_S = 900.0
+DEFAULT_GRACE_S = 10.0
+
+
+@dataclass(frozen=True)
+class PoolSummary:
+    """健康检查用的池摘要；不暴露 spec 细节。"""
+
+    instances: int
+    busy: int
+    waiting: int
+
+
+class Lease:
+    """一次实例租约；退出上下文时归还实例。"""
+
+    def __init__(self, pool: Pool, entry: NodeInstance) -> None:
+        self._pool = pool
+        self._entry = entry
+        self.instance_id = entry.instance_id
+        self._cancel_subscription: tuple[object, Any] | None = None
+
+    @property
+    def capability(self) -> Any:
+        return self._entry.worker
+
+    def status(self) -> Any:
+        return self._entry.status()
+
+    def cancel(self) -> None:
+        """非阻塞地请求取消当前请求（本地分离节点走强停）。"""
+        self._pool._cancel_lease(self)
+
+    def _subscribe(self, cancel: CancelToken | None) -> None:
+        if cancel is None or not hasattr(cancel, "subscribe"):
+            return
+        callback = self.cancel
+        self._cancel_subscription = (cancel, callback)
+        cast(Any, cancel).subscribe(callback)
+
+    def _unsubscribe(self) -> None:
+        subscription = self._cancel_subscription
+        if subscription is None:
+            return
+        self._cancel_subscription = None
+        token, callback = subscription
+        unsubscribe = getattr(token, "unsubscribe", None)
+        if callable(unsubscribe):
+            unsubscribe(callback)
+
+
+class Pool:
+    """一个节点规格最多一个常驻实例（可配置多个），按租约独占。"""
+
+    def __init__(
+        self,
+        *,
+        max_instances_per_spec: int = 1,
+        idle_ttl_s: float = DEFAULT_IDLE_TTL_S,
+        grace_s: float = DEFAULT_GRACE_S,
+        registry: Registry | None = None,
+    ) -> None:
+        if max_instances_per_spec < 1:
+            raise ValueError("max_instances_per_spec must be >= 1")
+        if grace_s <= 0:
+            raise ValueError("grace_s must be positive")
+        self._max_instances_per_spec = max_instances_per_spec
+        self._idle_ttl_s = idle_ttl_s
+        self._grace_s = grace_s
+        self._registry = registry or Registry()
+        self._cond = threading.Condition(threading.RLock())
+        self._instances: dict[str, NodeInstance] = {}
+        self._starting: set[tuple[object, ...]] = set()
+        self._waiters = 0
+        self._closed = False
+        self._reaper = threading.Thread(
+            target=self._reaper_loop, name="karakara-pool-reaper", daemon=True
+        )
+        self._reaper.start()
+        # 最后手段：宿主忘了 close 时至少不要留下孤儿节点进程。
+        atexit.register(self.close)
+
+    # ---------- 公共 API ----------
+
+    @contextmanager
+    def acquire(
+        self,
+        spec: EndpointSpec,
+        *,
+        wait_s: float | None = None,
+        cancel: CancelToken | None = None,
+    ) -> Iterator[Lease]:
+        lease = self._acquire_lease(spec, wait_s=wait_s, cancel=cancel)
+        try:
+            yield lease
+        finally:
+            self._release_lease(lease)
+
+    def warm(self, spec: EndpointSpec) -> Any:
+        """幂等预热：已有实例直接返回状态，否则启动并返回 READY。"""
+        resolved = self._registry.resolve(spec)
+        key = resolved.key()
+        while True:
+            with self._cond:
+                if self._closed:
+                    raise PoolClosed("池已关闭")
+                existing = [
+                    instance
+                    for instance in self._instances.values()
+                    if instance.spec.key() == key
+                ]
+                if existing:
+                    return existing[0].status()
+                if key in self._starting:
+                    self._cond.wait(timeout=0.1)
+                    continue
+                self._starting.add(key)
+            try:
+                entry = self._start_for_spec(resolved, key)
+            except BaseException:
+                with self._cond:
+                    self._starting.discard(key)
+                    self._cond.notify_all()
+                raise
+            with self._cond:
+                self._starting.discard(key)
+                self._instances[entry.instance_id] = entry
+                self._cond.notify_all()
+            return entry.status()
+
+    def list(self, *, capability: str | None = None) -> Sequence[InstanceStatus]:
+        with self._cond:
+            return [
+                entry.status()
+                for entry in self._instances.values()
+                if capability is None or entry.spec.capability == capability
+            ]
+
+    def get(self, instance_id: str) -> Any:
+        with self._cond:
+            entry = self._instances.get(instance_id)
+            return None if entry is None else entry.status()
+
+    def stop(self, instance_id: str, mode: StopMode | str) -> Any:
+        """请求停止受管实例；中文说明见设计 §5.5。"""
+        resolved_mode = StopMode(mode)
+        with self._cond:
+            entry = self._instances.get(instance_id)
+            if entry is None:
+                raise InvalidRequest(f"实例不存在: {instance_id}")
+            if not entry.managed:
+                raise NotManaged(f"实例 {instance_id} 是外部节点，不受宿主管理")
+            if entry.state in (InstanceState.STOPPING, InstanceState.EXITED):
+                return entry.status()
+            if resolved_mode is StopMode.FORCE:
+                self._trigger_stop_locked(entry, force=True)
+            else:
+                if entry.state is InstanceState.DRAINING:
+                    return entry.status()
+                entry.stop_deadline = time.monotonic() + self._grace_s
+                if entry.active_leases > 0:
+                    entry.state = InstanceState.DRAINING
+                else:
+                    self._trigger_stop_locked(entry, force=False)
+                self._cond.notify_all()
+            return entry.status()
+
+    def close(self, *, timeout_s: float | None = None) -> None:
+        """拒绝新租约并关闭全部实例；幂等。"""
+        deadline = time.monotonic() + (
+            self._grace_s if timeout_s is None else timeout_s
+        )
+        to_close: list[NodeInstance] = []
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
+            for entry in list(self._instances.values()):
+                if not entry.managed:
+                    self._instances.pop(entry.instance_id, None)
+                    entry.state = InstanceState.EXITED
+                    to_close.append(entry)
+                elif entry.state not in (InstanceState.STOPPING, InstanceState.EXITED):
+                    entry.stop_deadline = deadline
+                    if entry.active_leases > 0:
+                        entry.state = InstanceState.DRAINING
+                    else:
+                        self._trigger_stop_locked(entry, force=False)
+            self._cond.notify_all()
+        for entry in to_close:
+            self._close_worker_quietly(entry.worker)
+        with self._cond:
+            while self._instances and time.monotonic() < deadline:
+                self._cond.wait(timeout=max(0.0, deadline - time.monotonic()))
+            if self._instances:
+                for entry in list(self._instances.values()):
+                    if entry.managed:
+                        entry.force_requested = True
+                        self._trigger_stop_locked(entry, force=True)
+                    else:
+                        self._instances.pop(entry.instance_id, None)
+                        entry.state = InstanceState.EXITED
+                self._cond.notify_all()
+            force_deadline = time.monotonic() + 2.0
+            while self._instances and time.monotonic() < force_deadline:
+                self._cond.wait(timeout=max(0.0, force_deadline - time.monotonic()))
+        self._unregister_atexit()
+
+    def summary(self) -> PoolSummary:
+        with self._cond:
+            entries = list(self._instances.values())
+            return PoolSummary(
+                instances=len(entries),
+                busy=sum(1 for entry in entries if entry.active_leases > 0),
+                waiting=self._waiters,
+            )
+
+    # ---------- 租约 ----------
+
+    def _acquire_lease(
+        self,
+        spec: EndpointSpec,
+        *,
+        wait_s: float | None,
+        cancel: CancelToken | None,
+    ) -> Lease:
+        resolved = self._registry.resolve(spec)
+        key = resolved.key()
+        if cancel is not None and cancel.is_cancelled():
+            raise AcquireCancelled("等待租约前已取消")
+        deadline = None if wait_s is None else time.monotonic() + wait_s
+        wake_callback: Any = None
+        if cancel is not None and hasattr(cancel, "subscribe"):
+            wake_callback = self._wake_condition
+            cast(Any, cancel).subscribe(wake_callback)
+        try:
+            while True:
+                with self._cond:
+                    if self._closed:
+                        raise PoolClosed("池已关闭")
+                    if cancel is not None and cancel.is_cancelled():
+                        raise AcquireCancelled("等待租约时被取消")
+                    entry = self._pick_available_locked(key)
+                    if entry is not None:
+                        entry.active_leases = 1
+                        entry.state = InstanceState.BUSY
+                        entry.last_used_at = time.monotonic()
+                        self._cond.notify_all()
+                        lease = Lease(self, entry)
+                        lease._subscribe(cancel)
+                        return lease
+                    if self._can_start_locked(key):
+                        self._starting.add(key)
+                    else:
+                        self._waiters += 1
+                        try:
+                            timeout = self._wait_timeout(deadline, cancel)
+                            if timeout is not None and timeout <= 0:
+                                raise BusyTimeout("等待计算实例超时")
+                            self._cond.wait(timeout=timeout)
+                        finally:
+                            self._waiters -= 1
+                        continue
+                # 启动放在锁外：握手/模型检查可能耗时，不能阻塞其它 spec。
+                try:
+                    entry = self._start_for_spec(resolved, key)
+                except BaseException:
+                    with self._cond:
+                        self._starting.discard(key)
+                        self._cond.notify_all()
+                    raise
+                with self._cond:
+                    self._starting.discard(key)
+                    if self._closed:
+                        entry.state = InstanceState.STOPPING
+                        self._trigger_stop_locked(entry, force=True)
+                        self._cond.notify_all()
+                        raise PoolClosed("启动期间池已关闭")
+                    self._instances[entry.instance_id] = entry
+                    entry.active_leases = 1
+                    entry.state = InstanceState.BUSY
+                    entry.last_used_at = time.monotonic()
+                    self._cond.notify_all()
+                    lease = Lease(self, entry)
+                    lease._subscribe(cancel)
+                    return lease
+        finally:
+            if wake_callback is not None and cancel is not None:
+                unsubscribe = getattr(cancel, "unsubscribe", None)
+                if callable(unsubscribe):
+                    unsubscribe(wake_callback)
+
+    def _wait_timeout(
+        self, deadline: float | None, cancel: CancelToken | None
+    ) -> float | None:
+        timeouts: list[float] = []
+        if deadline is not None:
+            timeouts.append(max(0.0, deadline - time.monotonic()))
+        if cancel is not None and not hasattr(cancel, "subscribe"):
+            timeouts.append(0.05)
+        return min(timeouts) if timeouts else None
+
+    def _pick_available_locked(self, key: tuple[object, ...]) -> NodeInstance | None:
+        for entry in self._instances.values():
+            if entry.spec.key() != key or entry.active_leases > 0:
+                continue
+            if entry.state in (InstanceState.READY, InstanceState.IDLE):
+                return entry
+        return None
+
+    def _can_start_locked(self, key: tuple[object, ...]) -> bool:
+        if key in self._starting:
+            return False
+        count = sum(
+            1
+            for entry in self._instances.values()
+            if entry.spec.key() == key
+            and entry.state
+            not in (InstanceState.STOPPING, InstanceState.EXITED, InstanceState.FAILED)
+        )
+        return count < self._max_instances_per_spec
+
+    def _release_lease(self, lease: Lease) -> None:
+        lease._unsubscribe()
+        entry = lease._entry
+        with self._cond:
+            entry.active_leases = max(0, entry.active_leases - 1)
+            if entry.state is InstanceState.DRAINING:
+                if entry.active_leases == 0:
+                    self._trigger_stop_locked(entry, force=False)
+            elif entry.state is InstanceState.BUSY and entry.active_leases == 0:
+                entry.state = InstanceState.IDLE
+                entry.last_used_at = time.monotonic()
+            self._cond.notify_all()
+
+    def _cancel_lease(self, lease: Lease) -> None:
+        entry = lease._entry
+        cancel = getattr(entry.worker, "cancel", None)
+        if callable(cancel):
+            try:
+                cancel()
+            except Exception:
+                logger.debug("节点取消失败", exc_info=True)
+        if entry.managed and entry.spec.capability == "separator":
+            # 分离请求是阻塞模型调用；本地取消直接丢弃热节点，不等 grace。
+            with self._cond:
+                if entry.state not in (
+                    InstanceState.STOPPING,
+                    InstanceState.EXITED,
+                    InstanceState.FAILED,
+                ):
+                    entry.active_leases = 0
+                    self._trigger_stop_locked(entry, force=True)
+                self._cond.notify_all()
+
+    def _trigger_stop_locked(self, entry: NodeInstance, *, force: bool) -> None:
+        if entry.state in (
+            InstanceState.STOPPING,
+            InstanceState.EXITED,
+            InstanceState.FAILED,
+        ):
+            if force:
+                entry.force_requested = True
+            return
+        entry.state = InstanceState.STOPPING
+        entry.force_requested = entry.force_requested or force
+        thread = threading.Thread(
+            target=self._finish_stop,
+            args=(entry,),
+            name=f"karakara-pool-stop-{entry.instance_id[:8]}",
+            daemon=True,
+        )
+        entry.stop_thread = thread
+        thread.start()
+
+    def _finish_stop(self, entry: NodeInstance) -> None:
+        try:
+            if entry.force_requested or not entry.managed:
+                self._force_close_worker(entry.worker)
+            else:
+                try:
+                    entry.worker.close()
+                except Exception:
+                    logger.exception("节点优雅退出失败，改为强停")
+                    self._force_close_worker(entry.worker)
+        finally:
+            with self._cond:
+                entry.state = InstanceState.EXITED
+                self._instances.pop(entry.instance_id, None)
+                self._cond.notify_all()
+
+    def _force_close_worker(self, worker: Any) -> None:
+        kill = getattr(worker, "_kill_process", None)
+        if callable(kill):
+            try:
+                kill()
+            except Exception:
+                logger.exception("强停节点失败")
+        self._close_worker_quietly(worker)
+
+    @staticmethod
+    def _close_worker_quietly(worker: Any) -> None:
+        close = getattr(worker, "close", None)
+        if not callable(close):
+            return
+        try:
+            close()
+        except Exception:
+            logger.debug("关闭节点失败", exc_info=True)
+
+    # ---------- 启动 ----------
+
+    def _start_for_spec(
+        self, spec: EndpointSpec, key: tuple[object, ...]
+    ) -> NodeInstance:
+        try:
+            worker, managed = self._registry.build(spec)
+        except ComputeError:
+            raise
+        except Exception as exc:
+            raise SpawnFailed(f"构造节点客户端失败: {exc}") from exc
+        try:
+            info = worker.info()
+            self._validate_info(spec, info)
+            process = getattr(worker, "_process", None) if managed else None
+            pid = getattr(process, "pid", None) if process is not None else None
+            url = spec.url if not managed else getattr(worker, "_base_url", None)
+            now = time.monotonic()
+            entry = NodeInstance(
+                instance_id=uuid.uuid4().hex,
+                spec=spec,
+                worker=worker,
+                managed=managed,
+                state=InstanceState.READY,
+                started_at=now,
+                last_used_at=now,
+                info=info if isinstance(info, dict) else None,
+                pid=pid,
+                url=url,
+            )
+            return entry
+        except BaseException as exc:
+            self._close_worker_quietly(worker)
+            if isinstance(exc, ComputeError):
+                raise
+            from karakara_core.errors import StemSeparationError
+
+            if isinstance(exc, StemSeparationError):
+                raise StartError(str(exc), code="spawn_failed") from exc
+            raise StartError(str(exc), code="node_unreachable") from exc
+
+    @staticmethod
+    def _validate_info(spec: EndpointSpec, info: Any) -> None:
+        if not isinstance(info, dict):
+            raise ProtocolMismatch("节点 /v1/info 响应不是 JSON 对象")
+        protocol = info.get("protocol")
+        if protocol != 1:
+            raise ProtocolMismatch(f"节点协议版本不匹配: 收到 {protocol!r}")
+        capability = info.get("capability")
+        if capability != spec.capability:
+            raise ProtocolMismatch(
+                f"节点能力不匹配: 期望 {spec.capability}，收到 {capability!r}"
+            )
+        backend = info.get("backend")
+        if backend != spec.backend:
+            raise ProtocolMismatch(
+                f"节点后端不匹配: 期望 {spec.backend}，收到 {backend!r}"
+            )
+        if info.get("model_available") is False:
+            missing = info.get("missing")
+            raise ModelMissing(f"节点模型不可用: {missing or '未知缺失'}")
+
+    # ---------- 回收线程 ----------
+
+    def _wake_condition(self) -> None:
+        with self._cond:
+            self._cond.notify_all()
+
+    def _reaper_loop(self) -> None:
+        while True:
+            now = time.monotonic()
+            scan_interval = (
+                min(self._idle_ttl_s, 60.0) if self._idle_ttl_s > 0 else 60.0
+            ) / 2.0
+            wait_for = max(0.05, scan_interval)
+            with self._cond:
+                if self._closed and not self._instances:
+                    return
+                for entry in list(self._instances.values()):
+                    if entry.state is InstanceState.DRAINING:
+                        deadline = entry.stop_deadline
+                        if deadline is not None:
+                            if now >= deadline:
+                                entry.force_requested = True
+                                self._trigger_stop_locked(entry, force=True)
+                            else:
+                                wait_for = min(wait_for, max(0.0, deadline - now))
+                        continue
+                    if entry.state not in (InstanceState.READY, InstanceState.IDLE):
+                        continue
+                    ttl = (
+                        entry.spec.idle_ttl_s
+                        if entry.spec.idle_ttl_s is not None
+                        else self._idle_ttl_s
+                    )
+                    if ttl <= 0:
+                        continue
+                    last_used = entry.last_used_at or entry.started_at or now
+                    remaining = last_used + ttl - now
+                    if remaining <= 0:
+                        if entry.managed:
+                            self._trigger_stop_locked(entry, force=False)
+                        else:
+                            self._instances.pop(entry.instance_id, None)
+                            entry.state = InstanceState.EXITED
+                            self._close_worker_quietly(entry.worker)
+                    else:
+                        wait_for = min(wait_for, remaining)
+                self._cond.wait(timeout=wait_for)
+
+    def _unregister_atexit(self) -> None:
+        try:
+            atexit.unregister(self.close)
+        except Exception:
+            logger.debug("注销 atexit 失败", exc_info=True)

@@ -20,7 +20,6 @@ from karakara_runtime.logging import add_logging_arguments, setup_logging
 from karakara_runtime.paths import REPO_ROOT, repo_file
 
 from karakara_core import backends
-from karakara_core.adapters import HttpAligner, SubprocessStemSeparator
 from karakara_core.backends import (
     ALIGNER_BACKENDS,
     DEFAULT_ALIGNER_BACKEND,
@@ -35,6 +34,7 @@ from karakara_core.cli.batch import (
     process_job,
     release_item_resources,
 )
+from karakara_core.compute import EndpointSpec, Pool
 from karakara_core.errors import InvalidOptions
 from karakara_core.preprocess import AudioPreprocessConfig
 from karakara_core.reports import RunReport
@@ -303,23 +303,26 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def build_separator(args: argparse.Namespace) -> SubprocessStemSeparator:
-    """按 CLI 选项构造分离器（``--separator-cmd`` 优先级最高）。"""
-    return backends.build_separator(
-        args.separator_backend,
-        command=args.separator_cmd,
+def build_separator_spec(args: argparse.Namespace) -> EndpointSpec:
+    """按 CLI 选项构造分离节点规格；显式命令优先，缺省由登记表补全。"""
+    return EndpointSpec(
+        capability="separator",
+        backend=args.separator_backend,
         model=args.separator_model,
         device=args.separator_device,
         model_dir=args.separator_model_dir,
-        request_timeout=backends.resolve_timeout(args.separator_timeout),
+        command=tuple(args.separator_cmd) if args.separator_cmd is not None else None,
+        request_timeout_s=backends.resolve_timeout(args.separator_timeout),
     )
 
 
-def build_aligner(args: argparse.Namespace) -> HttpAligner:
-    """按 CLI 选项构造对齐客户端（地址按后端选，超时 ``<=0`` 视为不限）。"""
-    return HttpAligner(
-        base_url=backends.resolve_aligner_url(args.aligner_backend, args.aligner_url),
-        timeout=backends.resolve_timeout(args.aligner_timeout),
+def build_aligner_spec(args: argparse.Namespace) -> EndpointSpec:
+    """按 CLI 选项构造对齐节点规格（地址按后端选，超时 ``<=0`` 视为不限）。"""
+    return EndpointSpec(
+        capability="aligner",
+        backend=args.aligner_backend,
+        url=backends.resolve_aligner_url(args.aligner_backend, args.aligner_url),
+        request_timeout_s=backends.resolve_timeout(args.aligner_timeout),
     )
 
 
@@ -407,9 +410,9 @@ def run_batch(args: argparse.Namespace) -> int:
         return 1
 
     options = build_align_options(args)
-    aligner = build_aligner(args)
-    separator = build_separator(args)
-    service = KaraokeService(aligner=aligner, separator=separator)
+    aligner_spec = build_aligner_spec(args)
+    separator_spec = build_separator_spec(args)
+    pool = Pool()
     failures = 0
     try:
         for index, job in enumerate(jobs, start=1):
@@ -419,11 +422,19 @@ def run_batch(args: argparse.Namespace) -> int:
             if not json_mode:
                 print(f"[{index}/{len(jobs)}] {job.lyrics_path}")
             try:
-                result = process_job(
-                    job,
-                    service=service,
-                    options=replace(options, dump_dir=item_dump_dir),
-                )
+                with (
+                    pool.acquire(aligner_spec) as aligner_lease,
+                    pool.acquire(separator_spec) as separator_lease,
+                ):
+                    service = KaraokeService(
+                        aligner=aligner_lease.capability,
+                        separator=separator_lease.capability,
+                    )
+                    result = process_job(
+                        job,
+                        service=service,
+                        options=replace(options, dump_dir=item_dump_dir),
+                    )
             except Exception as exc:
                 failures += 1
                 # 逐项失败是**诊断**，不是结果：走日志（stderr + --log-file），
@@ -452,8 +463,7 @@ def run_batch(args: argparse.Namespace) -> int:
             finally:
                 release_item_resources()
     finally:
-        aligner.close()
-        separator.close()
+        pool.close()
 
     if not json_mode:
         print(f"Batch finished: {len(jobs) - failures} succeeded, {failures} failed")
@@ -474,14 +484,21 @@ def run_single(args: argparse.Namespace) -> int:
 
     job = BatchJob(Path(lyrics_src), Path(audio_src), Path(output_src))
     options = build_align_options(args)
-    aligner = build_aligner(args)
-    separator = build_separator(args)
-    service = KaraokeService(aligner=aligner, separator=separator)
+    aligner_spec = build_aligner_spec(args)
+    separator_spec = build_separator_spec(args)
+    pool = Pool()
     try:
-        result = process_job(job, service=service, options=options)
+        with (
+            pool.acquire(aligner_spec) as aligner_lease,
+            pool.acquire(separator_spec) as separator_lease,
+        ):
+            service = KaraokeService(
+                aligner=aligner_lease.capability,
+                separator=separator_lease.capability,
+            )
+            result = process_job(job, service=service, options=options)
     finally:
-        aligner.close()
-        separator.close()
+        pool.close()
     if getattr(args, "json", False):
         print(_report_json(result.report))
     else:

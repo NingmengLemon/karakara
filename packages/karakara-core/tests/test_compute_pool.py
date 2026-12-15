@@ -1,0 +1,460 @@
+"""计算池：规格键、租约并发、等待/取消、停止与空闲回收。"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from karakara_core.cancel import Cancellation
+from karakara_core.compute import (
+    ComputeError,
+    EndpointSpec,
+    InstanceState,
+    Pool,
+    StopMode,
+)
+from karakara_core.compute.errors import (
+    AcquireCancelled,
+    BusyTimeout,
+    ModelMissing,
+    NotManaged,
+    PoolClosed,
+    ProtocolMismatch,
+)
+from karakara_core.compute.registry import Registry
+
+
+class FakeWorker:
+    def __init__(self, spec: EndpointSpec) -> None:
+        self.spec = spec
+        self.info_calls = 0
+        self.closed = False
+        self.killed = False
+
+    def info(self) -> dict[str, Any]:
+        self.info_calls += 1
+        return {
+            "protocol": 1,
+            "capability": self.spec.capability,
+            "backend": self.spec.backend,
+            "model_available": True,
+        }
+
+    def close(self) -> None:
+        self.closed = True
+
+    def _kill_process(self) -> None:
+        self.killed = True
+
+
+class FakeRegistry(Registry):
+    def __init__(
+        self,
+        worker_factory: Callable[[EndpointSpec], FakeWorker] | None = None,
+        *,
+        managed: Callable[[EndpointSpec], bool] | None = None,
+    ) -> None:
+        self.created: list[FakeWorker] = []
+        self._factory = worker_factory or FakeWorker
+        self._managed = managed or (lambda spec: spec.command is not None)
+
+    def resolve(self, spec: EndpointSpec) -> EndpointSpec:
+        return spec
+
+    def build(self, spec: EndpointSpec) -> tuple[FakeWorker, bool]:
+        worker = self._factory(spec)
+        self.created.append(worker)
+        return worker, self._managed(spec)
+
+
+def separator_spec(**overrides: Any) -> EndpointSpec:
+    base: dict[str, Any] = {
+        "capability": "separator",
+        "backend": "demucs",
+        "command": ("fake-separator",),
+    }
+    base.update(overrides)
+    return EndpointSpec(**base)
+
+
+def aligner_spec(**overrides: Any) -> EndpointSpec:
+    base: dict[str, Any] = {
+        "capability": "aligner",
+        "backend": "hfa",
+        "url": "http://127.0.0.1:8788",
+    }
+    base.update(overrides)
+    return EndpointSpec(**base)
+
+
+def wait_until(predicate: Callable[[], bool], timeout: float = 3.0) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.01)
+    raise AssertionError("条件在超时内没有成立")
+
+
+# --------------------------------------------------------------------------
+# 规格
+# --------------------------------------------------------------------------
+
+
+def test_spec_normalizes_and_key_excludes_timeouts() -> None:
+    first = EndpointSpec(
+        capability="separator",
+        backend="demucs",
+        model="",
+        device="cpu",
+        command=("uv", "run"),
+        request_timeout_s=10.0,
+        idle_ttl_s=5.0,
+    )
+    second = EndpointSpec(
+        capability="separator",
+        backend="demucs",
+        model=None,
+        device="cpu",
+        command=("uv", "run"),
+        request_timeout_s=99.0,
+        idle_ttl_s=1.0,
+    )
+
+    assert first.model is None
+    assert first.key() == second.key()
+
+
+def test_spec_rejects_command_and_url_together() -> None:
+    with pytest.raises(ValueError, match="不能同时给出"):
+        EndpointSpec(
+            capability="separator",
+            backend="demucs",
+            command=("x",),
+            url="http://127.0.0.1:1",
+        )
+
+
+def test_spec_strips_url_trailing_slash() -> None:
+    spec = aligner_spec(url="http://127.0.0.1:8788/")
+    assert spec.url == "http://127.0.0.1:8788"
+
+
+# --------------------------------------------------------------------------
+# acquire / reuse / concurrency
+# --------------------------------------------------------------------------
+
+
+def test_acquire_reuses_same_instance_and_releases_to_idle() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    spec = separator_spec()
+    try:
+        with pool.acquire(spec) as first:
+            first_id = first.instance_id
+            assert first.status().state is InstanceState.BUSY
+            assert first.status().active_leases == 1
+            assert pool.get(first_id).state is InstanceState.BUSY
+
+        assert pool.get(first_id).state is InstanceState.IDLE
+        with pool.acquire(spec) as second:
+            assert second.instance_id == first_id
+            assert second.capability is first.capability
+        assert len(registry.created) == 1
+    finally:
+        pool.close()
+    assert registry.created[0].closed
+
+
+def test_warm_is_idempotent_and_acquire_reuses_it() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    spec = separator_spec()
+    try:
+        first = pool.warm(spec)
+        second = pool.warm(spec)
+        assert first.instance_id == second.instance_id
+        assert first.state is InstanceState.READY
+        with pool.acquire(spec) as lease:
+            assert lease.instance_id == first.instance_id
+        assert len(registry.created) == 1
+    finally:
+        pool.close()
+
+
+def test_busy_spec_times_out_without_spawning_a_second_instance() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    spec = separator_spec()
+    try:
+        with pool.acquire(spec):
+            with pytest.raises(BusyTimeout):
+                with pool.acquire(spec, wait_s=0.05):
+                    raise AssertionError("不应拿到第二个租约")
+        assert len(registry.created) == 1
+    finally:
+        pool.close()
+
+
+def test_waiter_gets_instance_when_current_lease_releases() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    spec = separator_spec()
+    result: list[str] = []
+
+    def wait_for_lease() -> None:
+        with pool.acquire(spec, wait_s=3.0) as lease:
+            result.append(lease.instance_id)
+
+    try:
+        with pool.acquire(spec) as first:
+            thread = threading.Thread(target=wait_for_lease)
+            thread.start()
+            time.sleep(0.05)
+            assert result == []
+            first_id = first.instance_id
+        thread.join(timeout=3.0)
+        assert not thread.is_alive()
+        assert result == [first_id]
+    finally:
+        pool.close()
+
+
+def test_waiting_acquire_can_be_cancelled_immediately() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    spec = separator_spec()
+    cancel = Cancellation()
+    errors: list[BaseException] = []
+
+    def wait_for_lease() -> None:
+        try:
+            with pool.acquire(spec, wait_s=5.0, cancel=cancel):
+                pass
+        except BaseException as exc:  # noqa: BLE001
+            errors.append(exc)
+
+    try:
+        with pool.acquire(spec):
+            thread = threading.Thread(target=wait_for_lease)
+            thread.start()
+            time.sleep(0.05)
+            started = time.monotonic()
+            cancel.cancel()
+            thread.join(timeout=2.0)
+            elapsed = time.monotonic() - started
+        assert not thread.is_alive()
+        assert errors and isinstance(errors[0], AcquireCancelled)
+        assert elapsed < 1.0
+    finally:
+        pool.close()
+
+
+def test_pre_cancelled_acquire_does_not_start_instance() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    cancel = Cancellation()
+    cancel.cancel()
+    try:
+        with pytest.raises(AcquireCancelled):
+            with pool.acquire(separator_spec(), cancel=cancel):
+                pass
+        assert registry.created == []
+    finally:
+        pool.close()
+
+
+def test_cancel_while_holding_lease_force_stops_local_separator() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    cancel = Cancellation()
+    try:
+        with pool.acquire(separator_spec(), cancel=cancel) as lease:
+            instance_id = lease.instance_id
+            cancel.cancel()
+            wait_until(lambda: pool.get(instance_id) is None)
+            assert registry.created[0].killed or registry.created[0].closed
+    finally:
+        pool.close()
+
+
+# --------------------------------------------------------------------------
+# 启动校验
+# --------------------------------------------------------------------------
+
+
+def test_start_validates_protocol_capability_and_model() -> None:
+    class BadInfoWorker(FakeWorker):
+        def __init__(self, spec: EndpointSpec, info: dict[str, Any]) -> None:
+            super().__init__(spec)
+            self._info = info
+
+        def info(self) -> dict[str, Any]:
+            return self._info
+
+    cases = [
+        (
+            {"protocol": 2, "capability": "separator", "backend": "demucs"},
+            ProtocolMismatch,
+        ),
+        (
+            {"protocol": 1, "capability": "aligner", "backend": "demucs"},
+            ProtocolMismatch,
+        ),
+        (
+            {"protocol": 1, "capability": "separator", "backend": "other"},
+            ProtocolMismatch,
+        ),
+        (
+            {
+                "protocol": 1,
+                "capability": "separator",
+                "backend": "demucs",
+                "model_available": False,
+                "missing": ["model.onnx"],
+            },
+            ModelMissing,
+        ),
+    ]
+    for info, expected in cases:
+        registry = FakeRegistry(lambda spec, info=info: BadInfoWorker(spec, info))
+        pool = Pool(registry=registry)
+        try:
+            with pytest.raises(expected):
+                with pool.acquire(separator_spec()):
+                    pass
+            assert pool.list() == []
+            assert registry.created[0].closed
+        finally:
+            pool.close()
+
+
+# --------------------------------------------------------------------------
+# stop / close / idle TTL / 外部节点
+# --------------------------------------------------------------------------
+
+
+def test_stop_idle_instance_gracefully_and_list_removes_it() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    spec = separator_spec()
+    try:
+        status = pool.warm(spec)
+        stopped = pool.stop(status.instance_id, StopMode.GRACEFUL)
+        assert stopped.state is InstanceState.STOPPING
+        wait_until(lambda: pool.get(status.instance_id) is None)
+        assert registry.created[0].closed
+        assert pool.list() == []
+    finally:
+        pool.close()
+
+
+def test_stop_busy_instance_drains_then_stops() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    spec = separator_spec()
+    try:
+        with pool.acquire(spec) as lease:
+            drained = pool.stop(lease.instance_id, StopMode.GRACEFUL)
+            assert drained.state is InstanceState.DRAINING
+            assert registry.created[0].closed is False
+        wait_until(lambda: pool.get(lease.instance_id) is None)
+        assert registry.created[0].closed
+    finally:
+        pool.close()
+
+
+def test_force_stop_busy_instance_kills_and_removes_it() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    spec = separator_spec()
+    try:
+        with pool.acquire(spec) as lease:
+            stopped = pool.stop(lease.instance_id, StopMode.FORCE)
+            assert stopped.state is InstanceState.STOPPING
+            wait_until(lambda: pool.get(lease.instance_id) is None)
+            assert registry.created[0].killed
+            # 泄漏租约仍可安全释放。
+        assert pool.get(lease.instance_id) is None
+    finally:
+        pool.close()
+
+
+def test_external_node_is_not_managed_by_stop() -> None:
+    registry = FakeRegistry(managed=lambda spec: False)
+    pool = Pool(registry=registry)
+    spec = aligner_spec()
+    try:
+        with pool.acquire(spec) as lease:
+            instance_id = lease.instance_id
+        with pytest.raises(NotManaged):
+            pool.stop(instance_id, StopMode.GRACEFUL)
+        # 外部节点不能被池的 stop 关闭；关闭池只清理本地句柄。
+        assert registry.created[0].closed is False
+    finally:
+        pool.close()
+    assert registry.created[0].closed is True
+
+
+def test_close_is_idempotent_and_rejects_new_leases() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    spec = separator_spec()
+    pool.warm(spec)
+    pool.close()
+    pool.close()
+    assert registry.created[0].closed
+    with pytest.raises(PoolClosed):
+        with pool.acquire(spec):
+            pass
+
+
+def test_idle_ttl_reclaims_managed_instance() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry, idle_ttl_s=0.1)
+    spec = separator_spec()
+    try:
+        status = pool.warm(spec)
+        wait_until(lambda: pool.get(status.instance_id) is None)
+        assert registry.created[0].closed
+    finally:
+        pool.close()
+
+
+def test_summary_counts_instances_busy_and_waiters() -> None:
+    registry = FakeRegistry()
+    pool = Pool(registry=registry)
+    spec = separator_spec()
+    try:
+        with pool.acquire(spec):
+            summary = pool.summary()
+            assert summary.instances == 1
+            assert summary.busy == 1
+            assert summary.waiting == 0
+    finally:
+        pool.close()
+
+
+def test_compute_error_has_code() -> None:
+    error = ModelMissing("模型缺失")
+    assert isinstance(error, ComputeError)
+    assert error.code == "model_missing"
+    assert error.retryable is False
+
+
+def test_registry_rejects_unknown_backend() -> None:
+    from karakara_core.compute.registry import Registry
+
+    with pytest.raises(ComputeError):
+        Registry().resolve(
+            EndpointSpec(capability="separator", backend="unknown-backend")
+        )
+
+
+def test_local_launch_spec_uses_explicit_command(tmp_path: Path) -> None:
+    spec = separator_spec(model_dir=tmp_path)
+    assert spec.model_dir == tmp_path

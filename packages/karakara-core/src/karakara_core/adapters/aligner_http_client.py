@@ -75,6 +75,20 @@ class HttpAlignerClient:
         resp.raise_for_status()
         return resp.json()
 
+    def info(self, timeout: float | None = None) -> dict[str, Any]:
+        """询问节点协议版本、能力、后端与模型可用性（不加载模型）。"""
+        url = f"{self.base_url}/v1/info"
+        resp = self.session.post(
+            url,
+            json={},
+            timeout=(self.timeout if timeout is None else timeout),
+        )
+        resp.raise_for_status()
+        payload = resp.json()
+        if not isinstance(payload, dict):
+            raise ValueError("节点 /v1/info 响应必须是 JSON 对象")
+        return payload
+
     def align(
         self,
         audio_path: PathLike[str],
