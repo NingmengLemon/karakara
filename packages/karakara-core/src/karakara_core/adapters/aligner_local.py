@@ -22,6 +22,7 @@ from karakara_core.adapters.aligner_http import (
 from karakara_core.adapters.aligner_http_client import HttpAlignerClient
 from karakara_core.capability import AlignedWord, LangCode
 from karakara_core.compute.errors import (
+    NodeExited,
     StartError,
     StopFailed,
     Stopped,
@@ -122,11 +123,26 @@ class SubprocessAligner:
             self._client = client
             self._token = token
 
+    @property
+    def usable(self) -> bool:
+        """当前实例还能接受请求；关闭或 worker 已退出时为 False。"""
+        if self._closed:
+            return False
+        local = self._local
+        return local is None or local.is_running()
+
     def _ensure_started(self) -> None:
         if self._closed:
             raise Stopped("SubprocessAligner 已关闭")
-        if self._client is None:
+        local = self._local
+        if local is None:
             self._spawn()
+        elif not local.is_running():
+            code = local.returncode
+            raise NodeExited(
+                f"对齐 worker 已退出（returncode={code}），启动命令: "
+                f"{' '.join(self._command)}"
+            )
 
     def cancel(self) -> None:
         """非阻塞地请求节点取消当前对齐请求；不停止本地对齐服务。"""

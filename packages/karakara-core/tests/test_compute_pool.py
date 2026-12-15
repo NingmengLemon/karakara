@@ -47,7 +47,7 @@ class FakeWorker:
     def close(self) -> None:
         self.closed = True
 
-    def _kill_process(self) -> None:
+    def force_stop(self) -> None:
         self.killed = True
 
 

@@ -63,6 +63,8 @@ class NodeInstance:
     stop_thread: object | None = field(default=None, repr=False)
     force_requested: bool = False
     force_thread_started: bool = False
+    start_error: BaseException | None = field(default=None, repr=False)
+    retired: bool = False
 
     def status(self) -> InstanceStatus:
         return InstanceStatus(

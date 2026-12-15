@@ -54,6 +54,9 @@ class DefaultRegistry(Registry):
                     HttpSeparator(
                         spec.url,
                         token=self._node_token,
+                        model=spec.model,
+                        device=spec.device,
+                        model_dir=spec.model_dir,
                         request_timeout_s=spec.request_timeout_s,
                     ),
                     False,
