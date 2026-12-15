@@ -82,6 +82,8 @@ class _EngineRequestThread(QThread):
 class EngineDialog(QDialog):
     """读取 manifest 特性位后决定可用操作；engine 不可用时只报告状态。"""
 
+    engine_shutdown_sent = Signal()
+
     def __init__(
         self,
         parent: QWidget | None = None,
@@ -389,6 +391,7 @@ class EngineDialog(QDialog):
 
         def _on_success(_result: Any) -> None:
             self._set_status(tr("engine.shutdown_sent"))
+            self.engine_shutdown_sent.emit()
 
         def _on_error(error: str) -> None:
             self.last_error = error

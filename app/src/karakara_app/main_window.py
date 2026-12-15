@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import copy
 import shutil
+import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import soundfile as sf
 from karakara_core.reports import ProgressEvent, RunReport
 from karakara_core.service import AlignResult
 from lemony_lrc_parser import Lyrics
-from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QThread, QTimer
+from PySide6.QtCore import QSettings, QSignalBlocker, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QAction, QCloseEvent, QColor, QKeySequence, QPalette
 from PySide6.QtWidgets import (
     QApplication,
@@ -48,7 +49,11 @@ from karakara_app.audio import (
     output_devices,
 )
 from karakara_app.engine_dialog import EngineDialog
-from karakara_app.engine_launcher import EngineLauncher, EngineSession
+from karakara_app.engine_launcher import (
+    EngineLaunchCancelled,
+    EngineLauncher,
+    EngineSession,
+)
 from karakara_app.i18n import current_language, set_language, tr
 from karakara_app.lrc import (
     PLACEHOLDER_LINE_MS,
@@ -150,6 +155,54 @@ def apply_dark_theme(app: QApplication) -> None:
     )
 
 
+class _LaunchCancel:
+    """跨线程取消引擎启动的轻量令牌。"""
+
+    def __init__(self) -> None:
+        self._event = threading.Event()
+
+    def cancel(self) -> None:
+        self._event.set()
+
+    def is_cancelled(self) -> bool:
+        return self._event.is_set()
+
+
+class _EngineLaunchThread(QThread):
+    """在后台线程调用 EngineLauncher.ensure_running，不阻塞 Qt 主线程。"""
+
+    succeeded = Signal(object)
+    failed = Signal(object)
+
+    def __init__(
+        self,
+        launcher: EngineLauncher,
+        url: str,
+        existing: EngineSession | None,
+        cancel: _LaunchCancel,
+    ) -> None:
+        super().__init__(None)
+        self._launcher = launcher
+        self._url = url
+        self._existing = existing
+        self._cancel = cancel
+
+    def run(self) -> None:
+        try:
+            session = self._launcher.ensure_running(
+                self._url,
+                existing=self._existing,
+                cancel=self._cancel,
+            )
+        except BaseException as exc:  # noqa: BLE001 - 经信号回传主线程处理
+            self.failed.emit(exc)
+        else:
+            self.succeeded.emit(session)
+
+
+_ACTIVE_LAUNCH_THREADS: set[_EngineLaunchThread] = set()
+
+
 class MainWindow(QMainWindow):
     def __init__(
         self,
@@ -187,6 +240,10 @@ class MainWindow(QMainWindow):
         self._shutting_down = False
         self._engine_launcher = EngineLauncher()
         self._engine_session: EngineSession | None = None
+        self._engine_launch_thread: _EngineLaunchThread | None = None
+        self._engine_launch_cancel: _LaunchCancel | None = None
+        self._engine_launch_progress: QProgressDialog | None = None
+        self._engine_status_key = "engine.status_not_started"
         self._action_keys: list[tuple[QAction, str]] = []
         self._language_actions: dict[str, QAction] = {}
         # audio 是派生值，唯一 owner 是 audios + project.audio_tracks。
@@ -491,6 +548,10 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(self.splitter)
         self.resize(1_500, 900)
 
+        self.btn_engine_status = QPushButton(tr(self._engine_status_key), self)
+        self.btn_engine_status.setFlat(True)
+        self.btn_engine_status.clicked.connect(self.open_engine_instances)
+        self.statusBar().addPermanentWidget(self.btn_engine_status)
         self.statusBar().showMessage(tr("ui.hint_start"))
 
     def set_ui_language(self, language: str) -> None:
@@ -525,6 +586,7 @@ class MainWindow(QMainWindow):
         self.statusBar().showMessage(tr("status.preferences_saved"))
 
     def retranslate_ui(self) -> None:
+        self._set_engine_status_key(self._engine_status_key)
         for action, key in self._action_keys:
             if action is self.action_play:
                 action.setText(
@@ -1026,7 +1088,7 @@ class MainWindow(QMainWindow):
             return
         settings = replace(
             dialog.settings(),
-            engine_url=self._last_align_settings.resolved_engine_url(),
+            engine_url=self._last_align_settings.engine_url,
         )
         self._last_separate_settings = settings
         source = self._audio_file_path(track.path)
@@ -1055,36 +1117,38 @@ class MainWindow(QMainWindow):
         settings: SeparateSettings,
         source_id: str,
     ) -> None:
-        if not self._ensure_engine(settings.resolved_engine_url()):
-            return
-        thread = QThread(self)
-        worker = SeparateWorker(source, dest, settings)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.finished.connect(self._on_separate_finished)
-        worker.failed.connect(self._on_separate_failed)
-        worker.finished.connect(thread.quit)
-        worker.failed.connect(thread.quit)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(self._on_separate_thread_finished)
-        self._separate_thread = thread
-        self._separate_worker = worker
-        self._separate_source_id = source_id
-        progress = QProgressDialog(
-            tr("status.separating_audio", name=source.name),
-            "",
-            0,
-            0,
-            self,
-        )
-        progress.setWindowTitle(tr("dialog.separate_audio"))
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setCancelButton(None)
-        progress.setMinimumDuration(0)
-        progress.show()
-        self._separate_progress = progress
-        thread.start()
+        def _launch(session: EngineSession) -> None:
+            effective = replace(settings, engine_url=session.base_url)
+            thread = QThread(self)
+            worker = SeparateWorker(source, dest, effective)
+            worker.moveToThread(thread)
+            thread.started.connect(worker.run)
+            worker.finished.connect(self._on_separate_finished)
+            worker.failed.connect(self._on_separate_failed)
+            worker.finished.connect(thread.quit)
+            worker.failed.connect(thread.quit)
+            thread.finished.connect(worker.deleteLater)
+            thread.finished.connect(thread.deleteLater)
+            thread.finished.connect(self._on_separate_thread_finished)
+            self._separate_thread = thread
+            self._separate_worker = worker
+            self._separate_source_id = source_id
+            progress = QProgressDialog(
+                tr("status.separating_audio", name=source.name),
+                "",
+                0,
+                0,
+                self,
+            )
+            progress.setWindowTitle(tr("dialog.separate_audio"))
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setCancelButton(None)
+            progress.setMinimumDuration(0)
+            progress.show()
+            self._separate_progress = progress
+            thread.start()
+
+        self._ensure_engine_async(settings.engine_url, _launch)
 
     def _close_separate_progress(self) -> None:
         if self._separate_progress is not None:
@@ -1780,39 +1844,152 @@ class MainWindow(QMainWindow):
         index = track.lines.index(line)
         self.open_align_dialog(only_lines=(index,))
 
-    def _ensure_engine(self, engine_url: str | None = None) -> bool:
-        """确保目标 engine 可用：已有健康的作为 attached，缺失时拉起 owned。"""
-        url = engine_url or self._last_align_settings.resolved_engine_url()
-        try:
-            session = self._engine_launcher.ensure_running(
-                url, existing=self._engine_session
+    def _set_engine_status_key(self, key: str) -> None:
+        self._engine_status_key = key
+        if hasattr(self, "btn_engine_status"):
+            self.btn_engine_status.setText(tr(key))
+
+    def _on_engine_shutdown_from_dialog(self) -> None:
+        session, self._engine_session = self._engine_session, None
+        if session is not None and session.job is not None:
+            session.job.close()
+        self._set_engine_status_key("engine.status_not_started")
+
+    def _cancel_engine_launch(self) -> None:
+        token = self._engine_launch_cancel
+        if token is not None:
+            token.cancel()
+
+    def _ensure_engine_async(
+        self,
+        engine_url: str | None,
+        on_ready: Any,
+    ) -> None:
+        """在后台线程确保目标 engine 可用，完成后把真实 ``EngineSession`` 交给回调。"""
+        if self._engine_launch_thread is not None:
+            self.statusBar().showMessage(tr("engine.starting_prompt"))
+            return
+        url = self._last_align_settings.engine_url if engine_url is None else engine_url
+        cancel = _LaunchCancel()
+        self._engine_launch_cancel = cancel
+        self._set_engine_status_key("engine.status_starting")
+        self.statusBar().showMessage(tr("engine.starting_prompt"))
+
+        progress = QProgressDialog(
+            tr("engine.starting_prompt"),
+            tr("action.cancel"),
+            0,
+            0,
+            self,
+        )
+        progress.setWindowTitle(tr("engine.title"))
+        progress.setWindowModality(Qt.WindowModality.WindowModal)
+        progress.setMinimumDuration(200)
+        progress.canceled.connect(self._cancel_engine_launch)
+        self._engine_launch_progress = progress
+
+        thread = _EngineLaunchThread(
+            self._engine_launcher,
+            url,
+            self._engine_session,
+            cancel,
+        )
+        self._engine_launch_thread = thread
+        _ACTIVE_LAUNCH_THREADS.add(thread)
+
+        def _cleanup_thread() -> None:
+            _ACTIVE_LAUNCH_THREADS.discard(thread)
+            thread.deleteLater()
+
+        def _close_progress() -> None:
+            if self._engine_launch_progress is progress:
+                self._engine_launch_progress = None
+            progress.close()
+            progress.deleteLater()
+
+        def _on_succeeded(session: EngineSession) -> None:
+            if self._engine_launch_thread is thread:
+                self._engine_launch_thread = None
+                self._engine_launch_cancel = None
+            _close_progress()
+            if self._shutting_down:
+                if session.owned and session is not self._engine_session:
+                    self._engine_launcher.close(session)
+                return
+            if self._engine_session is not None and session is not self._engine_session:
+                self._engine_launcher.close(self._engine_session)
+            self._engine_session = session
+            self._set_engine_status_key(
+                "engine.status_owned" if session.owned else "engine.status_attached"
             )
-        except Exception as exc:  # noqa: BLE001 - 计算不可用时明确报错
+            on_ready(session)
+
+        def _on_failed(exc: BaseException) -> None:
+            if self._engine_launch_thread is thread:
+                self._engine_launch_thread = None
+                self._engine_launch_cancel = None
+            _close_progress()
+            if self._shutting_down:
+                return
+            if isinstance(exc, EngineLaunchCancelled):
+                self._set_engine_status_key(
+                    "engine.status_owned"
+                    if self._engine_session and self._engine_session.owned
+                    else (
+                        "engine.status_attached"
+                        if self._engine_session
+                        else "engine.status_not_started"
+                    )
+                )
+                self.statusBar().showMessage(tr("engine.launch_cancelled"))
+                return
+            self._set_engine_status_key("engine.status_unavailable")
             QMessageBox.critical(self, tr("dialog.engine_unavailable"), str(exc))
             self.statusBar().showMessage(tr("status.engine_unavailable", error=exc))
-            return False
-        if self._engine_session is not None and session is not self._engine_session:
-            self._engine_launcher.close(self._engine_session)
-        self._engine_session = session
-        return True
+
+        thread.finished.connect(_cleanup_thread)
+        thread.succeeded.connect(_on_succeeded)
+        thread.failed.connect(_on_failed)
+        thread.start()
 
     def _shutdown_engine(self) -> None:
+        self._cancel_engine_launch()
         session, self._engine_session = self._engine_session, None
+        self._set_engine_status_key("engine.status_not_started")
         if session is not None:
             try:
                 self._engine_launcher.close(session)
             except Exception:  # noqa: BLE001 - 退出路径不再弹窗
                 pass
 
+    def _owned_engine_has_active_jobs(self) -> bool:
+        session = self._engine_session
+        if session is None or not session.owned:
+            return False
+        try:
+            import requests
+
+            resp = requests.get(f"{session.base_url}/v1/health", timeout=1.0)
+            if not resp.ok:
+                return False
+            pool = resp.json().get("pool")
+            if isinstance(pool, dict):
+                return int(pool.get("busy", 0)) + int(pool.get("waiting", 0)) > 0
+        except Exception:  # noqa: BLE001 - 探测失败不阻断关闭
+            return False
+        return False
+
     def open_engine_instances(self) -> None:
-        if not self._ensure_engine():
-            return
-        dialog = EngineDialog(
-            self,
-            engine_url=self._last_align_settings.resolved_engine_url(),
-            settings=self._last_align_settings,
-        )
-        dialog.exec()
+        def _open(session: EngineSession) -> None:
+            dialog = EngineDialog(
+                self,
+                engine_url=session.base_url,
+                settings=self._last_align_settings,
+            )
+            dialog.engine_shutdown_sent.connect(self._on_engine_shutdown_from_dialog)
+            dialog.exec()
+
+        self._ensure_engine_async(None, _open)
 
     def open_align_dialog(self, only_lines: tuple[int, ...] | None = None) -> None:
         if self._align_thread is not None:
@@ -1852,33 +2029,35 @@ class MainWindow(QMainWindow):
     def _start_align(
         self, audio_path: Path, lyrics: Lyrics, settings: AlignSettings
     ) -> None:
-        if not self._ensure_engine(settings.resolved_engine_url()):
-            return
-        thread = QThread(self)
-        worker = AlignWorker(audio_path, lyrics, settings)
-        worker.moveToThread(thread)
-        thread.started.connect(worker.run)
-        worker.progress.connect(self._on_align_progress)
-        worker.finished.connect(self._on_align_finished)
-        worker.failed.connect(self._on_align_failed)
-        worker.cancelled.connect(self._on_align_cancelled)
-        for signal in (worker.finished, worker.failed, worker.cancelled):
-            signal.connect(thread.quit)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.finished.connect(self._on_align_thread_finished)
-        self._align_thread = thread
-        self._align_worker = worker
-        progress = QProgressDialog("Starting alignment...", "Cancel", 0, 0, self)
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(0)
-        progress.setAutoClose(False)
-        progress.setAutoReset(False)
-        progress.canceled.connect(self._cancel_align)
-        progress.show()
-        self._align_progress = progress
-        self.action_align.setEnabled(False)
-        thread.start()
+        def _launch(session: EngineSession) -> None:
+            effective = replace(settings, engine_url=session.base_url)
+            thread = QThread(self)
+            worker = AlignWorker(audio_path, lyrics, effective)
+            worker.moveToThread(thread)
+            thread.started.connect(worker.run)
+            worker.progress.connect(self._on_align_progress)
+            worker.finished.connect(self._on_align_finished)
+            worker.failed.connect(self._on_align_failed)
+            worker.cancelled.connect(self._on_align_cancelled)
+            for signal in (worker.finished, worker.failed, worker.cancelled):
+                signal.connect(thread.quit)
+            thread.finished.connect(worker.deleteLater)
+            thread.finished.connect(thread.deleteLater)
+            thread.finished.connect(self._on_align_thread_finished)
+            self._align_thread = thread
+            self._align_worker = worker
+            progress = QProgressDialog("Starting alignment...", "Cancel", 0, 0, self)
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setMinimumDuration(0)
+            progress.setAutoClose(False)
+            progress.setAutoReset(False)
+            progress.canceled.connect(self._cancel_align)
+            progress.show()
+            self._align_progress = progress
+            self.action_align.setEnabled(False)
+            thread.start()
+
+        self._ensure_engine_async(settings.engine_url, _launch)
 
     def _cancel_align(self) -> None:
         if self._align_worker is not None:
@@ -2537,6 +2716,16 @@ class MainWindow(QMainWindow):
             )
             event.ignore()
             return
+        if self._owned_engine_has_active_jobs():
+            answer = QMessageBox.question(
+                self,
+                tr("engine.title"),
+                tr("engine.close_busy_confirm"),
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            )
+            if answer != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
         if not (self.history.dirty or self._draft_dirty) or (
             not self.project.audio_tracks
             and not any(

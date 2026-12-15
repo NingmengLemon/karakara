@@ -402,3 +402,62 @@ def test_owned_engine_is_closed_but_attached_session_is_not(
     window2._engine_session = attached
     window2.close()
     assert closed == [owned]
+
+
+def test_main_window_async_engine_launch_propagates_dynamic_port_without_blocking_ui(
+    qapp: QApplication,
+) -> None:
+    from PySide6.QtCore import QTimer
+
+    dynamic_url = "http://127.0.0.1:54321"
+    ticks = 0
+
+    class SlowLauncher:
+        def ensure_running(
+            self,
+            url: str = "",
+            *,
+            existing: EngineSession | None = None,
+            cancel: Any = None,
+        ) -> EngineSession:
+            assert url == ""
+            time.sleep(0.15)
+            return EngineSession(base_url=dynamic_url, owned=True)
+
+        def close(self, session: EngineSession) -> None:
+            pass
+
+    window = MainWindow(Project.empty())
+    window._engine_launcher = cast(Any, SlowLauncher())
+    received: list[str] = []
+
+    timer = QTimer()
+    timer.setInterval(20)
+
+    def _on_tick() -> None:
+        nonlocal ticks
+        ticks += 1
+
+    timer.timeout.connect(_on_tick)
+    timer.start()
+    try:
+        window._ensure_engine_async(
+            None, lambda session: received.append(session.base_url)
+        )
+        deadline = time.monotonic() + 3.0
+        while not received and time.monotonic() < deadline:
+            qapp.processEvents()
+            time.sleep(0.01)
+    finally:
+        timer.stop()
+
+    assert received == [dynamic_url]
+    assert ticks >= 2, "后台启动期间 Qt 主线程应保持可响应"
+    assert window._engine_session is not None
+    assert window._engine_session.base_url == dynamic_url
+    assert window._engine_status_key == "engine.status_owned"
+
+    window._on_engine_shutdown_from_dialog()
+    assert window._engine_session is None
+    assert window._engine_status_key == "engine.status_not_started"
+    window.close()

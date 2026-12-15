@@ -416,8 +416,6 @@ class TapWorkspace(QDialog):
         self._start_gap_align(audio, specs)
 
     def _start_whole_align(self, audio: AudioTrack) -> None:
-        if not self.main_window._ensure_engine():
-            return
         try:
             lyrics = draft_to_alignment_lyrics(
                 self.draft, duration_ms=max(1.0, audio.duration_ms)
@@ -425,93 +423,102 @@ class TapWorkspace(QDialog):
         except ValueError as exc:
             QMessageBox.warning(self, tr("tap.align"), str(exc))
             return
-        worker = AlignWorker(
-            self.main_window._audio_file_path(audio.path),
-            lyrics,
-            replace(
-                self.main_window.last_align_settings,
-                only_lines=None,
-                trim_line_tail=False,
-                offset_ms=0.0,
-            ),
-        )
-        thread = QThread(self)
-        worker.moveToThread(thread)
-        progress = QProgressDialog(
-            tr("tap.aligning"),
-            tr("action.cancel"),
-            0,
-            len(self.draft.lines),
-            self,
-        )
-        progress.setWindowTitle(tr("tap.align"))
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(0)
-        progress.setAutoClose(False)
-        progress.setAutoReset(False)
-        progress.canceled.connect(worker.request_cancel)
-        progress.show()
-        self._align_worker = worker
-        self._align_thread = thread
-        self._align_progress = progress
-        thread.started.connect(worker.run)
-        worker.progress.connect(self._on_align_progress)
-        worker.finished.connect(self._on_align_finished)
-        worker.failed.connect(self._on_align_failed)
-        worker.cancelled.connect(self._on_align_cancelled)
-        worker.finished.connect(thread.quit)
-        worker.failed.connect(thread.quit)
-        worker.cancelled.connect(thread.quit)
-        thread.finished.connect(self._on_align_thread_finished)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.start()
+
+        def _launch(session: object) -> None:
+            base_url = str(getattr(session, "base_url", ""))
+            worker = AlignWorker(
+                self.main_window._audio_file_path(audio.path),
+                lyrics,
+                replace(
+                    self.main_window.last_align_settings,
+                    engine_url=base_url,
+                    only_lines=None,
+                    trim_line_tail=False,
+                    offset_ms=0.0,
+                ),
+            )
+            thread = QThread(self)
+            worker.moveToThread(thread)
+            progress = QProgressDialog(
+                tr("tap.aligning"),
+                tr("action.cancel"),
+                0,
+                len(self.draft.lines),
+                self,
+            )
+            progress.setWindowTitle(tr("tap.align"))
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setMinimumDuration(0)
+            progress.setAutoClose(False)
+            progress.setAutoReset(False)
+            progress.canceled.connect(worker.request_cancel)
+            progress.show()
+            self._align_worker = worker
+            self._align_thread = thread
+            self._align_progress = progress
+            thread.started.connect(worker.run)
+            worker.progress.connect(self._on_align_progress)
+            worker.finished.connect(self._on_align_finished)
+            worker.failed.connect(self._on_align_failed)
+            worker.cancelled.connect(self._on_align_cancelled)
+            worker.finished.connect(thread.quit)
+            worker.failed.connect(thread.quit)
+            worker.cancelled.connect(thread.quit)
+            thread.finished.connect(self._on_align_thread_finished)
+            thread.finished.connect(worker.deleteLater)
+            thread.finished.connect(thread.deleteLater)
+            thread.start()
+
+        self.main_window._ensure_engine_async(None, _launch)
 
     def _start_gap_align(self, audio: AudioTrack, specs: list[DraftGapSpec]) -> None:
-        if not self.main_window._ensure_engine():
-            return
-        worker = DraftGapWorker(
-            self.main_window._audio_file_path(audio.path),
-            specs,
-            audio.offset_ms,
-            replace(
-                self.main_window.last_align_settings,
-                only_lines=None,
-                trim_line_tail=False,
-                offset_ms=0.0,
-            ),
-        )
-        thread = QThread(self)
-        worker.moveToThread(thread)
-        progress = QProgressDialog(
-            tr("tap.gap_aligning"),
-            tr("action.cancel"),
-            0,
-            len(specs),
-            self,
-        )
-        progress.setWindowTitle(tr("tap.align"))
-        progress.setWindowModality(Qt.WindowModality.WindowModal)
-        progress.setMinimumDuration(0)
-        progress.setAutoClose(False)
-        progress.setAutoReset(False)
-        progress.canceled.connect(worker.request_cancel)
-        progress.show()
-        self._gap_worker = worker
-        self._gap_thread = thread
-        self._gap_progress = progress
-        thread.started.connect(worker.run)
-        worker.progress.connect(self._on_gap_progress)
-        worker.finished.connect(self._on_gap_finished)
-        worker.failed.connect(self._on_gap_failed)
-        worker.cancelled.connect(self._on_gap_cancelled)
-        worker.finished.connect(thread.quit)
-        worker.failed.connect(thread.quit)
-        worker.cancelled.connect(thread.quit)
-        thread.finished.connect(self._on_gap_thread_finished)
-        thread.finished.connect(worker.deleteLater)
-        thread.finished.connect(thread.deleteLater)
-        thread.start()
+        def _launch(session: object) -> None:
+            base_url = str(getattr(session, "base_url", ""))
+            worker = DraftGapWorker(
+                self.main_window._audio_file_path(audio.path),
+                specs,
+                audio.offset_ms,
+                replace(
+                    self.main_window.last_align_settings,
+                    engine_url=base_url,
+                    only_lines=None,
+                    trim_line_tail=False,
+                    offset_ms=0.0,
+                ),
+            )
+            thread = QThread(self)
+            worker.moveToThread(thread)
+            progress = QProgressDialog(
+                tr("tap.gap_aligning"),
+                tr("action.cancel"),
+                0,
+                len(specs),
+                self,
+            )
+            progress.setWindowTitle(tr("tap.align"))
+            progress.setWindowModality(Qt.WindowModality.WindowModal)
+            progress.setMinimumDuration(0)
+            progress.setAutoClose(False)
+            progress.setAutoReset(False)
+            progress.canceled.connect(worker.request_cancel)
+            progress.show()
+            self._gap_worker = worker
+            self._gap_thread = thread
+            self._gap_progress = progress
+            thread.started.connect(worker.run)
+            worker.progress.connect(self._on_gap_progress)
+            worker.finished.connect(self._on_gap_finished)
+            worker.failed.connect(self._on_gap_failed)
+            worker.cancelled.connect(self._on_gap_cancelled)
+            worker.finished.connect(thread.quit)
+            worker.failed.connect(thread.quit)
+            worker.cancelled.connect(thread.quit)
+            thread.finished.connect(self._on_gap_thread_finished)
+            thread.finished.connect(worker.deleteLater)
+            thread.finished.connect(thread.deleteLater)
+            thread.start()
+
+        self.main_window._ensure_engine_async(None, _launch)
 
     def _on_gap_progress(self, event) -> None:  # noqa: ANN001
         if self._gap_progress is None:
