@@ -10,7 +10,8 @@ import logging
 import os
 
 from karakara_runtime.logging import add_log_file_argument, setup_worker_logging
-from karakara_runtime.node import Capability, run_uvicorn_node
+from karakara_runtime.node import Capability
+from karakara_runtime.node_server import run_uvicorn_node
 
 from karakara_align_hfa.inference import _load_inference
 from karakara_align_hfa.server import DEFAULT_HOST, DEFAULT_PORT, app

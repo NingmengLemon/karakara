@@ -27,9 +27,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from karakara_runtime.node import (
     Capability,
     ErrorCode,
-    classify_backend_error,
     error_body,
     info_body,
+)
+from karakara_runtime.node_server import (
+    classify_backend_error,
     verify_bearer_token,
 )
 

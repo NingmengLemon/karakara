@@ -212,6 +212,7 @@ class HttpSeparator:
             data["stems"] = json.dumps(requested, ensure_ascii=False)
         with self._lock:
             self._active_request_id = request_id
+        should_release = False
         try:
             try:
                 with audio.open("rb") as handle:
@@ -226,6 +227,7 @@ class HttpSeparator:
                 raise ComputeTimeout("等待分离节点响应超时") from exc
             except requests.RequestException as exc:
                 raise Crashed(f"分离请求中途连接中断: {exc}") from exc
+            should_release = True
             payload = self._json(response)
             returned_id = payload.get("request_id") or request_id
             if not isinstance(returned_id, str):
@@ -259,7 +261,9 @@ class HttpSeparator:
             with self._lock:
                 if self._active_request_id == request_id:
                     self._active_request_id = None
-            self._release_request(node_request_id)
+                closed = self._closed
+            if should_release and not closed:
+                self._release_request(node_request_id)
 
     def _download_artifact(
         self,

@@ -21,8 +21,10 @@ from karakara_runtime.node import (
     PROTOCOL_VERSION,
     Capability,
     ErrorCode,
-    classify_backend_error,
     error_body,
+)
+from karakara_runtime.node_server import (
+    classify_backend_error,
     verify_bearer_token,
 )
 from pydantic import BaseModel

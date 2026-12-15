@@ -15,7 +15,8 @@ from fastapi import Depends, FastAPI, Request
 from karakara_core.adapters import DefaultRegistry
 from karakara_core.compute import EndpointSpec, Pool
 from karakara_core.compute.errors import ComputeError
-from karakara_runtime.node import PROTOCOL_VERSION, verify_bearer_token
+from karakara_runtime.node import PROTOCOL_VERSION
+from karakara_runtime.node_server import verify_bearer_token
 
 from karakara_engine.app.error_handlers import install_error_handlers
 from karakara_engine.config import Settings

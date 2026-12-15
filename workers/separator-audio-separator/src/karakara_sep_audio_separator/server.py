@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import FastAPI, Request
-from karakara_runtime.node import Capability, run_uvicorn_node
+from karakara_runtime.node import Capability
+from karakara_runtime.node_server import run_uvicorn_node
 from karakara_runtime.separator_node import (
     ApiError,
     SeparatorBackend,
