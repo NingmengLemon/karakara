@@ -13,12 +13,15 @@ from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
 
+from karakara_core.backends import ALIGNER_BACKENDS, SEPARATOR_BACKENDS
 from PySide6.QtCore import Qt, QThread, Signal
 from PySide6.QtGui import QCloseEvent, QShowEvent
 from PySide6.QtWidgets import (
     QApplication,
+    QComboBox,
     QDialog,
     QDialogButtonBox,
+    QGroupBox,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -32,6 +35,14 @@ from PySide6.QtWidgets import (
 from karakara_app.engine.client import DEFAULT_ENGINE_URL, EngineClient
 from karakara_app.engine.settings import AlignSettings
 from karakara_app.i18n import tr
+
+#: 实例表列索引。
+_COL_ID = 6
+_DEVICE_OPTIONS: tuple[tuple[str, str | None], ...] = (
+    ("engine.device_auto", None),
+    ("cuda", "cuda"),
+    ("cpu", "cpu"),
+)
 
 #: 托管尚未退出的后台线程引用，防止对话框关闭后 Python GC 提前回收正在运行的 QThread。
 _ACTIVE_THREADS: set[_EngineRequestThread] = set()
@@ -100,7 +111,7 @@ class EngineDialog(QDialog):
         self._busy = False
         self._closing = False
         self.setWindowTitle(tr("engine.title"))
-        self.setMinimumWidth(620)
+        self.setMinimumWidth(760)
         layout = QVBoxLayout(self)
 
         row = QHBoxLayout()
@@ -116,11 +127,13 @@ class EngineDialog(QDialog):
         self.status.setWordWrap(True)
         layout.addWidget(self.status)
 
-        self.table = QTableWidget(0, 5, self)
+        self.table = QTableWidget(0, 7, self)
         self.table.setHorizontalHeaderLabels(
             [
                 tr("engine.column_capability"),
                 tr("engine.column_backend"),
+                tr("engine.column_model"),
+                tr("engine.column_device"),
                 tr("engine.column_state"),
                 tr("engine.column_managed"),
                 tr("engine.column_id"),
@@ -131,24 +144,64 @@ class EngineDialog(QDialog):
         self.table.horizontalHeader().setStretchLastSection(True)
         layout.addWidget(self.table, 1)
 
-        actions = QHBoxLayout()
+        launch_group = QGroupBox(tr("engine.launch_workers"), self)
+        launch_layout = QVBoxLayout(launch_group)
+
+        sep_row = QHBoxLayout()
+        sep_row.addWidget(QLabel(tr("engine.separator_backend")))
+        self.separator_backend_combo = QComboBox(self)
+        for name, backend in SEPARATOR_BACKENDS.items():
+            self.separator_backend_combo.addItem(name)
+            self.separator_backend_combo.setItemData(
+                self.separator_backend_combo.count() - 1, backend.description, 3
+            )
+        self.separator_backend_combo.setCurrentText(self.settings.separator_backend)
+        sep_row.addWidget(self.separator_backend_combo)
+
+        sep_row.addWidget(QLabel(tr("engine.column_model")))
+        self.separator_model_edit = QLineEdit(self.settings.separator_model, self)
+        self.separator_model_edit.setPlaceholderText(tr("engine.model_hint"))
+        sep_row.addWidget(self.separator_model_edit, 1)
+
+        sep_row.addWidget(QLabel(tr("engine.column_device")))
+        self.separator_device_combo = QComboBox(self)
+        for label_or_key, value in _DEVICE_OPTIONS:
+            label = tr(label_or_key) if value is None else label_or_key
+            self.separator_device_combo.addItem(label, value)
+        sep_row.addWidget(self.separator_device_combo)
+
         self.warm_separator_button = QPushButton(tr("engine.warm_separator"))
         self.warm_separator_button.clicked.connect(self.warm_separator)
+        sep_row.addWidget(self.warm_separator_button)
+        launch_layout.addLayout(sep_row)
+
+        align_row = QHBoxLayout()
+        align_row.addWidget(QLabel(tr("engine.aligner_backend")))
+        self.aligner_backend_combo = QComboBox(self)
+        for name, backend in ALIGNER_BACKENDS.items():
+            self.aligner_backend_combo.addItem(name)
+            self.aligner_backend_combo.setItemData(
+                self.aligner_backend_combo.count() - 1, backend.description, 3
+            )
+        self.aligner_backend_combo.setCurrentText(self.settings.aligner_backend)
+        align_row.addWidget(self.aligner_backend_combo)
+        align_row.addStretch(1)
         self.warm_aligner_button = QPushButton(tr("engine.warm_aligner"))
         self.warm_aligner_button.clicked.connect(self.warm_aligner)
+        align_row.addWidget(self.warm_aligner_button)
+        launch_layout.addLayout(align_row)
+        layout.addWidget(launch_group)
+
+        actions = QHBoxLayout()
         self.stop_graceful_button = QPushButton(tr("engine.stop_graceful"))
         self.stop_graceful_button.clicked.connect(
             lambda: self.stop_selected("graceful")
         )
         self.stop_force_button = QPushButton(tr("engine.stop_force"))
         self.stop_force_button.clicked.connect(lambda: self.stop_selected("force"))
-        for button in (
-            self.warm_separator_button,
-            self.warm_aligner_button,
-            self.stop_graceful_button,
-            self.stop_force_button,
-        ):
-            actions.addWidget(button)
+        actions.addWidget(self.stop_graceful_button)
+        actions.addWidget(self.stop_force_button)
+        actions.addStretch(1)
         layout.addLayout(actions)
 
         bottom = QHBoxLayout()
@@ -173,13 +226,17 @@ class EngineDialog(QDialog):
         has_instances = enabled and "instances" in self.capabilities
         has_shutdown = enabled and "shutdown" in self.capabilities
         self.refresh_button.setEnabled(enabled)
-        for button in (
+        for widget in (
+            self.separator_backend_combo,
+            self.separator_model_edit,
+            self.separator_device_combo,
+            self.aligner_backend_combo,
             self.warm_separator_button,
             self.warm_aligner_button,
             self.stop_graceful_button,
             self.stop_force_button,
         ):
-            button.setEnabled(has_instances)
+            widget.setEnabled(has_instances)
         self.shutdown_button.setEnabled(has_shutdown)
 
     def _start_task(
@@ -321,6 +378,8 @@ class EngineDialog(QDialog):
             values = (
                 str(item.get("capability", "")),
                 str(item.get("backend", "")),
+                str(item.get("model") or ""),
+                str(item.get("device") or ""),
                 str(item.get("state", "")),
                 str(item.get("managed", "")),
                 str(item.get("instance_id", "")),
@@ -334,25 +393,39 @@ class EngineDialog(QDialog):
         row = self.table.currentRow()
         if row < 0:
             return None
-        item = self.table.item(row, 4)
+        item = self.table.item(row, _COL_ID)
         return None if item is None else item.text()
 
     def warm_separator(self) -> None:
-        self._warm(
-            "separator",
-            self.settings.separator_backend,
-            self.settings.separator_model or None,
+        backend = (
+            self.separator_backend_combo.currentText()
+            or self.settings.separator_backend
         )
+        model = self.separator_model_edit.text().strip() or None
+        raw_device = self.separator_device_combo.currentData()
+        device = str(raw_device) if raw_device else None
+        self._warm("separator", backend, model, device=device)
 
     def warm_aligner(self) -> None:
-        self._warm("aligner", self.settings.aligner_backend, None)
+        backend = (
+            self.aligner_backend_combo.currentText() or self.settings.aligner_backend
+        )
+        self._warm("aligner", backend, None)
 
-    def _warm(self, capability: str, backend: str, model: str | None) -> None:
+    def _warm(
+        self,
+        capability: str,
+        backend: str,
+        model: str | None,
+        *,
+        device: str | None = None,
+    ) -> None:
         def _work(client: EngineClient) -> dict[str, Any]:
             return client.warm_instance(
                 capability,
                 backend,
                 model=model,
+                device=device,
                 wait_ready=True,
                 timeout_s=60.0,
             )

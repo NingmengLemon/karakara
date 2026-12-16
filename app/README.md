@@ -37,9 +37,9 @@ LRC、SRT 和 WebVTT，纯文本进入 TextDraft；LRC 导出走与 CLI 相同�
 - `Timing -> Text Draft...` 打开独立粗打窗口：粘贴纯文本、逐行打点、跳转、撤销/重做，
   没有任何 anchor 时可以整首草稿对齐，全部行有 anchor 后手动填入当前歌词轨或新建歌词轨。
   纯文本 `.txt` 导入和“粘贴歌词”现在进入 TextDraft，不再生成一秒占位行。
-- `Engine -> Engine Instances...` 探测 engine 的 manifest/health，查看受管与外部实例，
-  预热分离/对齐实例，优雅或强制停止所选实例，以及请求 engine 优雅退出；manifest 缺少
-  `instances` / `shutdown` 特性位时对应操作保持禁用。纯手动编辑路径不依赖 engine。
+- `Engine -> Engine Instances...` 探测 engine 的 manifest/health，查看受管与外部实例（含后端/模型/设备/状态），
+  按所选后端/模型/设备启动或预热本机分离/对齐 worker，优雅或强制停止所选实例，以及请求 engine 优雅退出；
+  manifest 缺少 `instances` / `shutdown` 特性位时对应操作保持禁用。纯手动编辑路径不依赖 engine。
 - `Edit -> Preferences...`（`Ctrl+,`）可调自动翻页锚点、检查器微调步长、右侧编辑余量、
   最大缩放视窗、词块显示阈值、对齐非已知人声轨前的确认和粗打快捷键；参数存进 `QSettings`，应用后立即生效。
 - `--lang en|zh`、`KARAKARA_APP_LANG` 或菜单里的 `Language` 选择界面语言；切换立即
@@ -70,13 +70,15 @@ app 自身的对齐、草稿缺口对齐与显式分离全部经 karakara-engine
 engine 则作为 attached 复用（退出时保留），没有则在 `launcher.lock` 保护下拉起 **owned**
 子进程（优先 8790，冲突时自动回退动态回环端口，日志落盘 `logs/engine-*.log`；Windows 绑
 Job Object 防孤儿，退出时先 `/v1/shutdown` 再按需终止进程树）；非回环地址不会自动启动。
-状态栏右侧显示当前引擎连接与归属状态。对齐服务（默认 hfa）仍需手动先起，分离节点由 engine
-的计算池按后端拉起：
+状态栏右侧显示当前引擎连接与归属状态。对齐与分离节点均由 engine 的计算池按后端自动拉起并受管
+（未配置 `KARAKARA_ALIGNER_URL` 时自动拉起本地受管 `karakara-align-hfa --port 0`），也可在
+`Engine -> Engine Instances...` 中手动预热或停止。如需连接外部自托管服务：
 
 ```bash
+# 可选：手动启动外部对齐服务并经环境变量指向它
 uv --project workers/aligner-hfa run python -m karakara_align_hfa --preload
 # 可选：用户自己启动 attached engine
-uv run karakara-engine
+KARAKARA_ALIGNER_URL=http://127.0.0.1:8788 uv run karakara-engine
 ```
 
 ## 还没有

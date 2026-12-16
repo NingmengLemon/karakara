@@ -35,8 +35,8 @@ uv run python -m karakara_engine
 | `KARAKARA_RUNTIME_DIR` | 用户运行时目录 | 锁文件与 `engine.json` 发现目录覆盖 |
 | `KARAKARA_LOG_DIR` | 用户日志目录 | owned engine 日志轮转目录覆盖 |
 | `KARAKARA_TEMP_DIR` | 系统临时目录下的 `karakara-engine` | job 临时目录根 |
-| `KARAKARA_ALIGNER_URL` | 按后端默认值 | 默认对齐服务地址 |
-| `KARAKARA_ALIGNER_CMD` | 无 | 显式本地对齐节点启动命令；未设置 URL 时拉起受管本地对齐节点 |
+| `KARAKARA_ALIGNER_URL` | 无（走受管本地节点） | 外部对齐服务地址；显式设置时连接外部服务而不拉起本地对齐 worker |
+| `KARAKARA_ALIGNER_CMD` | 按后端默认 console script | 显式本地对齐节点启动命令（优先于后端默认 `karakara-align-hfa --port 0`） |
 | `KARAKARA_CONCURRENCY` | `1` | 同时执行的 job 数 |
 | `KARAKARA_MAX_ACTIVE_JOBS` | `16` | queued + running 上限，超出 429 |
 | `KARAKARA_JOB_TTL_S` | `1800` | 结束后产物保留秒数 |

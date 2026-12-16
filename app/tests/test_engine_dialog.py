@@ -34,6 +34,8 @@ class _FakeDialogClient:
                 "instance_id": "i1",
                 "capability": "separator",
                 "backend": "demucs",
+                "model": "UVR_Demucs_Model_1",
+                "device": "cuda",
                 "state": "idle",
                 "managed": True,
             }
@@ -110,8 +112,50 @@ def test_engine_dialog_disables_operations_when_manifest_lacks_features(
     assert dialog.wait_for_idle()
 
     assert not dialog.warm_separator_button.isEnabled()
+    assert not dialog.separator_backend_combo.isEnabled()
+    assert not dialog.aligner_backend_combo.isEnabled()
     assert not dialog.stop_graceful_button.isEnabled()
     assert not dialog.shutdown_button.isEnabled()
+
+
+def test_engine_dialog_forwards_selected_backend_model_device_and_aligner(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _FakeDialogClient.calls.clear()
+    _FakeDialogClient.capabilities = ["instances", "shutdown"]
+    monkeypatch.setattr(engine_dialog, "EngineClient", _FakeDialogClient)
+    dialog = engine_dialog.EngineDialog(
+        engine_url="http://engine.test",
+        settings=AlignSettings(separator_backend="demucs", aligner_backend="hfa"),
+    )
+    dialog.refresh()
+    assert dialog.wait_for_idle()
+
+    model_cell = dialog.table.item(0, 2)
+    device_cell = dialog.table.item(0, 3)
+    assert model_cell is not None and model_cell.text() == "UVR_Demucs_Model_1"
+    assert device_cell is not None and device_cell.text() == "cuda"
+
+    dialog.separator_backend_combo.setCurrentText("audio-separator")
+    dialog.separator_model_edit.setText("mel_band.ckpt")
+    cpu_idx = dialog.separator_device_combo.findData("cpu")
+    assert cpu_idx >= 0
+    dialog.separator_device_combo.setCurrentIndex(cpu_idx)
+    dialog.warm_separator()
+    assert dialog.wait_for_idle()
+
+    dialog.aligner_backend_combo.setCurrentText("hfa")
+    dialog.warm_aligner()
+    assert dialog.wait_for_idle()
+
+    warm_calls = [call for call in _FakeDialogClient.calls if call[0] == "warm"]
+    assert len(warm_calls) == 2
+    assert warm_calls[0][1] == ("separator", "audio-separator")
+    assert warm_calls[0][2]["model"] == "mel_band.ckpt"
+    assert warm_calls[0][2]["device"] == "cpu"
+    assert warm_calls[1][1] == ("aligner", "hfa")
+    assert warm_calls[1][2]["model"] is None
+    assert warm_calls[1][2]["device"] is None
 
 
 def test_engine_dialog_reject_during_inflight_request_does_not_crash_or_refresh(
