@@ -267,8 +267,10 @@ class DemucsBackend:
                 and not self._default_model_dir.exists()
             ):
                 missing.append(f"model_dir:{model_dir or self._default_model_dir}")
-        elif models is not None and resolved_model not in models:
-            missing.append(f"model:{resolved_model}")
+        elif models is not None:
+            available_models = {name for names in models.values() for name in names}
+            if resolved_model not in available_models:
+                missing.append(f"model:{resolved_model}")
         if resolved_device.startswith("cuda"):
             torch_info = self._torch_info()
             if not torch_info.get("cuda_available", False):

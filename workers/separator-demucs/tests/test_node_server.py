@@ -116,3 +116,35 @@ def test_system_exit_in_backend_becomes_request_failed() -> None:
         assert response.status_code == 500
         assert response.json()["error"]["code"] == "request_failed"
         assert "sys.exit" in response.json()["error"]["message"]
+
+
+def test_demucs_info_checks_single_and_bag_model_lists(
+    monkeypatch: Any, tmp_path: Path
+) -> None:
+    from karakara_sep_demucs.backend import DemucsBackend
+
+    backend = DemucsBackend(
+        default_model="UVR_Demucs_Model_1",
+        default_model_dir=tmp_path,
+        default_device="cpu",
+    )
+    monkeypatch.setattr(
+        backend,
+        "list_models",
+        lambda _repo: {
+            "single": ["04573f0d"],
+            "bag": ["UVR_Demucs_Model_1", "htdemucs"],
+        },
+    )
+
+    found_bag = backend.info(None)
+    assert found_bag["model_available"] is True
+    assert found_bag["missing"] == []
+
+    found_single = backend.info(None, model="04573f0d")
+    assert found_single["model_available"] is True
+    assert found_single["missing"] == []
+
+    not_found = backend.info(None, model="no_such_model")
+    assert not_found["model_available"] is False
+    assert not_found["missing"] == ["model:no_such_model"]
