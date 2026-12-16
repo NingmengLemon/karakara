@@ -16,6 +16,7 @@ DEFAULT_NUDGE_STEP_MS = 10.0
 DEFAULT_VIEW_TAIL_MS = 5_000.0
 DEFAULT_MIN_SPAN_MS = 100.0
 DEFAULT_WORD_LOD_MS_PER_PX = 40.0
+DEFAULT_SNAP_THRESHOLD_PX = 8.0
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,11 @@ class Preferences:
     min_span_ms: float = DEFAULT_MIN_SPAN_MS
     word_lod_ms_per_px: float = DEFAULT_WORD_LOD_MS_PER_PX
     confirm_non_vocal_alignment: bool = True
+    snap_enabled: bool = True
+    snap_block_to_playhead: bool = True
+    snap_block_to_blocks: bool = True
+    snap_playhead_to_blocks: bool = False
+    snap_threshold_px: float = DEFAULT_SNAP_THRESHOLD_PX
     tap_key: str = "Return"
     tap_back_key: str = "Backspace"
     tap_fill_key: str = "Ctrl+Return"
@@ -121,6 +127,23 @@ class Preferences:
                 "preferences/confirm_non_vocal_alignment",
                 True,
             ),
+            snap_enabled=_read_bool(settings, "preferences/snap_enabled", True),
+            snap_block_to_playhead=_read_bool(
+                settings, "preferences/snap_block_to_playhead", True
+            ),
+            snap_block_to_blocks=_read_bool(
+                settings, "preferences/snap_block_to_blocks", True
+            ),
+            snap_playhead_to_blocks=_read_bool(
+                settings, "preferences/snap_playhead_to_blocks", False
+            ),
+            snap_threshold_px=_read_float(
+                settings,
+                "preferences/snap_threshold_px",
+                DEFAULT_SNAP_THRESHOLD_PX,
+                2.0,
+                30.0,
+            ),
             tap_key=_read_str(settings, "preferences/tap_key", "Return"),
             tap_back_key=_read_str(settings, "preferences/tap_back_key", "Backspace"),
             tap_fill_key=_read_str(settings, "preferences/tap_fill_key", "Ctrl+Return"),
@@ -158,6 +181,15 @@ class Preferences:
             "preferences/confirm_non_vocal_alignment",
             self.confirm_non_vocal_alignment,
         )
+        settings.setValue("preferences/snap_enabled", self.snap_enabled)
+        settings.setValue(
+            "preferences/snap_block_to_playhead", self.snap_block_to_playhead
+        )
+        settings.setValue("preferences/snap_block_to_blocks", self.snap_block_to_blocks)
+        settings.setValue(
+            "preferences/snap_playhead_to_blocks", self.snap_playhead_to_blocks
+        )
+        settings.setValue("preferences/snap_threshold_px", self.snap_threshold_px)
         settings.setValue("preferences/tap_key", self.tap_key)
         settings.setValue("preferences/tap_back_key", self.tap_back_key)
         settings.setValue("preferences/tap_fill_key", self.tap_fill_key)

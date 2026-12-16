@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Literal
 
@@ -13,10 +14,12 @@ from PySide6.QtWidgets import (
     QComboBox,
     QLabel,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSplitter,
     QToolBar,
+    QToolButton,
 )
 
 from karakara_app.audio import (
@@ -229,6 +232,29 @@ class MainWindow(QMainWindow):
         self.action_fit = self._action(
             "action.fit", shortcut="F", slot=self.timeline.fit_to_project
         )
+        self.action_snap = self._action(
+            "action.snap",
+            shortcut="S",
+            slot=self._toggle_snap_master,
+            checkable=True,
+        )
+        self.action_snap.setToolTip(tr("tooltip.snap"))
+        self.action_snap_block_to_playhead = self._action(
+            "action.snap_block_to_playhead",
+            slot=lambda: self._toggle_snap_option("snap_block_to_playhead"),
+            checkable=True,
+        )
+        self.action_snap_block_to_blocks = self._action(
+            "action.snap_block_to_blocks",
+            slot=lambda: self._toggle_snap_option("snap_block_to_blocks"),
+            checkable=True,
+        )
+        self.action_snap_playhead_to_blocks = self._action(
+            "action.snap_playhead_to_blocks",
+            slot=lambda: self._toggle_snap_option("snap_playhead_to_blocks"),
+            checkable=True,
+        )
+        self._sync_snap_actions()
         self.action_set_start = self._action(
             "action.set_start", shortcut="T", slot=self._set_start
         )
@@ -355,6 +381,11 @@ class MainWindow(QMainWindow):
 
         view_menu = self.view_menu = self.menuBar().addMenu(tr("menu.view"))
         view_menu.addAction(self.action_fit)
+        view_menu.addSeparator()
+        view_menu.addAction(self.action_snap)
+        view_menu.addAction(self.action_snap_block_to_playhead)
+        view_menu.addAction(self.action_snap_block_to_blocks)
+        view_menu.addAction(self.action_snap_playhead_to_blocks)
 
         engine_menu = self.engine_menu = self.menuBar().addMenu(tr("menu.engine"))
         engine_menu.addAction(self.action_engine_instances)
@@ -395,6 +426,16 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self.output_combo)
         toolbar.addSeparator()
         toolbar.addAction(self.action_fit)
+        self.snap_menu = QMenu(self)
+        self.snap_menu.addAction(self.action_snap_block_to_playhead)
+        self.snap_menu.addAction(self.action_snap_block_to_blocks)
+        self.snap_menu.addAction(self.action_snap_playhead_to_blocks)
+        self.snap_button = QToolButton(self)
+        self.snap_button.setDefaultAction(self.action_snap)
+        self.snap_button.setMenu(self.snap_menu)
+        self.snap_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
+        self.snap_button.setToolTip(tr("tooltip.snap"))
+        toolbar.addWidget(self.snap_button)
         toolbar.addSeparator()
         toolbar.addAction(self.action_align)
         toolbar.addAction(self.action_report)
@@ -452,6 +493,42 @@ class MainWindow(QMainWindow):
     def _update_nudge_labels(self) -> None:
         self.inspector.set_nudge_step(self.preferences.nudge_step_ms)
 
+    def _sync_snap_actions(self) -> None:
+        prefs = self.preferences
+        self.action_snap.setChecked(prefs.snap_enabled)
+        self.action_snap_block_to_playhead.setChecked(prefs.snap_block_to_playhead)
+        self.action_snap_block_to_blocks.setChecked(prefs.snap_block_to_blocks)
+        self.action_snap_playhead_to_blocks.setChecked(prefs.snap_playhead_to_blocks)
+
+    def _toggle_snap_master(self) -> None:
+        enabled = self.action_snap.isChecked()
+        self.preferences = replace(self.preferences, snap_enabled=enabled)
+        self.preferences.save(self._settings)
+        self.timeline.set_preferences(self.preferences)
+        self._sync_snap_actions()
+        self.statusBar().showMessage(
+            tr("status.snap_enabled" if enabled else "status.snap_disabled")
+        )
+
+    def _toggle_snap_option(self, field: str) -> None:
+        action = {
+            "snap_block_to_playhead": self.action_snap_block_to_playhead,
+            "snap_block_to_blocks": self.action_snap_block_to_blocks,
+            "snap_playhead_to_blocks": self.action_snap_playhead_to_blocks,
+        }[field]
+        value = action.isChecked()
+        self.preferences = replace(self.preferences, **{field: value})
+        self.preferences.save(self._settings)
+        self.timeline.set_preferences(self.preferences)
+        self._sync_snap_actions()
+        self.statusBar().showMessage(
+            tr(
+                "status.snap_option_toggled",
+                name=action.text(),
+                state=tr("ui.on" if value else "ui.off"),
+            )
+        )
+
     def open_preferences(self) -> None:
         dialog = PreferencesDialog(self, self.preferences)
         if dialog.exec():
@@ -473,6 +550,7 @@ class MainWindow(QMainWindow):
         self.preferences = preferences
         preferences.save(self._settings)
         self.timeline.set_preferences(preferences)
+        self._sync_snap_actions()
         if self._tap_workspace is not None:
             self._tap_workspace.refresh_shortcuts()
         self._update_nudge_labels()
@@ -525,6 +603,8 @@ class MainWindow(QMainWindow):
         ):
             menu.setTitle(tr(key))
         self.toolbar.setWindowTitle(tr("ui.transport"))
+        self.action_snap.setToolTip(tr("tooltip.snap"))
+        self.snap_button.setToolTip(tr("tooltip.snap"))
         self.output_label.setText(tr("ui.output"))
         self.inspector.retranslate_ui()
         self._update_inspector()

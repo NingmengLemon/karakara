@@ -34,6 +34,7 @@ class PreferencesDialog(QDialog):
     ) -> None:
         super().__init__(parent)
         current = preferences or Preferences()
+        self._current = current
         self.setWindowTitle(tr("dialog.preferences"))
         self.setMinimumWidth(520)
         layout = QVBoxLayout(self)
@@ -62,6 +63,10 @@ class PreferencesDialog(QDialog):
         self.word_lod = _spin(5.0, 200.0, 1.0, " ms/px")
         self.word_lod.setValue(current.word_lod_ms_per_px)
         form.addRow(tr("preferences.word_lod"), self.word_lod)
+
+        self.snap_threshold = _spin(2.0, 30.0, 1.0, " px")
+        self.snap_threshold.setValue(current.snap_threshold_px)
+        form.addRow(tr("preferences.snap_threshold"), self.snap_threshold)
 
         self.tap_key = QKeySequenceEdit(QKeySequence(current.tap_key))
         form.addRow(tr("preferences.tap_key"), self.tap_key)
@@ -199,6 +204,11 @@ class PreferencesDialog(QDialog):
             min_span_ms=self.min_span.value(),
             word_lod_ms_per_px=self.word_lod.value(),
             confirm_non_vocal_alignment=self.confirm_non_vocal.isChecked(),
+            snap_enabled=self._current.snap_enabled,
+            snap_block_to_playhead=self._current.snap_block_to_playhead,
+            snap_block_to_blocks=self._current.snap_block_to_blocks,
+            snap_playhead_to_blocks=self._current.snap_playhead_to_blocks,
+            snap_threshold_px=self.snap_threshold.value(),
             tap_key=self.tap_key.keySequence().toString(
                 QKeySequence.SequenceFormat.PortableText
             ),
@@ -232,6 +242,6 @@ def _spin(
     spin = QDoubleSpinBox()
     spin.setRange(minimum, maximum)
     spin.setSingleStep(step)
-    spin.setDecimals(0 if step >= 1.0 and suffix in (" ms", " %") else 1)
+    spin.setDecimals(0 if step >= 1.0 and suffix in (" ms", " %", " px") else 1)
     spin.setSuffix(suffix)
     return spin

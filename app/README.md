@@ -23,6 +23,8 @@ LRC、SRT 和 WebVTT，纯文本进入 TextDraft；LRC 导出走与 CLI 相同�
 - 时间轴：无修饰键滚轮平移，`Ctrl` + 滚轮以鼠标为中心缩放，`Alt` + 滚轮以播放头为中心
   缩放；选中行或词。游标交互收口在标尺（单击/拖动播放头且不清空选择）；轨道空白单击清空选择、
   拖动框选（`Shift` 追加、`Ctrl` 切换），支持 `Ctrl`/`Shift` 点击多选与跨轨批量删除/锁定/平移/拖动。
+  吸附提供总开关（`S` 与工具栏磁铁下拉按钮）及三个独立方向开关（块→播放头、块→相邻块边界默认开，
+  播放头→块边界默认关），拖动时按住 `Alt` 可临时禁用，触发吸附时绘制参考竖线，吸附像素半径可在首选项调整。
   播放时越过右边界会把播放头放到视窗约 35% 处再继续。
   行级 LOD 下长行会自动换行，放大到词块出现后保持单行，避免压住词的时间条。
 - 底部歌词预览条跟随播放头显示上一行/当前行/下一行、翻译和当前词高亮；块间间隙和首尾
@@ -88,7 +90,7 @@ KARAKARA_ALIGNER_URL=http://127.0.0.1:8788 uv run karakara-engine
 
 - app 用 job 轮询而不是 SSE；显式分离目前没有取消入口；`/v1/analyze` 尚未实现。
 - 对齐报告有逐行表格，双击可定位到时间轴；失败时只有错误弹窗，没有把失败报告保存下来。
-- 还没有吸附与词级多选；不做自动循环播放（人工对轴以标尺实时微调起播点为准）；拆行暂不支持已有词级时间的行。
+- 还没有词级多选；不做自动循环播放（人工对轴以标尺实时微调起播点为准）；拆行暂不支持已有词级时间的行。
 - 多歌手还没有专门工作流；现在能增删/排序多条歌词轨、绑定歌手/语言/对齐音频、混音多条音频轨和
   加参考音频，但还没有按歌手分离 stem。
 - Demucs 分离已能通过 `Separate Audio...` 生成参考轨；歌词轨绑定和分离后的重新绑定已经可用，
@@ -109,7 +111,7 @@ KARAKARA_ALIGNER_URL=http://127.0.0.1:8788 uv run karakara-engine
 | `karakara_app/engine/` | engine HTTP 客户端（`client.py`）、自动发现/拉起与生命周期管理（`launcher.py`）、对齐/分离纯数据配置（`settings.py`）；无 UI 依赖 |
 | `karakara_app/workers/` | 后台 `QThread` 任务（`align.py`、`separate.py`、`draft_gap.py`） |
 | `karakara_app/dialogs/` | 各类对话框（`align.py`、`separate.py`、`engine.py`、`preferences.py`、`report.py`、`track_properties.py`） |
-| `karakara_app/ui/` | 主窗口壳层与协作者（`main_window.py`、`inspector.py`、`engine_controller.py`、`lyric_editor.py`、`project_controller.py`）以及自定义视图（`timeline.py`、`tap_workspace.py`、`preview.py`） |
+| `karakara_app/ui/` | 主窗口壳层与协作者（`main_window.py`、`inspector.py`、`engine_controller.py`、`lyric_editor.py`、`project_controller.py`）、吸附计算（`snapping.py`）以及自定义视图（`timeline.py`、`tap_workspace.py`、`preview.py`） |
 
 测试：
 

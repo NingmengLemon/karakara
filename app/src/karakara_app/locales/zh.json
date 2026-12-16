@@ -67,6 +67,13 @@
   "action.pause": "暂停",
   "action.stop": "停止",
   "action.fit": "适应窗口",
+  "action.snap": "吸附",
+  "action.snap_block_to_playhead": "块吸附到播放头",
+  "action.snap_block_to_blocks": "块吸附到相邻块边界",
+  "action.snap_playhead_to_blocks": "播放头吸附到块边界",
+  "tooltip.snap": "切换时间轴吸附（S）；拖动时按住 Alt 可临时禁用。",
+  "ui.on": "开",
+  "ui.off": "关",
   "action.set_start": "设起点",
   "action.set_end": "设终点",
   "action.lock": "锁定",
@@ -171,6 +178,7 @@
   "preferences.view_tail": "右侧编辑余量",
   "preferences.min_span": "最大缩放视窗",
   "preferences.word_lod": "词块显示阈值",
+  "preferences.snap_threshold": "吸附半径",
   "preferences.confirm_non_vocal": "对齐非已知人声轨前确认",
   "preferences.tap_key": "打点并前进",
   "preferences.tap_back_key": "回到上一草稿行",
@@ -374,5 +382,8 @@
   "status.locked_lines": "已锁定 {count} 行",
   "status.unlocked_lines": "已解锁 {count} 行",
   "status.shifted_lines": "已平移 {count} 行",
-  "status.shifted_lines_skipped": "已平移 {count} 行（跳过 {skipped} 行已锁定）"
+  "status.shifted_lines_skipped": "已平移 {count} 行（跳过 {skipped} 行已锁定）",
+  "status.snap_enabled": "吸附：开",
+  "status.snap_disabled": "吸附：关",
+  "status.snap_option_toggled": "{name}：{state}"
 }

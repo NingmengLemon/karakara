@@ -67,6 +67,13 @@
   "action.pause": "Pause",
   "action.stop": "Stop",
   "action.fit": "Fit",
+  "action.snap": "Snap",
+  "action.snap_block_to_playhead": "Snap Blocks to Playhead",
+  "action.snap_block_to_blocks": "Snap Blocks to Adjacent Blocks",
+  "action.snap_playhead_to_blocks": "Snap Playhead to Blocks",
+  "tooltip.snap": "Toggle timeline snapping (S). Hold Alt while dragging to bypass temporarily.",
+  "ui.on": "ON",
+  "ui.off": "OFF",
   "action.set_start": "Set Start",
   "action.set_end": "Set End",
   "action.lock": "Lock",
@@ -171,6 +178,7 @@
   "preferences.view_tail": "Right-side editing tail",
   "preferences.min_span": "Maximum zoom viewport",
   "preferences.word_lod": "Word block threshold",
+  "preferences.snap_threshold": "Snap radius",
   "preferences.confirm_non_vocal": "Confirm before aligning tracks not known to be vocal",
   "preferences.tap_key": "Tap and advance",
   "preferences.tap_back_key": "Previous draft line",
@@ -374,5 +382,8 @@
   "status.locked_lines": "Locked {count} lines",
   "status.unlocked_lines": "Unlocked {count} lines",
   "status.shifted_lines": "Shifted {count} lines",
-  "status.shifted_lines_skipped": "Shifted {count} lines (skipped {skipped} locked)"
+  "status.shifted_lines_skipped": "Shifted {count} lines (skipped {skipped} locked)",
+  "status.snap_enabled": "Snap: ON",
+  "status.snap_disabled": "Snap: OFF",
+  "status.snap_option_toggled": "{name}: {state}"
 }
