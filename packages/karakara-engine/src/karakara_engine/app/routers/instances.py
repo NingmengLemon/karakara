@@ -6,7 +6,11 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
-from karakara_core.backends import resolve_timeout, validate_separator_model
+from karakara_core.backends import (
+    resolve_timeout,
+    scan_local_models,
+    validate_separator_model,
+)
 from karakara_core.compute import EndpointSpec, InstanceState, Pool, StopMode
 from karakara_core.compute.errors import ComputeError, NotManaged
 from karakara_core.errors import InvalidOptions
@@ -14,7 +18,11 @@ from karakara_core.errors import InvalidOptions
 from karakara_engine.app.dependencies import get_pool, get_settings
 from karakara_engine.config import Settings
 from karakara_engine.errors import ApiError, remediation_for_compute_code
-from karakara_engine.schemas import InstanceStatusResponse, InstanceWarmRequest
+from karakara_engine.schemas import (
+    InstanceStatusResponse,
+    InstanceWarmRequest,
+    ModelsResponse,
+)
 
 router = APIRouter(tags=["instances"])
 
@@ -93,18 +101,27 @@ def _spec_from_request(
                 str(exc),
                 remediation=remediation_for_compute_code("invalid_request"),
             ) from exc
-    command = (
-        settings.separator_cmd
-        if request.capability == "separator"
-        else (settings.aligner_cmd if settings.aligner_url is None else None)
+    if request.capability == "separator":
+        command = settings.command_for_separator(request.backend)
+        configured_model_dir = settings.model_dir_for_separator(request.backend)
+        url = None
+    else:
+        command = (
+            settings.command_for_aligner(request.backend)
+            if settings.aligner_url is None
+            else None
+        )
+        configured_model_dir = settings.model_dir_for_aligner(request.backend)
+        url = settings.aligner_url
+    effective_model_dir = (
+        Path(request.model_dir) if request.model_dir else configured_model_dir
     )
-    url = settings.aligner_url if request.capability == "aligner" else None
     return EndpointSpec(
         capability=request.capability,
         backend=request.backend,
         model=request.model,
         device=request.device,
-        model_dir=Path(request.model_dir) if request.model_dir else None,
+        model_dir=effective_model_dir,
         command=command,
         url=url,
         request_timeout_s=resolve_timeout(
@@ -112,6 +129,39 @@ def _spec_from_request(
             if request.capability == "separator"
             else settings.aligner_timeout_s
         ),
+    )
+
+
+@router.get("/models", response_model=ModelsResponse)
+def list_models(
+    settings: Annotated[Settings, Depends(get_settings)],
+    capability: Annotated[Literal["separator", "aligner"], Query()],
+    backend: Annotated[str, Query()],
+) -> ModelsResponse:
+    """扫描当前配置目录，返回本机可用模型名列表（不拉起计算节点）。"""
+    configured_dir = (
+        settings.model_dir_for_separator(backend)
+        if capability == "separator"
+        else settings.model_dir_for_aligner(backend)
+    )
+    try:
+        resolved_dir, models, default_model = scan_local_models(
+            capability, backend, configured_dir
+        )
+    except InvalidOptions as exc:
+        raise ApiError(
+            422,
+            "invalid_request",
+            str(exc),
+            remediation=remediation_for_compute_code("invalid_request"),
+        ) from exc
+    return ModelsResponse(
+        capability=capability,
+        backend=backend,
+        model_dir=str(resolved_dir),
+        exists=resolved_dir.is_dir(),
+        models=models,
+        default_model=default_model,
     )
 
 

@@ -141,6 +141,17 @@ class InstanceStatusResponse(BaseModel):
     error: str | None = None
 
 
+class ModelsResponse(BaseModel):
+    """``GET /v1/models`` 响应：当前配置的本地模型目录下发现的模型列表。"""
+
+    capability: Literal["separator", "aligner"]
+    backend: str
+    model_dir: str
+    exists: bool
+    models: list[str]
+    default_model: str | None = None
+
+
 class ShutdownResponse(BaseModel):
     """``POST /v1/shutdown`` 的响应。"""
 

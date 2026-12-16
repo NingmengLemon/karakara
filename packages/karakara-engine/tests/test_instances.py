@@ -440,3 +440,66 @@ def test_shutdown_cancels_running_job_during_lifespan(tmp_path: Path) -> None:
         resp = client.post("/v1/shutdown")
         assert resp.status_code == 202
     assert cancelled_seen.is_set()
+
+
+def test_models_endpoint_scans_configured_dirs_and_validates_backend(
+    tmp_path: Path,
+) -> None:
+    demucs_dir = tmp_path / "demucs"
+    demucs_dir.mkdir()
+    (demucs_dir / "UVR_Demucs_Model_1.yaml").write_text("", encoding="utf-8")
+    (demucs_dir / "htdemucs.yaml").write_text("", encoding="utf-8")
+
+    audio_sep_dir = tmp_path / "audio_sep"
+    audio_sep_dir.mkdir()
+    (audio_sep_dir / "UVR_MDXNET_KARA_2.onnx").write_bytes(b"")
+
+    hfa_dir = tmp_path / "hfa"
+    hfa_dir.mkdir()
+    (hfa_dir / "model.onnx").write_bytes(b"")
+
+    settings = Settings(
+        temp_dir=tmp_path / "engine",
+        separator_model_dirs=(
+            ("demucs", demucs_dir),
+            ("audio-separator", audio_sep_dir),
+        ),
+        aligner_model_dir=hfa_dir,
+    )
+    app = create_app(settings=settings, service_factory=FakeServiceFactory())
+    with TestClient(app, raise_server_exceptions=False) as client:
+        manifest = client.get("/v1/engine_manifest").json()
+        assert "models" in manifest["capabilities"]
+
+        demucs = client.get(
+            "/v1/models", params={"capability": "separator", "backend": "demucs"}
+        )
+        assert demucs.status_code == 200
+        assert demucs.json() == {
+            "capability": "separator",
+            "backend": "demucs",
+            "model_dir": str(demucs_dir),
+            "exists": True,
+            "models": ["UVR_Demucs_Model_1", "htdemucs"],
+            "default_model": "UVR_Demucs_Model_1",
+        }
+
+        audio_sep = client.get(
+            "/v1/models",
+            params={"capability": "separator", "backend": "audio-separator"},
+        )
+        assert audio_sep.status_code == 200
+        assert audio_sep.json()["models"] == ["UVR_MDXNET_KARA_2.onnx"]
+        assert audio_sep.json()["default_model"] == "UVR_MDXNET_KARA_2.onnx"
+
+        hfa = client.get(
+            "/v1/models", params={"capability": "aligner", "backend": "hfa"}
+        )
+        assert hfa.status_code == 200
+        assert hfa.json()["models"] == ["model.onnx"]
+
+        bad = client.get(
+            "/v1/models", params={"capability": "separator", "backend": "unknown"}
+        )
+        assert bad.status_code == 422
+        assert bad.json()["code"] == "invalid_request"

@@ -37,12 +37,17 @@ uv run python -m karakara_engine
 | `KARAKARA_TEMP_DIR` | 系统临时目录下的 `karakara-engine` | job 临时目录根 |
 | `KARAKARA_ALIGNER_URL` | 无（走受管本地节点） | 外部对齐服务地址；显式设置时连接外部服务而不拉起本地对齐 worker |
 | `KARAKARA_ALIGNER_CMD` | 按后端默认 console script | 显式本地对齐节点启动命令（优先于后端默认 `karakara-align-hfa --port 0`） |
+| `KARAKARA_ALIGNER_MODEL_DIR` | `models/aligner/HubertFA` | 对齐（HubertFA）自定义模型目录覆盖 |
 | `KARAKARA_CONCURRENCY` | `1` | 同时执行的 job 数 |
 | `KARAKARA_MAX_ACTIVE_JOBS` | `16` | queued + running 上限，超出 429 |
 | `KARAKARA_JOB_TTL_S` | `1800` | 结束后产物保留秒数 |
 | `KARAKARA_ALIGNER_TIMEOUT` | `120` | 对齐 HTTP 请求超时（`<=0` 不超时） |
 | `KARAKARA_SEPARATOR_TIMEOUT` | `900` | 单次分离请求超时（`<=0` 不超时） |
-| `KARAKARA_SEPARATOR_CMD` | 无 | 显式本地分离节点启动命令（优先于后端默认 console script） |
+| `KARAKARA_SEPARATOR_CMD` | 无 | 显式本地分离节点兜底启动命令（低于按后端专用变量，高于默认 console script） |
+| `KARAKARA_SEPARATOR_CMD_DEMUCS` | 无 | Demucs 分离节点专用可执行启动命令 |
+| `KARAKARA_SEPARATOR_CMD_AUDIO_SEPARATOR` | 无 | audio-separator 分离节点专用可执行启动命令 |
+| `KARAKARA_DEMUCS_MODEL_DIR` | `models/sep/Demucs_Models/v3_v4_repo` | Demucs 自定义模型搜索目录 |
+| `KARAKARA_AUDIO_SEPARATOR_MODEL_DIR` | `models/sep-audio-separator` | audio-separator 自定义模型搜索目录 |
 | `KARAKARA_WORKER_IDLE_TTL_S` | `900` | 空闲节点实例回收秒数（`0` 不回收） |
 | `KARAKARA_SHUTDOWN_GRACE_S` | `15` | 关闭时等待在跑请求完成的秒数 |
 | `KARAKARA_NODE_HOST` | 不监听 | 节点面绑定地址；必须与 `KARAKARA_NODE_PORT` 同时配置 |
@@ -68,6 +73,7 @@ uv run python -m karakara_engine
 | GET | `/v1/jobs/{job_id}/result` | align: `lrc`/`report`/`duration_ms`；separate: `stems` |
 | GET | `/v1/jobs/{job_id}/artifacts/{name}` | align: `lyrics.lrc`/`report.json`；separate: 音轨文件 |
 | GET | `/v1/instances` | 实例状态列表；可用 `?capability=separator\|aligner` 过滤 |
+| GET | `/v1/models` | 按 `?capability=separator\|aligner&backend=...` 毫秒级扫描对应模型目录，返回可用模型名与默认模型 |
 | POST | `/v1/instances` | 预热受管实例，请求体只接受 capability/backend/model/device/model_dir；返回 202（可带 `?wait=ready&timeout_s=`） |
 | GET | `/v1/instances/{id}` | 单个实例状态；不存在 404 |
 | DELETE | `/v1/instances/{id}?mode=graceful\|force` | 停止受管实例；非受管实例返回 409 `not_managed` |

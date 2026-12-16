@@ -87,6 +87,37 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+_MIN_QUOTED_LEN = 2
+
+
+def _split_command(raw: str) -> tuple[str, ...]:
+    """拆分命令字符串，Windows 下剥离 token 外层成对引号以保留含空格路径。"""
+    tokens = shlex.split(raw, posix=os.name != "nt")
+    if os.name != "nt":
+        return tuple(tokens)
+    cleaned: list[str] = []
+    for token in tokens:
+        if (
+            len(token) >= _MIN_QUOTED_LEN
+            and token[0] == token[-1]
+            and token[0] in ('"', "'")
+        ):
+            cleaned.append(token[1:-1])
+        else:
+            cleaned.append(token)
+    return tuple(cleaned)
+
+
+def _env_command(name: str) -> tuple[str, ...] | None:
+    raw = os.environ.get(name, "").strip()
+    return _split_command(raw) if raw else None
+
+
+def _env_path(name: str) -> Path | None:
+    raw = os.environ.get(name, "").strip()
+    return Path(raw) if raw else None
+
+
 @dataclass(frozen=True)
 class Settings:
     """engine 的启动配置。
@@ -125,7 +156,10 @@ class Settings:
     aligner_timeout_s: float = DEFAULT_ALIGNER_TIMEOUT_S
     separator_timeout_s: float = DEFAULT_SEPARATOR_TIMEOUT_S
     separator_cmd: tuple[str, ...] | None = None
+    separator_cmds: tuple[tuple[str, tuple[str, ...]], ...] = ()
     aligner_cmd: tuple[str, ...] | None = None
+    separator_model_dirs: tuple[tuple[str, Path], ...] = ()
+    aligner_model_dir: Path | None = None
     worker_idle_ttl_s: float = DEFAULT_WORKER_IDLE_TTL_S
     shutdown_grace_s: float = DEFAULT_SHUTDOWN_GRACE_S
     node_host: str | None = None
@@ -163,6 +197,26 @@ class Settings:
             hosts.add(self.node_host.lower())
         return frozenset(hosts)
 
+    def command_for_separator(self, backend: str) -> tuple[str, ...] | None:
+        for name, cmd in self.separator_cmds:
+            if name == backend:
+                return cmd
+        return self.separator_cmd
+
+    def model_dir_for_separator(self, backend: str) -> Path | None:
+        for name, path in self.separator_model_dirs:
+            if name == backend:
+                return path
+        return None
+
+    def command_for_aligner(self, backend: str) -> tuple[str, ...] | None:
+        del backend
+        return self.aligner_cmd
+
+    def model_dir_for_aligner(self, backend: str) -> Path | None:
+        del backend
+        return self.aligner_model_dir
+
     @classmethod
     def from_env(cls) -> Settings:
         """按 ``KARAKARA_*`` 环境变量构造配置。"""
@@ -183,18 +237,25 @@ class Settings:
         allowed = frozenset(
             item.strip().lower() for item in allowed_raw.split(",") if item.strip()
         )
-        aligner_cmd_raw = os.environ.get("KARAKARA_ALIGNER_CMD", "").strip()
-        aligner_cmd = (
-            tuple(shlex.split(aligner_cmd_raw, posix=os.name != "nt"))
-            if aligner_cmd_raw
-            else None
-        )
-        separator_cmd_raw = os.environ.get("KARAKARA_SEPARATOR_CMD", "").strip()
-        separator_cmd = (
-            tuple(shlex.split(separator_cmd_raw, posix=os.name != "nt"))
-            if separator_cmd_raw
-            else None
-        )
+        aligner_cmd = _env_command("KARAKARA_ALIGNER_CMD")
+        separator_cmd = _env_command("KARAKARA_SEPARATOR_CMD")
+        separator_cmds: list[tuple[str, tuple[str, ...]]] = []
+        for backend, env_name in (
+            ("demucs", "KARAKARA_SEPARATOR_CMD_DEMUCS"),
+            ("audio-separator", "KARAKARA_SEPARATOR_CMD_AUDIO_SEPARATOR"),
+        ):
+            cmd = _env_command(env_name)
+            if cmd is not None:
+                separator_cmds.append((backend, cmd))
+        separator_model_dirs: list[tuple[str, Path]] = []
+        for backend, env_name in (
+            ("demucs", "KARAKARA_DEMUCS_MODEL_DIR"),
+            ("audio-separator", "KARAKARA_AUDIO_SEPARATOR_MODEL_DIR"),
+        ):
+            model_dir = _env_path(env_name)
+            if model_dir is not None:
+                separator_model_dirs.append((backend, model_dir))
+        aligner_model_dir = _env_path("KARAKARA_ALIGNER_MODEL_DIR")
         return cls(
             host=_env_text("KARAKARA_ENGINE_HOST", DEFAULT_HOST),
             port=_env_int(
@@ -220,7 +281,10 @@ class Settings:
                 "KARAKARA_SEPARATOR_TIMEOUT", DEFAULT_SEPARATOR_TIMEOUT_S
             ),
             separator_cmd=separator_cmd,
+            separator_cmds=tuple(separator_cmds),
             aligner_cmd=aligner_cmd,
+            separator_model_dirs=tuple(separator_model_dirs),
+            aligner_model_dir=aligner_model_dir,
             worker_idle_ttl_s=_env_float(
                 "KARAKARA_WORKER_IDLE_TTL_S", DEFAULT_WORKER_IDLE_TTL_S
             ),

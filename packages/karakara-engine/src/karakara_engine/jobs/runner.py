@@ -73,10 +73,15 @@ def build_job_specs(
     )
     # 对齐地址只来自 engine 配置或节点面注册；显式本地命令则拉起受管对齐节点。
     aligner_url = settings.aligner_url
-    aligner_cmd = None if aligner_url is not None else settings.aligner_cmd
+    aligner_cmd = (
+        None
+        if aligner_url is not None
+        else settings.command_for_aligner(options.aligner_backend)
+    )
     aligner_spec = EndpointSpec(
         capability="aligner",
         backend=options.aligner_backend,
+        model_dir=settings.model_dir_for_aligner(options.aligner_backend),
         command=aligner_cmd,
         url=aligner_url,
         request_timeout_s=resolve_timeout(aligner_timeout),
@@ -86,7 +91,8 @@ def build_job_specs(
         backend=options.separator_backend,
         model=options.separator_model,
         device=options.separator_device,
-        command=settings.separator_cmd,
+        model_dir=settings.model_dir_for_separator(options.separator_backend),
+        command=settings.command_for_separator(options.separator_backend),
         request_timeout_s=resolve_timeout(settings.separator_timeout_s),
     )
     return aligner_spec, separator_spec
@@ -184,7 +190,12 @@ class AlignJobRunner:
             backend=payload.options.separator_backend,
             model=payload.options.separator_model,
             device=payload.options.separator_device,
-            command=self._settings.separator_cmd,
+            model_dir=self._settings.model_dir_for_separator(
+                payload.options.separator_backend
+            ),
+            command=self._settings.command_for_separator(
+                payload.options.separator_backend
+            ),
             request_timeout_s=resolve_timeout(self._settings.separator_timeout_s),
         )
         progress(ProgressEvent("separating", 0, 0, "separating audio"))

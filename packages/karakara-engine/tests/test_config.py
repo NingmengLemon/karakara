@@ -17,7 +17,12 @@ _ENV_NAMES = (
     "KARAKARA_MAX_ACTIVE_JOBS",
     "KARAKARA_ALIGNER_TIMEOUT",
     "KARAKARA_ALIGNER_CMD",
+    "KARAKARA_ALIGNER_MODEL_DIR",
     "KARAKARA_SEPARATOR_CMD",
+    "KARAKARA_SEPARATOR_CMD_DEMUCS",
+    "KARAKARA_SEPARATOR_CMD_AUDIO_SEPARATOR",
+    "KARAKARA_DEMUCS_MODEL_DIR",
+    "KARAKARA_AUDIO_SEPARATOR_MODEL_DIR",
     "KARAKARA_SEPARATOR_TIMEOUT",
     "KARAKARA_WORKER_IDLE_TTL_S",
     "KARAKARA_SHUTDOWN_GRACE_S",
@@ -157,3 +162,32 @@ def test_invalid_env_raises(
 
     with pytest.raises(ValueError):
         Settings.from_env()
+
+
+def test_per_backend_commands_and_model_dirs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    demucs_dir = tmp_path / "demucs models"
+    audio_sep_dir = tmp_path / "audio sep models"
+    aligner_dir = tmp_path / "hfa models"
+    monkeypatch.setenv("KARAKARA_SEPARATOR_CMD", "python fallback.py")
+    monkeypatch.setenv(
+        "KARAKARA_SEPARATOR_CMD_DEMUCS",
+        '"/opt/my tools/karakara-sep-demucs"',
+    )
+    monkeypatch.setenv("KARAKARA_DEMUCS_MODEL_DIR", str(demucs_dir))
+    monkeypatch.setenv("KARAKARA_AUDIO_SEPARATOR_MODEL_DIR", str(audio_sep_dir))
+    monkeypatch.setenv("KARAKARA_ALIGNER_MODEL_DIR", str(aligner_dir))
+
+    settings = Settings.from_env()
+
+    assert settings.command_for_separator("demucs") == (
+        "/opt/my tools/karakara-sep-demucs",
+    )
+    assert settings.command_for_separator("audio-separator") == (
+        "python",
+        "fallback.py",
+    )
+    assert settings.model_dir_for_separator("demucs") == demucs_dir
+    assert settings.model_dir_for_separator("audio-separator") == audio_sep_dir
+    assert settings.model_dir_for_aligner("hfa") == aligner_dir
