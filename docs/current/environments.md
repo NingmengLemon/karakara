@@ -146,9 +146,15 @@ uv run karakara batch "songs/**/*.lrc" \
   --separator-cmd workers/separator-demucs/.venv/Scripts/python.exe -m karakara_sep_demucs
 ```
 
-自定义命令只能显式传入，不读取环境变量。它仍是受管本地节点，进程树随池关闭而清理。
+CLI（`karakara align` / `karakara batch`）里通过 `--separator-cmd` 显式传入自定义命令（不读
+环境变量），它仍是受管本地节点，进程树随池关闭而清理；对齐节点在 CLI 下可用 `--aligner-cmd`
+或 `--aligner-url`。
 
-对齐服务没有等价的开关，但它可以起在任何地址上，用 `--aligner-url` 指过去。
+`karakara-engine` 与桌面 app 侧支持经环境变量或 `Edit -> Preferences...`（引擎与模型标签页）
+按后端配置自定义可执行路径与模型搜索目录（`KARAKARA_SEPARATOR_CMD_DEMUCS`、
+`KARAKARA_SEPARATOR_CMD_AUDIO_SEPARATOR`、`KARAKARA_ALIGNER_CMD`、
+`KARAKARA_DEMUCS_MODEL_DIR`、`KARAKARA_AUDIO_SEPARATOR_MODEL_DIR`、
+`KARAKARA_ALIGNER_MODEL_DIR`），详见 `packages/karakara-engine/README.md`。
 
 ## 每个环境里有什么
 

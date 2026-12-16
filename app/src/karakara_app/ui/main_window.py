@@ -457,6 +457,17 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             self._apply_preferences(dialog.preferences())
 
+    def _has_active_engine_work(self) -> bool:
+        return (
+            self.engine.is_align_running
+            or self.engine.is_separate_running
+            or (
+                self._tap_workspace is not None
+                and self._tap_workspace.has_running_align()
+            )
+            or self.engine.owned_has_active_jobs()
+        )
+
     def _apply_preferences(self, preferences: Preferences) -> None:
         old_launch = self.preferences.engine_launch_config()
         self.preferences = preferences
@@ -466,9 +477,17 @@ class MainWindow(QMainWindow):
             self._tap_workspace.refresh_shortcuts()
         self._update_nudge_labels()
         if old_launch != preferences.engine_launch_config():
-            owned_running = self.engine.update_launch_config(preferences)
-            if owned_running:
-                if self.engine.is_align_running or self.engine.is_separate_running:
+            state = self.engine.update_launch_config(preferences)
+            if state == "launching":
+                self.statusBar().showMessage(tr("status.engine_paths_next_restart"))
+                return
+            if state == "attached":
+                self.statusBar().showMessage(
+                    tr("status.engine_paths_attached_external")
+                )
+                return
+            if state == "owned_running":
+                if self._has_active_engine_work():
                     self.statusBar().showMessage(tr("status.engine_paths_next_restart"))
                     return
                 answer = QMessageBox.question(

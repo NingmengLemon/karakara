@@ -208,12 +208,14 @@ class EngineClient:
             )
         )
 
-    def models(self, capability: str, backend: str) -> dict[str, Any]:
+    def models(
+        self, capability: str, backend: str, *, timeout: float = 10.0
+    ) -> dict[str, Any]:
         return self._json(
             self.session.get(
                 self._url("/v1/models"),
                 params={"capability": capability, "backend": backend},
-                timeout=10.0,
+                timeout=timeout,
             )
         )
 

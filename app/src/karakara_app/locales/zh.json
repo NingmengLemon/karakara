@@ -193,6 +193,7 @@
   "preferences.engine_paths_changed_prompt": "是否立即停止当前由本窗口管理的本地引擎，使新的可执行文件或模型目录在下次启动时生效？",
   "status.engine_restarted_for_paths": "已停止受管引擎，下次启动时将使用新的路径配置。",
   "status.engine_paths_next_restart": "首选项已保存，新的引擎路径将在当前任务结束并重启引擎后生效。",
+  "status.engine_paths_attached_external": "首选项已保存；自定义路径不会作用于当前连接的外部引擎。",
   "dialog.text_clears_words": "修改文本会清除这一行的词级时间。继续吗？",
   "dialog.align": "对齐",
   "dialog.alignment_failed": "对齐失败",

@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import shutil
 import threading
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import soundfile as sf
 from karakara_core.backends import scan_local_models
@@ -28,6 +29,7 @@ from karakara_app.dialogs.align import AlignDialog
 from karakara_app.dialogs.engine import EngineDialog
 from karakara_app.dialogs.report import ReportDialog
 from karakara_app.dialogs.separate import SeparateDialog
+from karakara_app.engine.client import EngineClient
 from karakara_app.engine.launcher import (
     EngineLaunchCancelled,
     EngineLauncher,
@@ -106,6 +108,8 @@ class _EngineLaunchThread(QThread):
         self.succeeded.emit(session)
 
 
+logger = logging.getLogger(__name__)
+
 _ACTIVE_LAUNCH_THREADS: set[_EngineLaunchThread] = set()
 
 _SEPARATOR_MODEL_DIR_ENVS: dict[str, str] = {
@@ -113,10 +117,28 @@ _SEPARATOR_MODEL_DIR_ENVS: dict[str, str] = {
     "audio-separator": "KARAKARA_AUDIO_SEPARATOR_MODEL_DIR",
 }
 
+LaunchConfigState = Literal["owned_running", "launching", "attached", "idle"]
 
-def _build_launcher(preferences: Preferences) -> EngineLauncher:
+
+def _build_launcher(
+    preferences: Preferences,
+    *,
+    previous: EngineLauncher | None = None,
+) -> EngineLauncher:
     command, env = preferences.engine_launch_config()
-    return EngineLauncher(command=command, env=env)
+    if previous is None:
+        return EngineLauncher(command=command, env=env)
+    return EngineLauncher(
+        command=command,
+        env=env,
+        startup_timeout_s=previous._startup_timeout_s,
+        health_timeout_s=previous._health_timeout_s,
+        poll_interval_s=previous._poll_interval_s,
+        shutdown_timeout_s=previous._shutdown_timeout_s,
+        log_file=previous._log_file,
+        runtime_base=previous._runtime_base,
+        logs_base=previous._logs_base,
+    )
 
 
 class EngineController(QObject):
@@ -137,6 +159,7 @@ class EngineController(QObject):
         self._launch_thread: _EngineLaunchThread | None = None
         self._launch_cancel: _LaunchCancel | None = None
         self._launch_progress: QProgressDialog | None = None
+        self._shutting_down_engine = False
 
         self._align_thread: QThread | None = None
         self._align_worker: AlignWorker | None = None
@@ -169,12 +192,48 @@ class EngineController(QObject):
     def retranslate_status(self) -> None:
         self.set_status_key(self.status_key)
 
-    def update_launch_config(self, preferences: Preferences) -> bool:
-        """按新首选项重建 launcher；若当前正运行本窗口受管 engine 则返回 True。"""
-        self.launcher = _build_launcher(preferences)
-        return self.session is not None and self.session.owned
+    def update_launch_config(self, preferences: Preferences) -> LaunchConfigState:
+        """按新首选项重建 launcher（保留超时与目录配置），返回当前会话状态。"""
+        self.launcher = _build_launcher(preferences, previous=self.launcher)
+        if self._launch_thread is not None and self._launch_thread.isRunning():
+            return "launching"
+        session = self.session
+        if session is None:
+            return "idle"
+        if session.owned:
+            if session.process is not None and session.process.poll() is not None:
+                return "idle"
+            return "owned_running"
+        return "attached"
 
     def _separator_models_provider(self, backend: str) -> tuple[list[str], str | None]:
+        session = self.session
+        if session is not None:
+            client = EngineClient(session.base_url)
+            try:
+                payload = client.models("separator", backend, timeout=1.5)
+            except Exception as exc:  # noqa: BLE001 - 在线查询失败时记录日志并回退本地扫描
+                logger.warning(
+                    "向已连接 engine 查询可用模型失败（separator/%s），回退本地扫描: %s",
+                    backend,
+                    exc,
+                )
+            else:
+                raw_models = payload.get("models")
+                names = (
+                    [str(name) for name in raw_models]
+                    if isinstance(raw_models, list)
+                    else []
+                )
+                raw_default = payload.get("default_model")
+                default_name = (
+                    str(raw_default)
+                    if isinstance(raw_default, str) and raw_default
+                    else None
+                )
+                return names, default_name
+            finally:
+                client.close()
         model_dir = self._window.preferences.configured_model_dir("separator", backend)
         if model_dir is None:
             env_name = _SEPARATOR_MODEL_DIR_ENVS.get(backend)
@@ -214,7 +273,7 @@ class EngineController(QObject):
     ) -> None:
         """在后台线程确保目标 engine 可用，完成后把真实 ``EngineSession`` 交给回调。"""
         win = self._window
-        if self._launch_thread is not None:
+        if self._shutting_down_engine or self._launch_thread is not None:
             win.statusBar().showMessage(tr("engine.starting_prompt"))
             return
         url = self.last_align_settings.engine_url if engine_url is None else engine_url
@@ -301,37 +360,43 @@ class EngineController(QObject):
         thread.start()
 
     def shutdown(self) -> None:
-        self.cancel_launch()
-        launch_thread = self._launch_thread
-        if launch_thread is not None and launch_thread.isRunning():
-            launch_thread.wait(3000)
-        session, self.session = self.session, None
-        self.set_status_key("engine.status_not_started")
-        if session is None:
+        if self._shutting_down_engine:
             return
-        if not session.owned or session.process is None:
-            try:
-                self.launcher.close(session)
-            except Exception:  # noqa: BLE001 - 退出路径不再弹窗
-                pass
-            return
-        done = threading.Event()
+        self._shutting_down_engine = True
+        try:
+            self.cancel_launch()
+            launch_thread = self._launch_thread
+            if launch_thread is not None and launch_thread.isRunning():
+                launch_thread.wait(3000)
+            session, self.session = self.session, None
+            self.set_status_key("engine.status_not_started")
+            if session is None:
+                return
+            if not session.owned or session.process is None:
+                try:
+                    self.launcher.close(session)
+                except Exception:  # noqa: BLE001 - 退出路径不再弹窗
+                    pass
+                return
+            done = threading.Event()
 
-        def _close_bg() -> None:
-            try:
-                self.launcher.close(session)
-            except Exception:  # noqa: BLE001 - 退出路径不再弹窗
-                pass
-            finally:
-                done.set()
+            def _close_bg() -> None:
+                try:
+                    self.launcher.close(session)
+                except Exception:  # noqa: BLE001 - 退出路径不再弹窗
+                    pass
+                finally:
+                    done.set()
 
-        threading.Thread(
-            target=_close_bg, name="karakara-engine-shutdown", daemon=True
-        ).start()
-        app = QApplication.instance()
-        while not done.wait(timeout=0.05):
-            if app is not None:
-                app.processEvents()
+            threading.Thread(
+                target=_close_bg, name="karakara-engine-shutdown", daemon=True
+            ).start()
+            app = QApplication.instance()
+            while not done.wait(timeout=0.05):
+                if app is not None:
+                    app.processEvents()
+        finally:
+            self._shutting_down_engine = False
 
     def owned_has_active_jobs(self) -> bool:
         session = self.session

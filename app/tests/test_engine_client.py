@@ -212,3 +212,29 @@ def test_job_urls_are_built_from_the_configured_base(
         "http://engine.test/v1/jobs/abc",
         "http://engine.test/v1/jobs/abc/cancel",
     ]
+
+
+def test_models_contract(monkeypatch: pytest.MonkeyPatch) -> None:
+    client = EngineClient("http://engine.test")
+    calls: list[tuple[str, dict[str, Any]]] = []
+
+    def get(url: str, **kwargs: Any) -> _Response:
+        calls.append((url, kwargs))
+        return _Response(
+            {
+                "capability": "separator",
+                "backend": "demucs",
+                "model_dir": "/models",
+                "exists": True,
+                "models": ["UVR_Demucs_Model_1"],
+                "default_model": "UVR_Demucs_Model_1",
+            }
+        )
+
+    monkeypatch.setattr(client.session, "get", get)
+    payload = client.models("separator", "demucs", timeout=1.5)
+
+    assert payload["models"] == ["UVR_Demucs_Model_1"]
+    assert calls[0][0] == "http://engine.test/v1/models"
+    assert calls[0][1]["params"] == {"capability": "separator", "backend": "demucs"}
+    assert calls[0][1]["timeout"] == 1.5

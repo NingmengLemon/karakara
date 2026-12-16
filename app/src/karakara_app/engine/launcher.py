@@ -14,7 +14,6 @@ from __future__ import annotations
 import json
 import logging
 import os
-import shlex
 import shutil
 import subprocess
 import sys
@@ -34,6 +33,7 @@ from karakara_runtime.process import (
     FileLockCancelled,
     FileLockTimeout,
     WindowsJob,
+    split_command,
     terminate_process_tree,
 )
 from karakara_runtime.runtime_dir import (
@@ -87,7 +87,9 @@ def default_engine_command() -> list[str]:
     """按确定顺序定位 engine 可执行入口，不调用 uv。"""
     explicit = os.environ.get("KARAKARA_ENGINE_CMD", "").strip()
     if explicit:
-        return shlex.split(explicit, posix=os.name != "nt")
+        tokens = split_command(explicit)
+        if tokens:
+            return list(tokens)
 
     executable = "karakara-engine.exe" if os.name == "nt" else "karakara-engine"
     if getattr(sys, "frozen", False):

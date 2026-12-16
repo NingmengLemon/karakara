@@ -40,24 +40,28 @@ class Preferences:
 
     def engine_launch_config(self) -> tuple[list[str] | None, dict[str, str]]:
         """把首选项里的自定义可执行路径和模型目录转成 EngineLauncher 参数。"""
-        command = [self.engine_executable] if self.engine_executable else None
+        engine_exe = _clean_path(self.engine_executable)
+        demucs_exe = _clean_path(self.demucs_executable)
+        audio_sep_exe = _clean_path(self.audio_separator_executable)
+        aligner_exe = _clean_path(self.aligner_executable)
+        demucs_dir = _clean_path(self.demucs_model_dir)
+        audio_sep_dir = _clean_path(self.audio_separator_model_dir)
+        aligner_dir = _clean_path(self.aligner_model_dir)
+
+        command = [engine_exe] if engine_exe else None
         env: dict[str, str] = {}
-        if self.demucs_executable:
-            env["KARAKARA_SEPARATOR_CMD_DEMUCS"] = _format_cmd(self.demucs_executable)
-        if self.audio_separator_executable:
-            env["KARAKARA_SEPARATOR_CMD_AUDIO_SEPARATOR"] = _format_cmd(
-                self.audio_separator_executable
-            )
-        if self.aligner_executable:
-            env["KARAKARA_ALIGNER_CMD"] = _format_cmd(
-                self.aligner_executable, ("--port", "0")
-            )
-        if self.demucs_model_dir:
-            env["KARAKARA_DEMUCS_MODEL_DIR"] = self.demucs_model_dir
-        if self.audio_separator_model_dir:
-            env["KARAKARA_AUDIO_SEPARATOR_MODEL_DIR"] = self.audio_separator_model_dir
-        if self.aligner_model_dir:
-            env["KARAKARA_ALIGNER_MODEL_DIR"] = self.aligner_model_dir
+        if demucs_exe:
+            env["KARAKARA_SEPARATOR_CMD_DEMUCS"] = _format_cmd(demucs_exe)
+        if audio_sep_exe:
+            env["KARAKARA_SEPARATOR_CMD_AUDIO_SEPARATOR"] = _format_cmd(audio_sep_exe)
+        if aligner_exe:
+            env["KARAKARA_ALIGNER_CMD"] = _format_cmd(aligner_exe, ("--port", "0"))
+        if demucs_dir:
+            env["KARAKARA_DEMUCS_MODEL_DIR"] = demucs_dir
+        if audio_sep_dir:
+            env["KARAKARA_AUDIO_SEPARATOR_MODEL_DIR"] = audio_sep_dir
+        if aligner_dir:
+            env["KARAKARA_ALIGNER_MODEL_DIR"] = aligner_dir
         return command, env
 
     def configured_model_dir(
@@ -69,9 +73,10 @@ class Preferences:
                 raw = self.demucs_model_dir
             elif backend == "audio-separator":
                 raw = self.audio_separator_model_dir
-        elif capability == "aligner":
+        elif capability == "aligner" and backend == "hfa":
             raw = self.aligner_model_dir
-        return Path(raw) if raw else None
+        cleaned = _clean_path(raw)
+        return Path(cleaned) if cleaned else None
 
     @classmethod
     def load(cls, settings: QSettings) -> Preferences:
@@ -120,19 +125,27 @@ class Preferences:
             tap_back_key=_read_str(settings, "preferences/tap_back_key", "Backspace"),
             tap_fill_key=_read_str(settings, "preferences/tap_fill_key", "Ctrl+Return"),
             tap_exit_key=_read_str(settings, "preferences/tap_exit_key", "Escape"),
-            engine_executable=_read_str(settings, "preferences/engine_executable", ""),
-            demucs_executable=_read_str(settings, "preferences/demucs_executable", ""),
-            audio_separator_executable=_read_str(
-                settings, "preferences/audio_separator_executable", ""
+            engine_executable=_clean_path(
+                _read_str(settings, "preferences/engine_executable", "")
             ),
-            aligner_executable=_read_str(
-                settings, "preferences/aligner_executable", ""
+            demucs_executable=_clean_path(
+                _read_str(settings, "preferences/demucs_executable", "")
             ),
-            demucs_model_dir=_read_str(settings, "preferences/demucs_model_dir", ""),
-            audio_separator_model_dir=_read_str(
-                settings, "preferences/audio_separator_model_dir", ""
+            audio_separator_executable=_clean_path(
+                _read_str(settings, "preferences/audio_separator_executable", "")
             ),
-            aligner_model_dir=_read_str(settings, "preferences/aligner_model_dir", ""),
+            aligner_executable=_clean_path(
+                _read_str(settings, "preferences/aligner_executable", "")
+            ),
+            demucs_model_dir=_clean_path(
+                _read_str(settings, "preferences/demucs_model_dir", "")
+            ),
+            audio_separator_model_dir=_clean_path(
+                _read_str(settings, "preferences/audio_separator_model_dir", "")
+            ),
+            aligner_model_dir=_clean_path(
+                _read_str(settings, "preferences/aligner_model_dir", "")
+            ),
         )
 
     def save(self, settings: QSettings) -> None:
@@ -162,6 +175,20 @@ class Preferences:
             self.audio_separator_model_dir,
         )
         settings.setValue("preferences/aligner_model_dir", self.aligner_model_dir)
+
+
+_MIN_QUOTED_LEN = 2
+
+
+def clean_path(raw: str) -> str:
+    """清理首尾空白及 Windows "复制文件地址" 带入的外层成对引号。"""
+    text = raw.strip()
+    if len(text) >= _MIN_QUOTED_LEN and text[0] == text[-1] and text[0] in ('"', "'"):
+        text = text[1:-1].strip()
+    return text
+
+
+_clean_path = clean_path
 
 
 def _format_cmd(executable: str, extra_args: tuple[str, ...] = ()) -> str:

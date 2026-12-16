@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 
 from karakara_core.backends import SEPARATOR_BACKENDS, scan_local_models
@@ -18,7 +19,40 @@ from PySide6.QtWidgets import (
 from karakara_app.engine.settings import SeparateSettings
 from karakara_app.i18n import tr
 
+logger = logging.getLogger(__name__)
+
 ModelsProvider = Callable[[str], tuple[list[str], str | None]]
+
+
+def populate_model_combo(
+    combo: QComboBox,
+    models: list[str],
+    default_model: str | None,
+    *,
+    current_text: str | None = None,
+) -> None:
+    """用可用模型列表填充可编辑下拉框，并按优先级保留现有文本或选中默认模型。"""
+    combo.blockSignals(True)
+    try:
+        combo.clear()
+        combo.addItems(models)
+        line_edit = combo.lineEdit()
+        if line_edit is not None:
+            line_edit.setPlaceholderText(default_model or tr("engine.model_hint"))
+        if current_text:
+            idx = combo.findText(current_text)
+            if idx >= 0:
+                combo.setCurrentIndex(idx)
+            else:
+                combo.setCurrentIndex(-1)
+                combo.setEditText(current_text)
+        elif default_model and default_model in models:
+            combo.setCurrentText(default_model)
+        else:
+            combo.setCurrentIndex(-1)
+            combo.setEditText("")
+    finally:
+        combo.blockSignals(False)
 
 
 def _default_models_provider(backend: str) -> tuple[list[str], str | None]:
@@ -85,29 +119,12 @@ class SeparateDialog(QDialog):
     def _populate_models(self, backend: str, *, initial_model: str | None) -> None:
         try:
             models, default_model = self._models_provider(backend)
-        except Exception:  # noqa: BLE001 - 扫描异常不阻塞打开分离对话框
+        except Exception as exc:  # noqa: BLE001 - 扫描异常不阻塞打开分离对话框
+            logger.warning("获取分离后端 %s 可用模型列表失败: %s", backend, exc)
             models, default_model = [], None
-        self.model.blockSignals(True)
-        try:
-            self.model.clear()
-            self.model.addItems(models)
-            line_edit = self.model.lineEdit()
-            if line_edit is not None:
-                line_edit.setPlaceholderText(default_model or tr("engine.model_hint"))
-            if initial_model:
-                idx = self.model.findText(initial_model)
-                if idx >= 0:
-                    self.model.setCurrentIndex(idx)
-                else:
-                    self.model.setCurrentIndex(-1)
-                    self.model.setEditText(initial_model)
-            elif default_model and default_model in models:
-                self.model.setCurrentText(default_model)
-            else:
-                self.model.setCurrentIndex(-1)
-                self.model.setEditText("")
-        finally:
-            self.model.blockSignals(False)
+        populate_model_combo(
+            self.model, models, default_model, current_text=initial_model
+        )
 
     def settings(self) -> SeparateSettings:
         raw_device = self.device.currentData()

@@ -23,7 +23,7 @@ from PySide6.QtWidgets import (
 )
 
 from karakara_app.i18n import tr
-from karakara_app.preferences import Preferences
+from karakara_app.preferences import Preferences, clean_path
 
 
 class PreferencesDialog(QDialog):
@@ -211,13 +211,15 @@ class PreferencesDialog(QDialog):
             tap_exit_key=self.tap_exit_key.keySequence().toString(
                 QKeySequence.SequenceFormat.PortableText
             ),
-            engine_executable=self.engine_executable.text().strip(),
-            demucs_executable=self.demucs_executable.text().strip(),
-            audio_separator_executable=self.audio_separator_executable.text().strip(),
-            aligner_executable=self.aligner_executable.text().strip(),
-            demucs_model_dir=self.demucs_model_dir.text().strip(),
-            audio_separator_model_dir=self.audio_separator_model_dir.text().strip(),
-            aligner_model_dir=self.aligner_model_dir.text().strip(),
+            engine_executable=clean_path(self.engine_executable.text()),
+            demucs_executable=clean_path(self.demucs_executable.text()),
+            audio_separator_executable=clean_path(
+                self.audio_separator_executable.text()
+            ),
+            aligner_executable=clean_path(self.aligner_executable.text()),
+            demucs_model_dir=clean_path(self.demucs_model_dir.text()),
+            audio_separator_model_dir=clean_path(self.audio_separator_model_dir.text()),
+            aligner_model_dir=clean_path(self.aligner_model_dir.text()),
         )
 
 

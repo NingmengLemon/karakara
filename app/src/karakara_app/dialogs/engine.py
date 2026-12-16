@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Callable
@@ -32,9 +33,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from karakara_app.dialogs.separate import populate_model_combo
 from karakara_app.engine.client import DEFAULT_ENGINE_URL, EngineClient
 from karakara_app.engine.settings import AlignSettings
 from karakara_app.i18n import tr
+
+logger = logging.getLogger(__name__)
 
 #: 实例表列索引。
 _COL_ID = 6
@@ -294,14 +298,16 @@ class EngineDialog(QDialog):
                     self._apply_capabilities()
 
         def _handle_success(result: Any) -> None:
+            is_current = self._active_task is task
             _finish()
-            if self._closing:
+            if self._closing or not is_current:
                 return
             on_success(result)
 
         def _handle_error(error: str) -> None:
+            is_current = self._active_task is task
             _finish()
-            if self._closing:
+            if self._closing or not is_current:
                 return
             on_error(error)
 
@@ -366,21 +372,28 @@ class EngineDialog(QDialog):
             models_by_backend: dict[str, tuple[list[str], str | None]] = {}
             if "models" in caps:
                 for backend_name in SEPARATOR_BACKENDS:
-                    with suppress(Exception):
+                    try:
                         model_payload = client.models("separator", backend_name)
-                        raw_models = model_payload.get("models")
-                        names = (
-                            [str(name) for name in raw_models]
-                            if isinstance(raw_models, list)
-                            else []
+                    except Exception as exc:  # noqa: BLE001 - 单后端模型枚举失败不影响整体刷新
+                        logger.warning(
+                            "查询 engine /v1/models 失败（separator/%s）: %s",
+                            backend_name,
+                            exc,
                         )
-                        raw_default = model_payload.get("default_model")
-                        default_name = (
-                            str(raw_default)
-                            if isinstance(raw_default, str) and raw_default
-                            else None
-                        )
-                        models_by_backend[backend_name] = (names, default_name)
+                        continue
+                    raw_models = model_payload.get("models")
+                    names = (
+                        [str(name) for name in raw_models]
+                        if isinstance(raw_models, list)
+                        else []
+                    )
+                    raw_default = model_payload.get("default_model")
+                    default_name = (
+                        str(raw_default)
+                        if isinstance(raw_default, str) and raw_default
+                        else None
+                    )
+                    models_by_backend[backend_name] = (names, default_name)
             return {
                 "health": health,
                 "manifest": manifest,
@@ -428,27 +441,12 @@ class EngineDialog(QDialog):
         backend = self.separator_backend_combo.currentText()
         models, default_model = self._models_by_backend.get(backend, ([], None))
         current = self.separator_model_combo.currentText().strip()
-        self.separator_model_combo.blockSignals(True)
-        try:
-            self.separator_model_combo.clear()
-            self.separator_model_combo.addItems(models)
-            line_edit = self.separator_model_combo.lineEdit()
-            if line_edit is not None:
-                line_edit.setPlaceholderText(default_model or tr("engine.model_hint"))
-            if preserve_current and current:
-                idx = self.separator_model_combo.findText(current)
-                if idx >= 0:
-                    self.separator_model_combo.setCurrentIndex(idx)
-                else:
-                    self.separator_model_combo.setCurrentIndex(-1)
-                    self.separator_model_combo.setEditText(current)
-            elif default_model and default_model in models:
-                self.separator_model_combo.setCurrentText(default_model)
-            else:
-                self.separator_model_combo.setCurrentIndex(-1)
-                self.separator_model_combo.setEditText("")
-        finally:
-            self.separator_model_combo.blockSignals(False)
+        populate_model_combo(
+            self.separator_model_combo,
+            models,
+            default_model,
+            current_text=(current if preserve_current and current else None),
+        )
 
     def _populate(self) -> None:
         self.table.setRowCount(len(self.instances))
