@@ -457,3 +457,71 @@ def test_default_registry_resolves_aligner_to_managed_worker_command() -> None:
     )
     assert explicit_url.url == "http://127.0.0.1:8788"
     assert explicit_url.command is None
+
+
+def test_scan_local_models_demucs_prefers_bags_and_default(tmp_path: Path) -> None:
+    (tmp_path / "htdemucs.yaml").write_text("models: ['955717e8']\n", encoding="utf-8")
+    (tmp_path / "UVR_Demucs_Model_1.yaml").write_text(
+        "models: ['ebf34a2db']\n", encoding="utf-8"
+    )
+    (tmp_path / "955717e8-8726e21a.th").write_bytes(b"")
+    (tmp_path / "ebf34a2db.th").write_bytes(b"")
+    (tmp_path / "single_a-deadbeef.th").write_bytes(b"")
+    (tmp_path / "htdemucs-12345678.th").write_bytes(b"")
+    (tmp_path / "ignore.txt").write_text("x", encoding="utf-8")
+
+    resolved, models, default_model = backends.scan_local_models(
+        "separator", "demucs", model_dir=tmp_path
+    )
+
+    assert resolved == tmp_path
+    assert models == ["UVR_Demucs_Model_1", "htdemucs", "single_a"]
+    assert default_model == "UVR_Demucs_Model_1"
+
+
+def test_scan_local_models_audio_separator_and_hfa(tmp_path: Path) -> None:
+    sep_dir = tmp_path / "sep"
+    sep_dir.mkdir()
+    (sep_dir / "b.ckpt").write_bytes(b"")
+    (sep_dir / "a.onnx").write_bytes(b"")
+    (sep_dir / "c.pth").write_bytes(b"")
+    (sep_dir / "ignore.json").write_text("{}", encoding="utf-8")
+
+    resolved, models, default_model = backends.scan_local_models(
+        "separator", "audio-separator", model_dir=sep_dir
+    )
+    assert resolved == sep_dir
+    assert models == ["a.onnx", "b.ckpt", "c.pth"]
+    assert default_model == "a.onnx"
+
+    hfa_dir = tmp_path / "hfa"
+    hfa_dir.mkdir()
+    _, empty_models, empty_default = backends.scan_local_models(
+        "aligner", "hfa", model_dir=hfa_dir
+    )
+    assert empty_models == []
+    assert empty_default is None
+
+    (hfa_dir / "model.onnx").write_bytes(b"")
+    _, hfa_models, hfa_default = backends.scan_local_models(
+        "aligner", "hfa", model_dir=hfa_dir
+    )
+    assert hfa_models == ["model.onnx"]
+    assert hfa_default == "model.onnx"
+
+
+def test_default_registry_forwards_aligner_model_dir_env(tmp_path: Path) -> None:
+    from karakara_core.adapters import DefaultRegistry
+    from karakara_core.adapters.aligner_local import SubprocessAligner
+    from karakara_core.compute import EndpointSpec
+
+    spec = EndpointSpec(
+        capability="aligner",
+        backend="hfa",
+        command=("python", "fake_aligner.py", "--port", "0"),
+        model_dir=tmp_path,
+    )
+    built, managed = DefaultRegistry().build(spec)
+    assert managed is True
+    assert isinstance(built, SubprocessAligner)
+    assert built._extra_env == {"KARAKARA_ALIGNER_MODEL_DIR": str(tmp_path)}

@@ -19,8 +19,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
 
-from karakara_runtime.paths import venv_script_path
+from karakara_runtime.paths import repo_root, venv_script_path
 
 from .errors import InvalidOptions
 
@@ -248,3 +250,114 @@ def resolve_timeout(value: float | None) -> float | None:
 def worker_command(project: str, script: str) -> list[str]:
     """worker 的默认启动命令：已同步 venv 里的 console script。"""
     return [str(venv_script_path(project, script))]
+
+
+def default_model_dir(
+    capability: Literal["separator", "aligner"], backend: str
+) -> Path:
+    """按能力与后端返回仓库内的默认本地模型目录。"""
+    root = repo_root()
+    if capability == "separator":
+        if backend == "demucs":
+            return root / "models" / "sep" / "Demucs_Models" / "v3_v4_repo"
+        if backend == "audio-separator":
+            return root / "models" / "sep-audio-separator"
+        raise InvalidOptions(f"未登记的分离后端: {backend!r}")
+    if capability == "aligner":
+        if backend == "hfa":
+            return root / "models" / "aligner" / "HubertFA"
+        raise InvalidOptions(f"未登记的对齐后端: {backend!r}")
+    raise InvalidOptions(f"未知能力: {capability!r}")
+
+
+_YAML_ITEM_RE = re.compile(r"['\"]?([A-Za-z0-9_.-]+)['\"]?")
+
+
+def _demucs_bag_members(yaml_path: Path) -> set[str]:
+    """从 Demucs bag `.yaml` 提取它引用的 `.th` 成员签名，避免内部碎片污染下拉列表。"""
+    try:
+        text = yaml_path.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return set()
+    members: set[str] = set()
+    in_models_block = False
+    for raw_line in text.splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if not line:
+            continue
+        if line.startswith("models:"):
+            rest = line.split(":", 1)[1].strip()
+            if rest.startswith("[") and rest.endswith("]"):
+                for item in rest[1:-1].split(","):
+                    match = _YAML_ITEM_RE.fullmatch(item.strip())
+                    if match:
+                        members.add(match.group(1))
+                in_models_block = False
+            else:
+                in_models_block = True
+            continue
+        if in_models_block:
+            if line.startswith("- "):
+                match = _YAML_ITEM_RE.fullmatch(line[2:].strip())
+                if match:
+                    members.add(match.group(1))
+            else:
+                in_models_block = False
+    return members
+
+
+def scan_local_models(
+    capability: Literal["separator", "aligner"],
+    backend: str,
+    model_dir: Path | None = None,
+) -> tuple[Path, list[str], str | None]:
+    """只做本地目录毫秒级扫描，返回 ``(resolved_dir, models, default_model)``。"""
+    resolved = (
+        model_dir if model_dir is not None else default_model_dir(capability, backend)
+    )
+    if capability == "separator" and backend == "demucs":
+        bag: list[str] = []
+        bag_members: set[str] = set()
+        single: set[str] = set()
+        if resolved.is_dir():
+            for entry in resolved.iterdir():
+                if not entry.is_file():
+                    continue
+                suffix = entry.suffix.lower()
+                if suffix == ".yaml":
+                    bag.append(entry.stem)
+                    bag_members.update(_demucs_bag_members(entry))
+                elif suffix == ".th":
+                    single.add(entry.stem.split("-", 1)[0])
+        bag_sorted = sorted(set(bag))
+        single_sorted = sorted(
+            name
+            for name in single
+            if name not in bag_sorted and name not in bag_members
+        )
+        models = [*bag_sorted, *single_sorted]
+        preferred = "UVR_Demucs_Model_1"
+        default_model = (
+            preferred if preferred in models else (models[0] if models else preferred)
+        )
+        return resolved, models, default_model
+    if capability == "separator" and backend == "audio-separator":
+        models = (
+            sorted(
+                entry.name
+                for entry in resolved.iterdir()
+                if entry.is_file()
+                and entry.suffix.lower() in {".onnx", ".ckpt", ".pth"}
+            )
+            if resolved.is_dir()
+            else []
+        )
+        return resolved, models, (models[0] if models else None)
+    if capability == "aligner" and backend == "hfa":
+        has_model = (resolved / "model.onnx").is_file()
+        return (
+            resolved,
+            (["model.onnx"] if has_model else []),
+            ("model.onnx" if has_model else None),
+        )
+    raise InvalidOptions(f"不支持的模型扫描组合: {capability}/{backend}")

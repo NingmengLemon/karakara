@@ -97,3 +97,20 @@ def test_separator_is_reused_across_requests(
             tmp_path / "second" / "audio_separator" / "track_(Vocals)_model.wav"
         )
     }
+
+
+def test_info_does_not_call_slow_remote_list_models(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    (tmp_path / "UVR_MDXNET_KARA_2.onnx").write_bytes(b"")
+    instance = AudioSeparatorBackend(default_model="UVR_MDXNET_KARA_2.onnx")
+
+    def _boom(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("info() should not call remote list_models()")
+
+    monkeypatch.setattr(instance, "list_models", _boom)
+    payload = instance.info(str(tmp_path))
+    assert payload["backend"] == "audio-separator"
+    assert payload["model"] == "UVR_MDXNET_KARA_2.onnx"
+    assert payload["model_available"] is True

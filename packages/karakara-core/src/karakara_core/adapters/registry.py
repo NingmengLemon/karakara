@@ -83,10 +83,16 @@ class DefaultRegistry(Registry):
             )
         if spec.capability == "aligner":
             if spec.command is not None:
+                extra_env = (
+                    {"KARAKARA_ALIGNER_MODEL_DIR": str(spec.model_dir)}
+                    if spec.model_dir is not None
+                    else None
+                )
                 return (
                     SubprocessAligner(
                         command=list(spec.command),
                         timeout=spec.request_timeout_s,
+                        extra_env=extra_env,
                         worker_tag=f"{spec.capability}-{spec.backend}",
                     ),
                     True,

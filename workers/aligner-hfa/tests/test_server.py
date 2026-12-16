@@ -621,3 +621,12 @@ def test_validation_error_uses_unified_error_envelope() -> None:
         body = response.json()
         assert body["error"]["code"] == "invalid_request"
         assert body["error"]["retryable"] is False
+
+
+def test_hubertfa_root_honors_env_override(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from karakara_align_hfa.paths import hubertfa_root
+
+    monkeypatch.setenv("KARAKARA_ALIGNER_MODEL_DIR", str(tmp_path))
+    assert hubertfa_root() == tmp_path

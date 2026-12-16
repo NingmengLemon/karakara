@@ -353,10 +353,6 @@ class AudioSeparatorBackend:
                 "audio-separator 不认，本 worker 也不会写入那里。"
             ),
         }
-        try:
-            payload["available"] = self.list_models(model_dir, None)
-        except Exception as exc:  # noqa: BLE001 - 自检不应因枚举失败而崩
-            payload["available_error"] = f"{type(exc).__name__}: {exc}"
         return payload
 
 
