@@ -12,7 +12,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from karakara_core.backends import resolve_timeout
 from karakara_core.cancel import CancelToken
 from karakara_core.compute import EndpointSpec, Pool
 from karakara_core.reports import ProgressCallback, ProgressEvent
@@ -66,34 +65,14 @@ def build_job_specs(
     options: AlignOptionsModel, settings: Settings
 ) -> tuple[EndpointSpec, EndpointSpec]:
     """把 job 选项与 engine 配置转成对齐/分离两个端点规格。"""
-    aligner_timeout = (
-        options.aligner_timeout
-        if options.aligner_timeout is not None
-        else settings.aligner_timeout_s
+    aligner_spec = settings.build_aligner_spec(
+        options.aligner_backend,
+        timeout_s=options.aligner_timeout,
     )
-    # 对齐地址只来自 engine 配置或节点面注册；显式本地命令则拉起受管对齐节点。
-    aligner_url = settings.aligner_url
-    aligner_cmd = (
-        None
-        if aligner_url is not None
-        else settings.command_for_aligner(options.aligner_backend)
-    )
-    aligner_spec = EndpointSpec(
-        capability="aligner",
-        backend=options.aligner_backend,
-        model_dir=settings.model_dir_for_aligner(options.aligner_backend),
-        command=aligner_cmd,
-        url=aligner_url,
-        request_timeout_s=resolve_timeout(aligner_timeout),
-    )
-    separator_spec = EndpointSpec(
-        capability="separator",
-        backend=options.separator_backend,
+    separator_spec = settings.build_separator_spec(
+        options.separator_backend,
         model=options.separator_model,
         device=options.separator_device,
-        model_dir=settings.model_dir_for_separator(options.separator_backend),
-        command=settings.command_for_separator(options.separator_backend),
-        request_timeout_s=resolve_timeout(settings.separator_timeout_s),
     )
     return aligner_spec, separator_spec
 
@@ -185,18 +164,10 @@ class AlignJobRunner:
         if self._service_factory is not None or self._pool is None:
             raise RuntimeError("separate job 需要真实的计算池")
         assert self._settings is not None
-        spec = EndpointSpec(
-            capability="separator",
-            backend=payload.options.separator_backend,
+        spec = self._settings.build_separator_spec(
+            payload.options.separator_backend,
             model=payload.options.separator_model,
             device=payload.options.separator_device,
-            model_dir=self._settings.model_dir_for_separator(
-                payload.options.separator_backend
-            ),
-            command=self._settings.command_for_separator(
-                payload.options.separator_backend
-            ),
-            request_timeout_s=resolve_timeout(self._settings.separator_timeout_s),
         )
         progress(ProgressEvent("separating", 0, 0, "separating audio"))
         with self._pool.acquire(spec, cancel=job.cancel) as lease:

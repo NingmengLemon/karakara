@@ -479,6 +479,51 @@ def test_scan_local_models_demucs_prefers_bags_and_default(tmp_path: Path) -> No
     assert default_model == "UVR_Demucs_Model_1"
 
 
+def test_scan_local_models_handles_multiline_yaml_invalid_names_and_oserror(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    demucs_dir = tmp_path / "demucs"
+    demucs_dir.mkdir()
+    (demucs_dir / "multi.yaml").write_text(
+        "models: [\n  'AA11BB22',\n  'cc33dd44',\n]\n",
+        encoding="utf-8",
+    )
+    (demucs_dir / "block.yaml").write_text(
+        "models:\n  - ee55ff66 # shard\nweights:\n  - 1.0\n",
+        encoding="utf-8",
+    )
+    (demucs_dir / "aa11bb22-11111111.th").write_bytes(b"")
+    (demucs_dir / "CC33DD44-22222222.th").write_bytes(b"")
+    (demucs_dir / "ee55ff66.th").write_bytes(b"")
+    (demucs_dir / "good_single-deadbeef.th").write_bytes(b"")
+    (demucs_dir / "bad(name).yaml").write_text("", encoding="utf-8")
+
+    _, demucs_models, _ = backends.scan_local_models(
+        "separator", "demucs", model_dir=demucs_dir
+    )
+    assert demucs_models == ["block", "multi", "good_single"]
+
+    sep_dir = tmp_path / "sep"
+    sep_dir.mkdir()
+    (sep_dir / "valid.th").write_bytes(b"")
+    (sep_dir / "bad(parens).onnx").write_bytes(b"")
+    (sep_dir / ".hidden.onnx").write_bytes(b"")
+    _, sep_models, _ = backends.scan_local_models(
+        "separator", "audio-separator", model_dir=sep_dir
+    )
+    assert sep_models == ["valid.th"]
+
+    def _fail_iterdir(self: Path) -> Any:
+        raise PermissionError("access denied")
+
+    monkeypatch.setattr(Path, "iterdir", _fail_iterdir)
+    _, unreadable_models, unreadable_default = backends.scan_local_models(
+        "separator", "audio-separator", model_dir=sep_dir
+    )
+    assert unreadable_models == []
+    assert unreadable_default is None
+
+
 def test_scan_local_models_audio_separator_and_hfa(tmp_path: Path) -> None:
     sep_dir = tmp_path / "sep"
     sep_dir.mkdir()

@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
 from karakara_core.backends import (
-    resolve_timeout,
     scan_local_models,
     validate_separator_model,
 )
@@ -101,34 +99,17 @@ def _spec_from_request(
                 str(exc),
                 remediation=remediation_for_compute_code("invalid_request"),
             ) from exc
-    if request.capability == "separator":
-        command = settings.command_for_separator(request.backend)
-        configured_model_dir = settings.model_dir_for_separator(request.backend)
-        url = None
-    else:
-        command = (
-            settings.command_for_aligner(request.backend)
-            if settings.aligner_url is None
-            else None
+        return settings.build_separator_spec(
+            request.backend,
+            model=request.model,
+            device=request.device,
+            model_dir=request.model_dir,
         )
-        configured_model_dir = settings.model_dir_for_aligner(request.backend)
-        url = settings.aligner_url
-    effective_model_dir = (
-        Path(request.model_dir) if request.model_dir else configured_model_dir
-    )
-    return EndpointSpec(
-        capability=request.capability,
-        backend=request.backend,
+    return settings.build_aligner_spec(
+        request.backend,
         model=request.model,
         device=request.device,
-        model_dir=effective_model_dir,
-        command=command,
-        url=url,
-        request_timeout_s=resolve_timeout(
-            settings.separator_timeout_s
-            if request.capability == "separator"
-            else settings.aligner_timeout_s
-        ),
+        model_dir=request.model_dir,
     )
 
 

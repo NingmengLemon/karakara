@@ -17,6 +17,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,8 @@ from typing import Literal
 from karakara_runtime.paths import repo_root, venv_script_path
 
 from .errors import InvalidOptions
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -271,39 +274,82 @@ def default_model_dir(
 
 
 _YAML_ITEM_RE = re.compile(r"['\"]?([A-Za-z0-9_.-]+)['\"]?")
+_AUDIO_SEPARATOR_MODEL_SUFFIXES = frozenset({".onnx", ".ckpt", ".pth", ".th"})
+
+
+def _is_valid_separator_model(name: str) -> bool:
+    try:
+        validate_separator_model(name)
+    except InvalidOptions:
+        logger.debug("模型扫描忽略不符合安全文件名规则的条目: %r", name)
+        return False
+    return True
+
+
+def _extract_flow_items(fragment: str) -> set[str]:
+    members: set[str] = set()
+    for item in fragment.split(","):
+        match = _YAML_ITEM_RE.fullmatch(item.strip())
+        if match:
+            members.add(match.group(1).lower())
+    return members
 
 
 def _demucs_bag_members(yaml_path: Path) -> set[str]:
-    """从 Demucs bag `.yaml` 提取它引用的 `.th` 成员签名，避免内部碎片污染下拉列表。"""
+    """从 Demucs bag `.yaml` 提取它引用的 `.th` 成员签名（小写），避免内部碎片污染下拉列表。"""
     try:
         text = yaml_path.read_text(encoding="utf-8", errors="ignore")
-    except OSError:
+    except OSError as exc:
+        logger.warning(
+            "读取 Demucs bag 配置失败，跳过成员过滤: %s (%s)", yaml_path, exc
+        )
         return set()
     members: set[str] = set()
-    in_models_block = False
+    mode: Literal["none", "block", "flow"] = "none"
     for raw_line in text.splitlines():
         line = raw_line.split("#", 1)[0].strip()
         if not line:
             continue
+        if mode == "flow":
+            if "]" in line:
+                before, _ = line.split("]", 1)
+                members.update(_extract_flow_items(before))
+                mode = "none"
+            else:
+                members.update(_extract_flow_items(line))
+            continue
         if line.startswith("models:"):
             rest = line.split(":", 1)[1].strip()
-            if rest.startswith("[") and rest.endswith("]"):
-                for item in rest[1:-1].split(","):
-                    match = _YAML_ITEM_RE.fullmatch(item.strip())
-                    if match:
-                        members.add(match.group(1))
-                in_models_block = False
+            if rest.startswith("["):
+                inner = rest[1:]
+                if "]" in inner:
+                    before, _ = inner.split("]", 1)
+                    members.update(_extract_flow_items(before))
+                    mode = "none"
+                else:
+                    members.update(_extract_flow_items(inner))
+                    mode = "flow"
             else:
-                in_models_block = True
+                mode = "block"
             continue
-        if in_models_block:
+        if mode == "block":
             if line.startswith("- "):
                 match = _YAML_ITEM_RE.fullmatch(line[2:].strip())
                 if match:
-                    members.add(match.group(1))
+                    members.add(match.group(1).lower())
             else:
-                in_models_block = False
+                mode = "none"
     return members
+
+
+def _safe_iterdir(directory: Path) -> list[Path]:
+    if not directory.is_dir():
+        return []
+    try:
+        return list(directory.iterdir())
+    except OSError as exc:
+        logger.warning("扫描模型目录失败，返回空列表: %s (%s)", directory, exc)
+        return []
 
 
 def scan_local_models(
@@ -319,21 +365,25 @@ def scan_local_models(
         bag: list[str] = []
         bag_members: set[str] = set()
         single: set[str] = set()
-        if resolved.is_dir():
-            for entry in resolved.iterdir():
-                if not entry.is_file():
-                    continue
-                suffix = entry.suffix.lower()
-                if suffix == ".yaml":
-                    bag.append(entry.stem)
-                    bag_members.update(_demucs_bag_members(entry))
-                elif suffix == ".th":
-                    single.add(entry.stem.split("-", 1)[0])
-        bag_sorted = sorted(set(bag))
+        for entry in _safe_iterdir(resolved):
+            if not entry.is_file():
+                continue
+            suffix = entry.suffix.lower()
+            if suffix == ".yaml":
+                bag.append(entry.stem)
+                bag_members.update(_demucs_bag_members(entry))
+            elif suffix == ".th":
+                single.add(entry.stem.split("-", 1)[0])
+        bag_sorted = sorted(
+            name for name in set(bag) if _is_valid_separator_model(name)
+        )
+        bag_lower = {name.lower() for name in bag_sorted}
         single_sorted = sorted(
             name
             for name in single
-            if name not in bag_sorted and name not in bag_members
+            if name.lower() not in bag_lower
+            and name.lower() not in bag_members
+            and _is_valid_separator_model(name)
         )
         models = [*bag_sorted, *single_sorted]
         preferred = "UVR_Demucs_Model_1"
@@ -342,15 +392,12 @@ def scan_local_models(
         )
         return resolved, models, default_model
     if capability == "separator" and backend == "audio-separator":
-        models = (
-            sorted(
-                entry.name
-                for entry in resolved.iterdir()
-                if entry.is_file()
-                and entry.suffix.lower() in {".onnx", ".ckpt", ".pth"}
-            )
-            if resolved.is_dir()
-            else []
+        models = sorted(
+            entry.name
+            for entry in _safe_iterdir(resolved)
+            if entry.is_file()
+            and entry.suffix.lower() in _AUDIO_SEPARATOR_MODEL_SUFFIXES
+            and _is_valid_separator_model(entry.name)
         )
         return resolved, models, (models[0] if models else None)
     if capability == "aligner" and backend == "hfa":

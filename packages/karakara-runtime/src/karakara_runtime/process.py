@@ -12,6 +12,7 @@ from __future__ import annotations
 import ctypes
 import logging
 import os
+import shlex
 import signal
 import subprocess
 import time
@@ -434,3 +435,39 @@ class FileLock:
 
     def __exit__(self, *_exc: object) -> None:
         self.release()
+
+
+def split_command(raw: str) -> tuple[str, ...]:
+    """按平台语义把命令字符串拆成 argv 元组；空白或仅空引号返回空元组。
+
+    Windows 使用 ``CommandLineToArgvW``（与 ``subprocess.list2cmdline`` 严格互逆），
+    POSIX 使用 ``shlex.split(..., posix=True)``。
+    """
+    text = raw.strip()
+    if not text:
+        return ()
+    if os.name == "nt":
+        shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        shell32.CommandLineToArgvW.argtypes = [
+            ctypes.c_wchar_p,
+            ctypes.POINTER(ctypes.c_int),
+        ]
+        shell32.CommandLineToArgvW.restype = ctypes.POINTER(ctypes.c_wchar_p)
+        kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+        kernel32.LocalFree.restype = ctypes.c_void_p
+
+        argc = ctypes.c_int(0)
+        argv_ptr = shell32.CommandLineToArgvW(text, ctypes.byref(argc))
+        if not argv_ptr:
+            err = ctypes.get_last_error()
+            raise ValueError(f"无法解析 Windows 命令行（winerror={err}）")
+        try:
+            tokens = [argv_ptr[i] or "" for i in range(argc.value)]
+        finally:
+            kernel32.LocalFree(argv_ptr)
+    else:
+        tokens = shlex.split(text, posix=True)
+    if not tokens or not tokens[0].strip():
+        return ()
+    return tuple(tokens)

@@ -191,3 +191,21 @@ def test_per_backend_commands_and_model_dirs(
     assert settings.model_dir_for_separator("demucs") == demucs_dir
     assert settings.model_dir_for_separator("audio-separator") == audio_sep_dir
     assert settings.model_dir_for_aligner("hfa") == aligner_dir
+
+
+def test_command_env_round_trip_with_spaces_mid_token_quotes_and_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import os
+    import shlex
+    import subprocess
+
+    argv = ["/opt/my tools/worker", "--flag=my value", "--port", "0"]
+    formatted = subprocess.list2cmdline(argv) if os.name == "nt" else shlex.join(argv)
+    monkeypatch.setenv("KARAKARA_SEPARATOR_CMD_AUDIO_SEPARATOR", formatted)
+    monkeypatch.setenv("KARAKARA_SEPARATOR_CMD_DEMUCS", '""')
+
+    settings = Settings.from_env()
+
+    assert settings.command_for_separator("audio-separator") == tuple(argv)
+    assert settings.command_for_separator("demucs") is None

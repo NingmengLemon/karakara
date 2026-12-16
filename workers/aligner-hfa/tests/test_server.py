@@ -630,3 +630,9 @@ def test_hubertfa_root_honors_env_override(
 
     monkeypatch.setenv("KARAKARA_ALIGNER_MODEL_DIR", str(tmp_path))
     assert hubertfa_root() == tmp_path
+
+    monkeypatch.setenv("KARAKARA_ALIGNER_MODEL_DIR", "   ")
+    assert hubertfa_root().parts[-3:] == ("models", "aligner", "HubertFA")
+
+    monkeypatch.delenv("KARAKARA_ALIGNER_MODEL_DIR", raising=False)
+    assert hubertfa_root().parts[-3:] == ("models", "aligner", "HubertFA")

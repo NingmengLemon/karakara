@@ -9,11 +9,14 @@
 from __future__ import annotations
 
 import os
-import shlex
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from karakara_core.backends import resolve_timeout
+from karakara_core.compute import EndpointSpec
+from karakara_runtime.process import split_command
 
 from karakara_engine.security import validate_control_host
 
@@ -87,30 +90,15 @@ def _env_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
-_MIN_QUOTED_LEN = 2
-
-
-def _split_command(raw: str) -> tuple[str, ...]:
-    """拆分命令字符串，Windows 下剥离 token 外层成对引号以保留含空格路径。"""
-    tokens = shlex.split(raw, posix=os.name != "nt")
-    if os.name != "nt":
-        return tuple(tokens)
-    cleaned: list[str] = []
-    for token in tokens:
-        if (
-            len(token) >= _MIN_QUOTED_LEN
-            and token[0] == token[-1]
-            and token[0] in ('"', "'")
-        ):
-            cleaned.append(token[1:-1])
-        else:
-            cleaned.append(token)
-    return tuple(cleaned)
-
-
 def _env_command(name: str) -> tuple[str, ...] | None:
     raw = os.environ.get(name, "").strip()
-    return _split_command(raw) if raw else None
+    if not raw:
+        return None
+    try:
+        tokens = split_command(raw)
+    except ValueError as exc:
+        raise ValueError(f"{name} 命令格式非法: {exc}") from exc
+    return tokens or None
 
 
 def _env_path(name: str) -> Path | None:
@@ -133,9 +121,12 @@ class Settings:
         max_active_jobs: queued + running 的 job 上限；超出直接 429，不无限排队。
         aligner_timeout_s: 对齐 HTTP 请求默认超时；``<= 0`` 表示不超时。
         separator_timeout_s: 单次人声分离请求默认超时；``<= 0`` 表示不超时。
-        separator_cmd: 分离 worker 的显式启动命令；``None`` 用后端登记表的默认命令。
+        separator_cmd: 分离 worker 的兜底启动命令；低于 ``separator_cmds``、高于后端默认命令。
+        separator_cmds: 按分离后端覆盖的启动命令（``KARAKARA_SEPARATOR_CMD_DEMUCS`` 等）。
         aligner_cmd: 对齐节点的显式本地启动命令；``None`` 且未配置 ``aligner_url`` 时
             按后端登记表默认命令拉起受管本地对齐节点（``--port 0``）。
+        separator_model_dirs: 按分离后端覆盖的模型目录（``KARAKARA_DEMUCS_MODEL_DIR`` 等）。
+        aligner_model_dir: 对齐模型目录覆盖（``KARAKARA_ALIGNER_MODEL_DIR``）。
         worker_idle_ttl_s: 空闲实例回收秒数；``0`` 表示不回收。
         shutdown_grace_s: 关闭时等待在跑请求完成的秒数。
         node_host / node_port: 显式开启的节点面监听地址与端口；两者都不配置时节点面关闭。
@@ -216,6 +207,59 @@ class Settings:
     def model_dir_for_aligner(self, backend: str) -> Path | None:
         del backend
         return self.aligner_model_dir
+
+    def build_separator_spec(
+        self,
+        backend: str,
+        *,
+        model: str | None = None,
+        device: str | None = None,
+        model_dir: str | Path | None = None,
+        timeout_s: float | None = None,
+    ) -> EndpointSpec:
+        """按统一规则构造分离端点规格，保证 warm 与 job 命中同一计算池键。"""
+        effective_dir = _override_model_dir(
+            model_dir, self.model_dir_for_separator(backend)
+        )
+        effective_timeout = self.separator_timeout_s if timeout_s is None else timeout_s
+        return EndpointSpec(
+            capability="separator",
+            backend=backend,
+            model=model,
+            device=device,
+            model_dir=effective_dir,
+            command=self.command_for_separator(backend),
+            url=None,
+            request_timeout_s=resolve_timeout(effective_timeout),
+        )
+
+    def build_aligner_spec(
+        self,
+        backend: str,
+        *,
+        model: str | None = None,
+        device: str | None = None,
+        model_dir: str | Path | None = None,
+        timeout_s: float | None = None,
+    ) -> EndpointSpec:
+        """按统一规则构造对齐端点规格，保证 warm 与 job 命中同一计算池键。"""
+        effective_dir = _override_model_dir(
+            model_dir, self.model_dir_for_aligner(backend)
+        )
+        effective_timeout = self.aligner_timeout_s if timeout_s is None else timeout_s
+        command = (
+            None if self.aligner_url is not None else self.command_for_aligner(backend)
+        )
+        return EndpointSpec(
+            capability="aligner",
+            backend=backend,
+            model=model,
+            device=device,
+            model_dir=effective_dir,
+            command=command,
+            url=self.aligner_url,
+            request_timeout_s=resolve_timeout(effective_timeout),
+        )
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -304,3 +348,13 @@ class Settings:
         if self.temp_dir is not None:
             return self.temp_dir
         return Path(tempfile.gettempdir()) / "karakara-engine"
+
+
+def _override_model_dir(
+    override: str | Path | None, default: Path | None
+) -> Path | None:
+    if isinstance(override, Path):
+        return override
+    if isinstance(override, str) and override.strip():
+        return Path(override.strip())
+    return default

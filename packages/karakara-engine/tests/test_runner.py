@@ -195,3 +195,100 @@ def test_runner_still_supports_injected_service_factory(
 def test_runner_requires_pool_or_factory() -> None:
     with pytest.raises(ValueError, match="pool"):
         runner.AlignJobRunner()
+
+
+def test_build_job_specs_and_separate_propagate_per_backend_overrides(
+    tmp_path: Path,
+) -> None:
+    from karakara_engine.jobs.models import SeparateJobInput
+    from karakara_engine.schemas import SeparateOptionsModel
+
+    demucs_dir = tmp_path / "demucs"
+    audio_sep_dir = tmp_path / "audio_sep"
+    hfa_dir = tmp_path / "hfa"
+    settings = Settings(
+        separator_cmds=(
+            ("demucs", ("demucs-bin",)),
+            ("audio-separator", ("audio-sep-bin",)),
+        ),
+        separator_model_dirs=(
+            ("demucs", demucs_dir),
+            ("audio-separator", audio_sep_dir),
+        ),
+        aligner_cmd=("hfa-bin", "--port", "0"),
+        aligner_model_dir=hfa_dir,
+    )
+
+    aligner, sep = runner.build_job_specs(
+        AlignOptionsModel(
+            aligner_backend="hfa",
+            separator_backend="audio-separator",
+            separator_model="UVR_MDXNET_KARA_2.onnx",
+            separator_device="cpu",
+        ),
+        settings,
+    )
+    assert aligner.command == ("hfa-bin", "--port", "0")
+    assert aligner.model_dir == hfa_dir
+    assert sep.command == ("audio-sep-bin",)
+    assert sep.model_dir == audio_sep_dir
+    assert (
+        sep.key()
+        == settings.build_separator_spec(
+            "audio-separator",
+            model="UVR_MDXNET_KARA_2.onnx",
+            device="cpu",
+        ).key()
+    )
+
+    class _FakeSepCap:
+        def separate(self, _audio: Path, dest: Path) -> dict[str, Path]:
+            dest.mkdir(parents=True, exist_ok=True)
+            out = dest / "vocals.wav"
+            out.write_bytes(b"wav")
+            return {"vocals": out}
+
+    class _SepPool(_FakePool):
+        @contextmanager
+        def acquire(
+            self,
+            spec: EndpointSpec,
+            *,
+            wait_s: float | None = None,
+            cancel: object = None,
+        ) -> Iterator[_Lease]:
+            del wait_s
+            self.acquired.append((spec, cancel))
+            yield _Lease(_FakeSepCap())
+
+    pool = _SepPool()
+    work_dir = tmp_path / "sep-job"
+    work_dir.mkdir()
+    audio = work_dir / "mix.wav"
+    audio.write_bytes(b"audio")
+    job = Job(
+        job_id="sep-1",
+        kind="separate",
+        payload=SeparateJobInput(
+            audio_path=audio,
+            options=SeparateOptionsModel(
+                separator_backend="demucs",
+                separator_model="htdemucs",
+                separator_device="cuda",
+            ),
+        ),
+        work_dir=work_dir,
+    )
+    outcome = runner.AlignJobRunner(pool=cast(Any, pool), settings=settings).run(
+        job, lambda _e: None
+    )
+    assert outcome.result["stems"] == {"vocals": "vocals.wav"}
+    acquired_spec = pool.acquired[0][0]
+    assert acquired_spec.command == ("demucs-bin",)
+    assert acquired_spec.model_dir == demucs_dir
+    assert (
+        acquired_spec.key()
+        == settings.build_separator_spec(
+            "demucs", model="htdemucs", device="cuda"
+        ).key()
+    )
