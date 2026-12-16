@@ -721,7 +721,7 @@ class MainWindow(QMainWindow):
                 menu.addAction(self.action_lock)
                 menu.addSeparator()
                 menu.addAction(self.action_delete_line)
-        else:
+        elif request.target_type == "empty":
             menu.addAction(self.action_add_line)
             menu.addAction(self.action_paste_lyrics)
             menu.addSeparator()
@@ -746,16 +746,15 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
             toggle_en = menu.addAction(
                 tr("action.toggle_track_enabled"),
-                lambda k=kind, i=index: self.timeline.toggle_track_enabled(k, i),
+                lambda i=index: self.timeline.toggle_audio_enabled(i),
             )
             toggle_en.setCheckable(True)
             toggle_en.setChecked(track.enabled)
-            toggle_solo = menu.addAction(
+            # 音频独奏是单向命令（SoloAudioCommand），因此不设 checkable，避免无法取消勾选。
+            menu.addAction(
                 tr("action.toggle_track_solo"),
-                lambda k=kind, i=index: self.timeline.toggle_track_solo(k, i),
+                lambda i=index: self.timeline.solo_audio_track(i),
             )
-            toggle_solo.setCheckable(True)
-            toggle_solo.setChecked(track.id == self.timeline._solo_audio_id)
             if track.parent_id is None:
                 menu.addSeparator()
                 menu.addAction(self.action_move_track_up)
@@ -770,13 +769,13 @@ class MainWindow(QMainWindow):
             menu.addSeparator()
             toggle_hide = menu.addAction(
                 tr("action.toggle_track_hidden"),
-                lambda k=kind, i=index: self.timeline.toggle_track_enabled(k, i),
+                lambda i=index: self.timeline.toggle_lyric_hidden(i),
             )
             toggle_hide.setCheckable(True)
             toggle_hide.setChecked(lyric_track.mute)
             toggle_solo = menu.addAction(
                 tr("action.toggle_track_solo"),
-                lambda k=kind, i=index: self.timeline.toggle_track_solo(k, i),
+                lambda i=index: self.timeline.toggle_lyric_solo(i),
             )
             toggle_solo.setCheckable(True)
             toggle_solo.setChecked(lyric_track.solo)
@@ -790,8 +789,11 @@ class MainWindow(QMainWindow):
         if not isinstance(request, ContextMenuRequest):
             return
         menu = self.build_timeline_context_menu(request)
-        if menu.actions():
-            menu.exec(request.global_pos)
+        try:
+            if menu.actions():
+                menu.exec(request.global_pos)
+        finally:
+            menu.deleteLater()
 
     # ------------------------------------------------------------------- state
     def _update_preview(self) -> None:

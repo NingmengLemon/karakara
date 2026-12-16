@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from karakara_app.i18n import tr
 from karakara_app.model import (
     AudioTrack,
     History,
@@ -8,6 +9,7 @@ from karakara_app.model import (
     Project,
     Word,
 )
+from karakara_app.preferences import Preferences
 from karakara_app.ui.main_window import MainWindow
 from karakara_app.ui.timeline import (
     HEADER_W,
@@ -16,8 +18,8 @@ from karakara_app.ui.timeline import (
     Selection,
     TimelineWidget,
 )
-from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
-from PySide6.QtGui import QMouseEvent, QWheelEvent
+from PySide6.QtCore import QEvent, QPoint, QPointF, QSize, Qt
+from PySide6.QtGui import QContextMenuEvent, QMouseEvent, QResizeEvent, QWheelEvent
 from PySide6.QtWidgets import QApplication
 
 
@@ -82,12 +84,50 @@ def _adjacent_project() -> Project:
     return Project(title="Adjacent Test", audio_tracks=[], lyric_tracks=[track])
 
 
+def _menu_project() -> Project:
+    return Project(
+        title="Menu Test",
+        audio_tracks=[
+            AudioTrack(id="a1", name="Mix", path="mix.wav"),
+            AudioTrack(id="g1", name="Stems", path="", is_group=True),
+            AudioTrack(
+                id="c1",
+                name="Vocals",
+                path="vocals.wav",
+                parent_id="g1",
+                stem_type="vocals",
+            ),
+        ],
+        lyric_tracks=[
+            LyricTrack(
+                id="t1",
+                name="Main",
+                lines=[
+                    LyricLine(
+                        id="l1",
+                        start_ms=1000.0,
+                        end_ms=3000.0,
+                        text="ab",
+                        words=[
+                            Word(id="w1", start_ms=1000.0, end_ms=2000.0, text="a"),
+                            Word(id="w2", start_ms=2000.0, end_ms=3000.0, text="b"),
+                        ],
+                    ),
+                    LyricLine(id="l2", start_ms=4000.0, end_ms=6000.0, text="cd"),
+                    LyricLine(id="l3", start_ms=6500.0, end_ms=7500.0, text="ef"),
+                ],
+            )
+        ],
+    )
+
+
 # --------------------------------------------------- adjacent edge hit-testing
 
 
 def test_adjacent_line_and_word_edge_hit_testing(qapp: QApplication) -> None:
     del qapp
     widget = TimelineWidget(_adjacent_project(), History())
+    widget.set_preferences(Preferences())
     widget.resize(1168, 400)  # 内容区 1000px -> 10 ms/px
     widget.view_start_ms = 0.0
     widget.view_end_ms = 10_000.0
@@ -138,36 +178,56 @@ def test_adjacent_line_and_word_edge_hit_testing(qapp: QApplication) -> None:
     assert isinstance(hit_narrow, Selection)
     assert (hit_narrow.line_id, hit_narrow.edge) == ("l3", "end")
 
-    # 实操拖拽接缝右侧 2px：拖动的是 l2.start_ms，l1.end_ms 保持不变
-    widget.mousePressEvent(
-        _mouse_event(QEvent.Type.MouseButtonPress, QPointF(seam_x + 2.0, y_mid))
-    )
+    # 实操拖拽行接缝右侧 2px：拖动的是 l2.start_ms，l1.end_ms 保持不变
+    press_line = QPointF(seam_x + 2.0, y_mid)
+    release_line = QPointF(seam_x + 2.0 + 50.0, y_mid)  # +500ms
+    widget.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, press_line))
     widget.mouseMoveEvent(
         _mouse_event(
             QEvent.Type.MouseMove,
-            QPointF(widget.ms_to_x(3500.0), y_mid),
+            release_line,
             modifiers=Qt.KeyboardModifier.AltModifier,
         )
     )
     widget.mouseReleaseEvent(
         _mouse_event(
             QEvent.Type.MouseButtonRelease,
-            QPointF(widget.ms_to_x(3500.0), y_mid),
+            release_line,
             buttons=Qt.MouseButton.NoButton,
         )
     )
     lines = widget.project.lyric_tracks[0].lines
     assert lines[0].end_ms == 3000.0
-    assert lines[1].start_ms > 3400.0
+    assert abs(lines[1].start_ms - 3500.0) < 1.0
+
+    # 实操拖拽词接缝右侧 2px：拖动的是 w2.start_ms，w1.end_ms 保持不变
+    press_word = QPointF(word_seam_x + 2.0, y_mid)
+    release_word = QPointF(word_seam_x + 2.0 + 40.0, y_mid)  # +400ms
+    widget.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, press_word))
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            release_word,
+            modifiers=Qt.KeyboardModifier.AltModifier,
+        )
+    )
+    widget.mouseReleaseEvent(
+        _mouse_event(
+            QEvent.Type.MouseButtonRelease,
+            release_word,
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    assert lines[0].words[0].end_ms == 2000.0
+    assert abs(lines[0].words[1].start_ms - 2400.0) < 1.0
 
 
 # ---------------------------------------------- vertical scroll & sticky ruler
 
 
-def test_vertical_scrolling_with_sticky_ruler_and_compact_min_height(
+def test_vertical_scrolling_with_sticky_ruler_and_scrolled_interactions(
     qapp: QApplication,
 ) -> None:
-    del qapp
     project = Project(
         title="Many Tracks",
         audio_tracks=[
@@ -187,12 +247,14 @@ def test_vertical_scrolling_with_sticky_ruler_and_compact_min_height(
         ],
     )
     widget = TimelineWidget(project, History())
+    widget.set_preferences(Preferences())
     widget.resize(1000, 340)
     widget.refresh()
 
-    # 不会把窗口撑爆
+    # 不会把窗口撑爆，且滚动条显示并扣减内容区右边界
     assert widget.minimumHeight() <= 300
     assert not widget._vscroll.isHidden()
+    assert widget._content_right() < widget.width()
     assert widget._max_scroll_y() > 300.0
 
     # 缩小视窗以便验证水平平移与垂直滚动互不干扰
@@ -203,7 +265,7 @@ def test_vertical_scrolling_with_sticky_ruler_and_compact_min_height(
     assert widget.scroll_y == 0.0
     assert widget.view_start_ms > before_start
 
-    # Shift + 滚轮垂直滚动
+    # Shift + 滚轮、轨道头滚轮、滚动条值变化都能驱动垂直滚动
     widget.wheelEvent(
         _wheel_event(
             QPointF(HEADER_W + 200.0, 120.0),
@@ -214,77 +276,98 @@ def test_vertical_scrolling_with_sticky_ruler_and_compact_min_height(
     after_shift = widget.scroll_y
     assert after_shift > 0.0
 
-    # 轨道头上直接滚轮也垂直滚动
     widget.wheelEvent(_wheel_event(QPointF(HEADER_W / 2, 120.0), -120))
     assert widget.scroll_y > after_shift
 
-    # 滚到最底后，顶部标尺区域仍不命中被滚上去的轨道；底部歌词轨可正常命中
+    widget._vscroll.setValue(200)
+    assert widget.scroll_y == 200.0
+
+    # 滚到最底后，顶部标尺边界（含精确 RULER_H）不命中被滚上去的轨道
+    widget.view_start_ms = 0.0
+    widget.view_end_ms = 10_000.0
     widget.set_scroll_y(widget._max_scroll_y())
     assert widget._track_at(RULER_H / 2) is None
+    assert widget._track_at(RULER_H) is None
+
+    # 滚动状态下对底部歌词轨做真实的点击选中与框选
     last_track = widget.tracks[-1]
     screen_y = last_track.y - widget.scroll_y + last_track.height / 2
     assert RULER_H < screen_y < widget.height()
-    hit_track = widget._track_at(screen_y)
-    assert hit_track is not None and hit_track.data.id == "lt2"
-    header_hit = widget._track_header_hit(20.0, screen_y)
-    assert header_hit is not None and header_hit[1].data.id == "lt2"
+    line_x = widget.ms_to_x(2000.0)
+    widget.mousePressEvent(
+        _mouse_event(QEvent.Type.MouseButtonPress, QPointF(line_x, screen_y))
+    )
+    widget.mouseReleaseEvent(
+        _mouse_event(
+            QEvent.Type.MouseButtonRelease,
+            QPointF(line_x, screen_y),
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    assert widget.selected_line_id == "ln2"
+
+    widget.clear_selection()
+    marquee_start = QPointF(widget.ms_to_x(500.0), screen_y - 20.0)
+    marquee_end = QPointF(widget.ms_to_x(3500.0), screen_y + 20.0)
+    widget.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, marquee_start))
+    widget.mouseMoveEvent(_mouse_event(QEvent.Type.MouseMove, marquee_end))
+    widget.mouseReleaseEvent(
+        _mouse_event(
+            QEvent.Type.MouseButtonRelease,
+            marquee_end,
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    assert widget.selected_line_id == "ln2"
 
     # 渲染冒烟
-    pixmap = widget.grab()
-    assert not pixmap.isNull()
+    assert not widget.grab().isNull()
+
+    # 拉高视窗后 resizeEvent 自动隐藏滚动条并把 scroll_y 归零；set_project 也会归零
+    widget.resize(1000, 1200)
+    widget.resizeEvent(QResizeEvent(QSize(1000, 1200), QSize(1000, 340)))
+    assert widget._vscroll.isHidden()
+    assert widget.scroll_y == 0.0
+    widget.resize(1000, 340)
+    widget.resizeEvent(QResizeEvent(QSize(1000, 340), QSize(1000, 1200)))
+    widget.set_scroll_y(150.0)
+    assert widget.scroll_y == 150.0
+    widget.set_project(Project.empty())
+    assert widget.scroll_y == 0.0
 
 
-# ------------------------------------------- context menus & right-drag pan
+# ------------------------------------------- contextMenuEvent & gesture guards
 
 
-def test_right_click_context_menus_and_right_drag_pan(qapp: QApplication) -> None:
+def test_context_menu_event_absorbed_and_gesture_conflicts_guarded(
+    qapp: QApplication,
+) -> None:
     del qapp
-    project = Project(
-        title="Menu Test",
-        audio_tracks=[
-            AudioTrack(id="a1", name="Mix", path="mix.wav"),
-            AudioTrack(id="g1", name="Stems", path="", is_group=True),
-        ],
-        lyric_tracks=[
-            LyricTrack(
-                id="t1",
-                name="Main",
-                lines=[
-                    LyricLine(
-                        id="l1",
-                        start_ms=1000.0,
-                        end_ms=3000.0,
-                        text="ab",
-                        words=[
-                            Word(id="w1", start_ms=1000.0, end_ms=2000.0, text="a"),
-                            Word(id="w2", start_ms=2000.0, end_ms=3000.0, text="b"),
-                        ],
-                    ),
-                    LyricLine(id="l2", start_ms=4000.0, end_ms=6000.0, text="cd"),
-                ],
-            )
-        ],
-    )
-    win = MainWindow(project=project)
+    win = MainWindow(project=_menu_project())
     try:
         tl = win.timeline
+        tl.set_preferences(Preferences())
         tl.resize(1168, 600)
         tl.view_start_ms = 0.0
-        tl.view_end_ms = 10_000.0
+        tl.view_end_ms = 3000.0
         tl.refresh()
 
         requests: list[ContextMenuRequest] = []
         tl.context_menu_requested.disconnect()
         tl.context_menu_requested.connect(requests.append)
 
+        # 1) QContextMenuEvent 必须被 TimelineWidget 消费，避免冒泡给 MainWindow 弹出 Transport 菜单
+        ctx_event = QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse, QPoint(300, 200), QPoint(300, 200)
+        )
+        ctx_event.ignore()
+        QApplication.sendEvent(tl, ctx_event)
+        assert ctx_event.isAccepted()
+
         lyric_view = next(t for t in tl.tracks if t.kind == "lyric")
-        audio_leaf_view = next(t for t in tl.tracks if t.data.id == "a1")
-        audio_group_view = next(t for t in tl.tracks if t.data.id == "g1")
         lyric_y = lyric_view.y + lyric_view.height / 2
 
-        # 1) 右键拖动超过阈值 -> 平移视窗，不弹菜单
-        tl.view_start_ms = 0.0
-        tl.view_end_ms = 3000.0
+        # 2) 右键拖动超过阈值 -> 平移视窗，不弹菜单
         p0 = QPointF(tl.ms_to_x(2500.0), lyric_y)
         p1 = QPointF(tl.ms_to_x(1500.0), lyric_y)
         tl.mousePressEvent(
@@ -313,8 +396,141 @@ def test_right_click_context_menus_and_right_drag_pan(qapp: QApplication) -> Non
         )
         assert requests == []
         assert tl.view_start_ms > 0.0
+
+        # 3) 标尺上右键、或从轨道头右键拖离都不应弹出菜单
+        tl.mousePressEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonPress,
+                QPointF(HEADER_W + 50.0, RULER_H / 2),
+                button=Qt.MouseButton.RightButton,
+                buttons=Qt.MouseButton.RightButton,
+            )
+        )
+        tl.mouseReleaseEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonRelease,
+                QPointF(HEADER_W + 50.0, lyric_y),
+                button=Qt.MouseButton.RightButton,
+                buttons=Qt.MouseButton.NoButton,
+            )
+        )
+        assert requests == []
+
+        tl.mousePressEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonPress,
+                QPointF(40.0, lyric_y),
+                button=Qt.MouseButton.RightButton,
+                buttons=Qt.MouseButton.RightButton,
+            )
+        )
+        tl.mouseMoveEvent(
+            _mouse_event(
+                QEvent.Type.MouseMove,
+                QPointF(300.0, lyric_y),
+                button=Qt.MouseButton.NoButton,
+                buttons=Qt.MouseButton.RightButton,
+            )
+        )
+        tl.mouseReleaseEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonRelease,
+                QPointF(300.0, lyric_y),
+                button=Qt.MouseButton.RightButton,
+                buttons=Qt.MouseButton.NoButton,
+            )
+        )
+        assert requests == []
+
+        # 4) 左键拖拽进行中按右键并释放，不弹菜单也不破坏左键拖拽
         tl.view_start_ms = 0.0
         tl.view_end_ms = 10_000.0
+        tl.mousePressEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonPress, QPointF(tl.ms_to_x(5000.0), lyric_y)
+            )
+        )
+        tl.mousePressEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonPress,
+                QPointF(tl.ms_to_x(5000.0), lyric_y),
+                button=Qt.MouseButton.RightButton,
+                buttons=Qt.MouseButton.LeftButton | Qt.MouseButton.RightButton,
+            )
+        )
+        tl.mouseReleaseEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonRelease,
+                QPointF(tl.ms_to_x(5000.0), lyric_y),
+                button=Qt.MouseButton.RightButton,
+                buttons=Qt.MouseButton.LeftButton,
+            )
+        )
+        tl.mouseReleaseEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonRelease,
+                QPointF(tl.ms_to_x(5000.0), lyric_y),
+                buttons=Qt.MouseButton.NoButton,
+            )
+        )
+        assert requests == []
+
+        # 5) 中键按下期间再按右键，释放中键不会触发右键菜单
+        tl.mousePressEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonPress,
+                QPointF(tl.ms_to_x(8000.0), lyric_y),
+                button=Qt.MouseButton.MiddleButton,
+                buttons=Qt.MouseButton.MiddleButton,
+            )
+        )
+        tl.mousePressEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonPress,
+                QPointF(tl.ms_to_x(8000.0), lyric_y),
+                button=Qt.MouseButton.RightButton,
+                buttons=Qt.MouseButton.MiddleButton | Qt.MouseButton.RightButton,
+            )
+        )
+        tl.mouseReleaseEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonRelease,
+                QPointF(tl.ms_to_x(8000.0), lyric_y),
+                button=Qt.MouseButton.MiddleButton,
+                buttons=Qt.MouseButton.RightButton,
+            )
+        )
+        assert requests == []
+    finally:
+        win.history.mark_saved()
+        win.close()
+
+
+# --------------------------------------------- context menus for all target types
+
+
+def test_right_click_context_menus_for_tracks_blocks_words_and_multi_selection(
+    qapp: QApplication,
+) -> None:
+    del qapp
+    win = MainWindow(project=_menu_project())
+    try:
+        tl = win.timeline
+        tl.set_preferences(Preferences())
+        tl.resize(1168, 600)
+        tl.view_start_ms = 0.0
+        tl.view_end_ms = 10_000.0
+        tl.refresh()
+
+        requests: list[ContextMenuRequest] = []
+        tl.context_menu_requested.disconnect()
+        tl.context_menu_requested.connect(requests.append)
+
+        lyric_view = next(t for t in tl.tracks if t.kind == "lyric")
+        audio_leaf_view = next(t for t in tl.tracks if t.data.id == "a1")
+        audio_group_view = next(t for t in tl.tracks if t.data.id == "g1")
+        audio_child_view = next(t for t in tl.tracks if t.data.id == "c1")
+        lyric_y = lyric_view.y + lyric_view.height / 2
 
         def _right_click(pos: QPointF) -> ContextMenuRequest:
             before = len(requests)
@@ -337,61 +553,105 @@ def test_right_click_context_menus_and_right_drag_pan(qapp: QApplication) -> Non
             assert len(requests) == before + 1
             return requests[-1]
 
-        # 2) 右键根音频轨道头 -> 含 Separate Audio，不含 Ungroup
+        # 1) 根音频轨道头：含 Separate、Enabled（可切换并生效）、Solo（非 checkable）
         req_audio = _right_click(
             QPointF(40.0, audio_leaf_view.y + audio_leaf_view.height / 2)
         )
-        assert req_audio.target_type == "track_header"
-        audio_actions = win.build_timeline_context_menu(req_audio).actions()
+        audio_menu = win.build_timeline_context_menu(req_audio)
+        audio_actions = audio_menu.actions()
         assert win.action_separate_audio in audio_actions
         assert win.action_ungroup_audio not in audio_actions
+        enabled_act = next(
+            a for a in audio_actions if a.text() == tr("action.toggle_track_enabled")
+        )
+        solo_act = next(
+            a for a in audio_actions if a.text() == tr("action.toggle_track_solo")
+        )
+        assert enabled_act.isCheckable() and enabled_act.isChecked()
+        assert not solo_act.isCheckable()
+        enabled_act.trigger()
+        assert win.project.audio_tracks[0].enabled is False
+        audio_menu.deleteLater()
 
-        # 3) 右键音频分组头 -> 含 Ungroup，不含 Separate
+        # 2) 音频分组头：含 Ungroup、不含 Separate
         req_group = _right_click(
             QPointF(40.0, audio_group_view.y + audio_group_view.height / 2)
         )
-        group_actions = win.build_timeline_context_menu(req_group).actions()
-        assert win.action_ungroup_audio in group_actions
-        assert win.action_separate_audio not in group_actions
+        group_menu = win.build_timeline_context_menu(req_group)
+        assert win.action_ungroup_audio in group_menu.actions()
+        assert win.action_separate_audio not in group_menu.actions()
+        group_menu.deleteLater()
 
-        # 4) 右键歌词轨道头 -> 含 Text Draft / Align All / Track Properties
+        # 3) 音频子轨头：不含 Separate / Ungroup / Move
+        req_child = _right_click(
+            QPointF(40.0, audio_child_view.y + audio_child_view.height / 2)
+        )
+        child_menu = win.build_timeline_context_menu(req_child)
+        child_actions = child_menu.actions()
+        assert win.action_separate_audio not in child_actions
+        assert win.action_ungroup_audio not in child_actions
+        assert win.action_move_track_up not in child_actions
+        child_menu.deleteLater()
+
+        # 4) 歌词轨道头：Hidden 动作可切换 lyric.mute
         req_lyric_hdr = _right_click(QPointF(40.0, lyric_y))
-        lyric_hdr_actions = win.build_timeline_context_menu(req_lyric_hdr).actions()
+        lyric_hdr_menu = win.build_timeline_context_menu(req_lyric_hdr)
+        lyric_hdr_actions = lyric_hdr_menu.actions()
         assert win.action_text_draft in lyric_hdr_actions
         assert win.action_align in lyric_hdr_actions
-        assert win.action_track_properties in lyric_hdr_actions
+        hidden_act = next(
+            a for a in lyric_hdr_actions if a.text() == tr("action.toggle_track_hidden")
+        )
+        hidden_act.trigger()
+        assert win.project.lyric_tracks[0].mute is True
+        lyric_hdr_menu.deleteLater()
 
-        # 5) 右键词块 -> 选中词并弹出词菜单
+        # 5) 词块右键 -> 选中词；随后右键同一行的行边界 -> 清除陈旧 selected_word_id
         req_word = _right_click(QPointF(tl.ms_to_x(1500.0), lyric_y))
         assert req_word.target_type == "word"
         assert tl.selected_word_id == "w1"
-        word_actions = win.build_timeline_context_menu(req_word).actions()
-        assert win.action_edit_word in word_actions
-        assert win.action_split_word in word_actions
+        word_menu = win.build_timeline_context_menu(req_word)
+        assert win.action_edit_word in word_menu.actions()
+        word_menu.deleteLater()
 
-        # 6) 右键单行块 -> 选中行并弹出单行菜单
-        req_line = _right_click(QPointF(tl.ms_to_x(5000.0), lyric_y))
-        assert req_line.target_type == "line"
-        assert tl.selected_line_id == "l2"
-        line_actions = win.build_timeline_context_menu(req_line).actions()
-        assert win.action_edit_line in line_actions
-        assert win.action_align_selected in line_actions
+        req_line_edge = _right_click(QPointF(tl.ms_to_x(1000.0), lyric_y))
+        assert req_line_edge.target_type == "line"
+        assert tl.selected_line_id == "l1"
+        assert tl.selected_word_id is None
 
-        # 7) 多选状态下右键其中一行 -> 保留多选，弹出批量菜单
+        # 6) 多选状态下右键含词行 l1（词级 LOD 下）-> 保留多选并弹批量菜单；清空选择动作可用
         tl.select_lines([("t1", "l1"), ("t1", "l2")], primary_line_id="l1")
-        req_multi = _right_click(QPointF(tl.ms_to_x(5000.0), lyric_y))
-        assert req_multi.target_type == "line"
+        req_multi_word_line = _right_click(QPointF(tl.ms_to_x(1500.0), lyric_y))
+        assert req_multi_word_line.target_type == "line"
         assert tl.is_multi_selected()
-        multi_actions = win.build_timeline_context_menu(req_multi).actions()
+        multi_menu = win.build_timeline_context_menu(req_multi_word_line)
+        multi_actions = multi_menu.actions()
         assert win.action_delete_line in multi_actions
-        assert win.action_lock in multi_actions
         assert win.action_edit_line not in multi_actions
+        clear_act = next(
+            a for a in multi_actions if a.text() == tr("action.clear_selection")
+        )
+        clear_act.trigger()
+        assert not tl.selected_keys
+        multi_menu.deleteLater()
 
-        # 8) 右键空白区 -> 弹出空白区菜单
-        req_empty = _right_click(QPointF(tl.ms_to_x(8000.0), lyric_y))
+        # 7) 多选状态下右键未选中的 l3 -> 切换为单选 l3 并弹单行菜单
+        tl.select_lines([("t1", "l1"), ("t1", "l2")], primary_line_id="l1")
+        req_other = _right_click(QPointF(tl.ms_to_x(7000.0), lyric_y))
+        assert req_other.target_type == "line"
+        assert tl.selected_line_id == "l3"
+        assert not tl.is_multi_selected()
+        other_menu = win.build_timeline_context_menu(req_other)
+        assert win.action_edit_line in other_menu.actions()
+        other_menu.deleteLater()
+
+        # 8) 空白区右键 -> 弹空白菜单
+        req_empty = _right_click(QPointF(tl.ms_to_x(8500.0), lyric_y))
         assert req_empty.target_type == "empty"
-        empty_actions = win.build_timeline_context_menu(req_empty).actions()
-        assert win.action_add_line in empty_actions
-        assert win.action_fit in empty_actions
+        empty_menu = win.build_timeline_context_menu(req_empty)
+        assert win.action_add_line in empty_menu.actions()
+        assert win.action_fit in empty_menu.actions()
+        empty_menu.deleteLater()
     finally:
+        win.history.mark_saved()
         win.close()
