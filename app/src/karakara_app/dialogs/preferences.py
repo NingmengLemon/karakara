@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 from PySide6.QtGui import QKeySequence
@@ -197,17 +198,14 @@ class PreferencesDialog(QDialog):
         super().accept()
 
     def preferences(self) -> Preferences:
-        return Preferences(
+        return replace(
+            self._current,
             auto_page_anchor=self.auto_page.value() / 100.0,
             nudge_step_ms=self.nudge.value(),
             view_tail_ms=self.view_tail.value() * 1000.0,
             min_span_ms=self.min_span.value(),
             word_lod_ms_per_px=self.word_lod.value(),
             confirm_non_vocal_alignment=self.confirm_non_vocal.isChecked(),
-            snap_enabled=self._current.snap_enabled,
-            snap_block_to_playhead=self._current.snap_block_to_playhead,
-            snap_block_to_blocks=self._current.snap_block_to_blocks,
-            snap_playhead_to_blocks=self._current.snap_playhead_to_blocks,
             snap_threshold_px=self.snap_threshold.value(),
             tap_key=self.tap_key.keySequence().toString(
                 QKeySequence.SequenceFormat.PortableText

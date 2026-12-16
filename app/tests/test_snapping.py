@@ -9,6 +9,7 @@ from karakara_app.preferences import Preferences
 from karakara_app.ui.main_window import MainWindow
 from karakara_app.ui.snapping import (
     SnapConfig,
+    SnapTarget,
     snap_block_delta,
     snap_line_boundary,
     snap_playhead,
@@ -248,29 +249,109 @@ def test_snap_block_delta_snaps_either_outer_edge_and_excludes_self() -> None:
     res_end = snap_block_delta(
         960.0,
         project,
-        anchor_edges=((4000.0, "t1"), (6000.0, None)),
+        anchor_edges_ms=(4000.0, 6000.0),
+        moved_line_starts=(("t1", 4000.0),),
         exclude_line_ids=frozenset({"l2"}),
         min_delta_ms=-4000.0,
         playhead_ms=0.0,
         config=cfg,
         ms_per_px=10.0,
     )
-    assert res_end.snapped_ms == 1000.0
+    assert res_end.delta_ms == 1000.0
     assert res_end.target is not None and res_end.target.time_ms == 7000.0
 
     # 移动多选组 (l1, l2) 外边界 [1000, 6000]，首边界 raw_start=1460 接近 playhead=1500
     res_group = snap_block_delta(
         460.0,
         project,
-        anchor_edges=((1000.0, "t1"), (6000.0, None)),
+        anchor_edges_ms=(1000.0, 6000.0),
+        moved_line_starts=(("t1", 1000.0), ("t1", 4000.0)),
         exclude_line_ids=frozenset({"l1", "l2"}),
         min_delta_ms=-1000.0,
         playhead_ms=1500.0,
         config=cfg,
         ms_per_px=10.0,
     )
-    assert res_group.snapped_ms == 500.0
+    assert res_group.delta_ms == 500.0
     assert res_group.target is not None and res_group.target.source == "playhead"
+
+
+def test_snap_unclamped_distance_allows_reaching_zero_and_avoids_duplicate_starts() -> (
+    None
+):
+    project = _sample_project()
+    cfg = SnapConfig(
+        enabled=True,
+        block_to_playhead=True,
+        block_to_blocks=True,
+        playhead_to_blocks=True,
+        threshold_px=8.0,
+    )
+
+    # 1) 拖过 0.0 足够远时不被 40ms 处的播放头拉回，能稳稳落到 0.0
+    res_zero = snap_block_delta(
+        -5000.0,
+        project,
+        anchor_edges_ms=(1000.0, 3000.0),
+        moved_line_starts=(("t1", 1000.0),),
+        exclude_line_ids=frozenset({"l1"}),
+        min_delta_ms=-1000.0,
+        playhead_ms=40.0,
+        config=cfg,
+        ms_per_px=10.0,
+    )
+    assert res_zero.delta_ms == -1000.0
+    assert res_zero.target is None
+
+    # 2) 等长行 l1 [1000,3000] 向右拖接近 l2 [4000,6000]：
+    #    若尾边界吸附到 l2.end=6000，则 l1.start=4000 与 l2.start 冲突，必须被拒绝
+    res_dup_body = snap_block_delta(
+        2980.0,
+        project,
+        anchor_edges_ms=(1000.0, 3000.0),
+        moved_line_starts=(("t1", 1000.0),),
+        exclude_line_ids=frozenset({"l1"}),
+        min_delta_ms=-1000.0,
+        playhead_ms=0.0,
+        config=cfg,
+        ms_per_px=10.0,
+    )
+    assert res_dup_body.delta_ms == 2980.0
+    assert res_dup_body.target is None
+
+    # 3) 播放头正好停在同轨 l1.start=1000 上，拖 l2.start 接近 1000 时不能吸附到重复起点
+    track1 = project.lyric_tracks[0]
+    line2 = track1.lines[1]
+    res_dup_ph = snap_line_boundary(
+        1030.0,
+        project,
+        track1,
+        line2,
+        edge="start",
+        playhead_ms=1000.0,
+        min_ms=0.0,
+        max_ms=5999.0,
+        config=cfg,
+        ms_per_px=10.0,
+    )
+    assert res_dup_ph.snapped_ms == 1030.0
+    assert res_dup_ph.target is None
+
+    # 4) edge="end" 正常吸附到下一行起点 l3.start=7000
+    res_end_edge = snap_line_boundary(
+        6960.0,
+        project,
+        track1,
+        line2,
+        edge="end",
+        playhead_ms=0.0,
+        min_ms=4001.0,
+        max_ms=10_000.0,
+        config=cfg,
+        ms_per_px=10.0,
+    )
+    assert res_end_edge.snapped_ms == 7000.0
+    assert res_end_edge.target is not None and res_end_edge.target.time_ms == 7000.0
 
 
 # --------------------------------------------------------------- widget / UI
@@ -394,6 +475,45 @@ def test_timeline_line_body_and_edge_drag_snap_without_word_drift(
     l2 = widget.project.lyric_tracks[0].lines[1]
     assert l2.start_ms == 3500.0
 
+    # 3) 拖动 l2 右边界（edge="end"）贴近 l3.start_ms=7000，且按住 Alt 可临时绕过吸附
+    l2_end_x = widget.ms_to_x(6000.0)
+    widget.mousePressEvent(
+        _mouse_event(QEvent.Type.MouseButtonPress, QPointF(l2_end_x, y_mid))
+    )
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            QPointF(widget.ms_to_x(6960.0), y_mid),
+            modifiers=Qt.KeyboardModifier.AltModifier,
+        )
+    )
+    assert widget._snap_guide is None
+    assert abs(l2.end_ms - 6960.0) < 1.0
+    widget.mouseMoveEvent(
+        _mouse_event(QEvent.Type.MouseMove, QPointF(widget.ms_to_x(6960.0), y_mid))
+    )
+    assert widget._snap_guide is not None and widget._snap_guide.time_ms == 7000.0
+    assert l2.end_ms == 7000.0
+    widget.mouseReleaseEvent(
+        _mouse_event(
+            QEvent.Type.MouseButtonRelease,
+            QPointF(widget.ms_to_x(6960.0), y_mid),
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    assert l2.end_ms == 7000.0
+
+    # 4) 撤销两次后恢复 l1 原始词与行区间
+    widget.history.undo(widget.project)
+    widget.history.undo(widget.project)
+    widget.history.undo(widget.project)
+    restored_l1 = widget.project.lyric_tracks[0].lines[0]
+    assert (restored_l1.start_ms, restored_l1.end_ms) == (1000.0, 3000.0)
+    assert [(w.start_ms, w.end_ms) for w in restored_l1.words] == [
+        (1000.0, 1800.0),
+        (2000.0, 3000.0),
+    ]
+
 
 def test_timeline_word_boundary_and_multi_drag_snap(qapp: QApplication) -> None:
     widget = _make_timeline(qapp)
@@ -473,5 +593,39 @@ def test_main_window_snap_toggles_persist_and_preferences_dialog_preserves_them(
         assert saved.snap_playhead_to_blocks is True
         assert saved.snap_block_to_playhead is True
         assert saved.snap_block_to_blocks is True
+
+        # 语言切换时重译 4 个吸附动作与 tooltip
+        win.set_ui_language("en")
+        assert win.action_snap.text() == "Snap"
+        assert "Alt" in win.action_snap.toolTip()
+        win.set_ui_language("zh")
+        assert win.action_snap.text() == "吸附"
+        assert "Alt" in win.action_snap.toolTip()
     finally:
         win.close()
+
+
+def test_snap_preferences_clamping_and_guide_painting_smoke(
+    qapp: QApplication, tmp_path: Path
+) -> None:
+    ini = QSettings(str(tmp_path / "clamp.ini"), QSettings.Format.IniFormat)
+    ini.setValue("preferences/snap_threshold_px", 100.0)
+    ini.setValue("preferences/snap_block_to_playhead", False)
+    ini.setValue("preferences/snap_block_to_blocks", False)
+    loaded_hi = Preferences.load(ini)
+    assert loaded_hi.snap_threshold_px == 30.0
+    assert loaded_hi.snap_block_to_playhead is False
+    assert loaded_hi.snap_block_to_blocks is False
+
+    ini.setValue("preferences/snap_threshold_px", 0.5)
+    assert Preferences.load(ini).snap_threshold_px == 2.0
+    ini.setValue("preferences/snap_threshold_px", "bad")
+    assert Preferences.load(ini).snap_threshold_px == Preferences().snap_threshold_px
+
+    # 覆盖 _paint_snap_guide 视窗内与视窗外（早于左边界/晚于右边界）渲染路径
+    widget = _make_timeline(qapp)
+    for target_ms in (3500.0, -500.0, 20_000.0):
+        widget._snap_guide = SnapTarget(target_ms, "playhead")
+        pixmap = widget.grab()
+        assert not pixmap.isNull()
+    widget._snap_guide = None

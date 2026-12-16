@@ -434,7 +434,6 @@ class MainWindow(QMainWindow):
         self.snap_button.setDefaultAction(self.action_snap)
         self.snap_button.setMenu(self.snap_menu)
         self.snap_button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
-        self.snap_button.setToolTip(tr("tooltip.snap"))
         toolbar.addWidget(self.snap_button)
         toolbar.addSeparator()
         toolbar.addAction(self.action_align)
@@ -500,27 +499,34 @@ class MainWindow(QMainWindow):
         self.action_snap_block_to_blocks.setChecked(prefs.snap_block_to_blocks)
         self.action_snap_playhead_to_blocks.setChecked(prefs.snap_playhead_to_blocks)
 
-    def _toggle_snap_master(self) -> None:
-        enabled = self.action_snap.isChecked()
-        self.preferences = replace(self.preferences, snap_enabled=enabled)
+    def _commit_snap_preferences(self, updated: Preferences) -> None:
+        self.preferences = updated
         self.preferences.save(self._settings)
         self.timeline.set_preferences(self.preferences)
         self._sync_snap_actions()
+
+    def _toggle_snap_master(self) -> None:
+        enabled = self.action_snap.isChecked()
+        self._commit_snap_preferences(replace(self.preferences, snap_enabled=enabled))
         self.statusBar().showMessage(
             tr("status.snap_enabled" if enabled else "status.snap_disabled")
         )
 
-    def _toggle_snap_option(self, field: str) -> None:
+    def _toggle_snap_option(
+        self,
+        field: Literal[
+            "snap_block_to_playhead",
+            "snap_block_to_blocks",
+            "snap_playhead_to_blocks",
+        ],
+    ) -> None:
         action = {
             "snap_block_to_playhead": self.action_snap_block_to_playhead,
             "snap_block_to_blocks": self.action_snap_block_to_blocks,
             "snap_playhead_to_blocks": self.action_snap_playhead_to_blocks,
         }[field]
         value = action.isChecked()
-        self.preferences = replace(self.preferences, **{field: value})
-        self.preferences.save(self._settings)
-        self.timeline.set_preferences(self.preferences)
-        self._sync_snap_actions()
+        self._commit_snap_preferences(replace(self.preferences, **{field: value}))
         self.statusBar().showMessage(
             tr(
                 "status.snap_option_toggled",
@@ -604,7 +610,6 @@ class MainWindow(QMainWindow):
             menu.setTitle(tr(key))
         self.toolbar.setWindowTitle(tr("ui.transport"))
         self.action_snap.setToolTip(tr("tooltip.snap"))
-        self.snap_button.setToolTip(tr("tooltip.snap"))
         self.output_label.setText(tr("ui.output"))
         self.inspector.retranslate_ui()
         self._update_inspector()

@@ -14,6 +14,7 @@ import numpy as np
 from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
+    QFocusEvent,
     QFont,
     QKeyEvent,
     QMouseEvent,
@@ -141,7 +142,7 @@ class _MultiDrag:
     locked_count: int
     min_start_ms: float
     max_end_ms: float = 0.0
-    min_start_track_id: str | None = None
+    moved_line_starts: tuple[tuple[str, float], ...] = ()
     delta_ms: float = 0.0
     moved: bool = False
 
@@ -278,6 +279,7 @@ class TimelineWidget(QWidget):
         self._rebuild_tracks()
         self._clamp_active_track()
         self._prune_selection()
+        self._snap_guide = None
         self._solo_audio_id = None
         self.update()
 
@@ -287,9 +289,17 @@ class TimelineWidget(QWidget):
         self.view_tail_ms = preferences.view_tail_ms
         self.min_span_ms = preferences.min_span_ms
         self.word_lod_ms_per_px = preferences.word_lod_ms_per_px
+        if not preferences.snap_enabled:
+            self._snap_guide = None
         if self.view_end_ms - self.view_start_ms < self.min_span_ms:
             self.view_end_ms = self.view_start_ms + self.min_span_ms
         self.update()
+
+    def focusOutEvent(self, event: QFocusEvent) -> None:
+        if self._snap_guide is not None:
+            self._snap_guide = None
+            self.update()
+        super().focusOutEvent(event)
 
     def _view_duration(self) -> float:
         return max(self.project.duration_ms() + self.view_tail_ms, self.min_span_ms)
@@ -323,6 +333,9 @@ class TimelineWidget(QWidget):
 
     def _ms_per_px(self) -> float:
         return self._span() / max(self.width() - HEADER_W, 1.0)
+
+    def _duplicate_start_tolerance_ms(self) -> float:
+        return max(HIT_TOLERANCE_MS, self._ms_per_px())
 
     def _words_visible(self) -> bool:
         return self._ms_per_px() <= self.word_lod_ms_per_px
@@ -588,17 +601,7 @@ class TimelineWidget(QWidget):
         if y <= RULER_H and x >= HEADER_W:
             self._playhead_drag = True
             self.setCursor(Qt.CursorShape.SizeHorCursor)
-            snapped = snap_playhead(
-                self.x_to_ms(x),
-                self.project,
-                config=self._snap_config(),
-                ms_per_px=self._ms_per_px(),
-                words_visible=self._words_visible(),
-                bypass=self._snap_bypass(event),
-            )
-            self._snap_guide = snapped.target
-            self.seek_requested.emit(snapped.snapped_ms)
-            self.update()
+            self._seek_playhead_at(x, event)
             return
         hit = self._hit_test(x, y)
         if isinstance(hit, Selection):
@@ -653,18 +656,15 @@ class TimelineWidget(QWidget):
                     (track, item) for track, item in selected if not item.locked
                 ]
                 movable = [item for _t, item in movable_pairs]
-                earliest = min(
-                    movable_pairs, key=lambda pair: pair[1].start_ms, default=None
-                )
                 self._multi_drag = _MultiDrag(
                     press_x=x,
                     clicked_key=clicked_key,
                     movable_ids=frozenset(item.id for item in movable),
                     locked_count=len(selected) - len(movable),
-                    min_start_ms=earliest[1].start_ms if earliest is not None else 0.0,
+                    min_start_ms=min((item.start_ms for item in movable), default=0.0),
                     max_end_ms=max((item.end_ms for item in movable), default=0.0),
-                    min_start_track_id=(
-                        earliest[0].id if earliest is not None else None
+                    moved_line_starts=tuple(
+                        (track.id, item.start_ms) for track, item in movable_pairs
                     ),
                 )
                 return None
@@ -762,19 +762,137 @@ class TimelineWidget(QWidget):
                 return
         super().mouseDoubleClickEvent(event)
 
+    def _seek_playhead_at(self, x: float, event: QMouseEvent) -> None:
+        snapped = snap_playhead(
+            self.x_to_ms(x),
+            self.project,
+            config=self._snap_config(),
+            ms_per_px=self._ms_per_px(),
+            words_visible=self._words_visible(),
+            bypass=self._snap_bypass(event),
+        )
+        self._snap_guide = snapped.target
+        self.seek_requested.emit(snapped.snapped_ms)
+        self.update()
+
+    def _update_body_drag(self, drag: _Drag, delta_ms: float, *, bypass: bool) -> None:
+        found = self.project.find_line(drag.line_id)
+        if found is None:
+            return
+        track, target = found
+        snapped = snap_block_delta(
+            delta_ms,
+            self.project,
+            anchor_edges_ms=(drag.old_start_ms, drag.old_end_ms),
+            moved_line_starts=((track.id, drag.old_start_ms),),
+            exclude_line_ids=frozenset({target.id}),
+            min_delta_ms=-drag.old_start_ms,
+            playhead_ms=self.playhead_ms,
+            config=self._snap_config(),
+            ms_per_px=self._ms_per_px(),
+            duplicate_tolerance_ms=self._duplicate_start_tolerance_ms(),
+            bypass=bypass,
+        )
+        applied = snapped.delta_ms
+        self._snap_guide = snapped.target
+        new_start = max(0.0, drag.old_start_ms + applied)
+        target.start_ms = new_start
+        target.end_ms = max(new_start + 1.0, drag.old_end_ms + applied)
+        for index, word in enumerate(target.words):
+            if index < len(drag.old_word_spans):
+                orig_s, orig_e = drag.old_word_spans[index]
+            else:
+                orig_s, orig_e = word.start_ms, word.end_ms
+            word.start_ms = max(0.0, orig_s + applied)
+            word.end_ms = max(word.start_ms, min(target.end_ms, orig_e + applied))
+        self.update()
+
+    def _update_word_boundary_drag(
+        self,
+        drag: _Drag,
+        parent_line: LyricLine,
+        raw_ms: float,
+        *,
+        bypass: bool,
+    ) -> None:
+        assert drag.word_id is not None
+        found = self.project.find_word(drag.line_id, drag.word_id)
+        if found is None:
+            return
+        word = found[1]
+        line_start = parent_line.start_ms
+        line_end = parent_line.end_ms
+        if drag.edge == "start":
+            min_bound = line_start
+            max_bound = max(min_bound, min(word.end_ms - 1.0, line_end - 1.0))
+        else:
+            min_bound = min(line_end, word.start_ms + 1.0)
+            max_bound = max(min_bound, line_end)
+        snapped = snap_word_boundary(
+            raw_ms,
+            self.project,
+            parent_line,
+            word.id,
+            playhead_ms=self.playhead_ms,
+            min_ms=min_bound,
+            max_ms=max_bound,
+            config=self._snap_config(),
+            ms_per_px=self._ms_per_px(),
+            words_visible=self._words_visible(),
+            bypass=bypass,
+        )
+        if drag.edge == "start":
+            word.start_ms = snapped.snapped_ms
+        else:
+            word.end_ms = snapped.snapped_ms
+        self._snap_guide = snapped.target
+
+    def _update_line_boundary_drag(
+        self,
+        drag: _Drag,
+        track: LyricTrack,
+        target: LyricLine,
+        raw_ms: float,
+        *,
+        bypass: bool,
+    ) -> None:
+        if drag.edge == "start":
+            min_bound = 0.0
+            max_bound = max(0.0, target.end_ms - 1.0)
+            if target.words:
+                max_bound = min(max_bound, min(word.start_ms for word in target.words))
+            max_bound = max(0.0, max_bound)
+            edge: Literal["start", "end"] = "start"
+        else:
+            min_bound = target.start_ms + 1.0
+            if target.words:
+                min_bound = max(min_bound, max(word.end_ms for word in target.words))
+            max_bound = max(min_bound, self._view_duration())
+            edge = "end"
+        snapped = snap_line_boundary(
+            raw_ms,
+            self.project,
+            track,
+            target,
+            edge=edge,
+            playhead_ms=self.playhead_ms,
+            min_ms=min_bound,
+            max_ms=max_bound,
+            config=self._snap_config(),
+            ms_per_px=self._ms_per_px(),
+            duplicate_tolerance_ms=self._duplicate_start_tolerance_ms(),
+            bypass=bypass,
+        )
+        if edge == "start":
+            target.start_ms = snapped.snapped_ms
+        else:
+            target.end_ms = snapped.snapped_ms
+            target.end_explicit = True
+        self._snap_guide = snapped.target
+
     def mouseMoveEvent(self, event: QMouseEvent) -> None:
         if self._playhead_drag:
-            snapped = snap_playhead(
-                self.x_to_ms(event.position().x()),
-                self.project,
-                config=self._snap_config(),
-                ms_per_px=self._ms_per_px(),
-                words_visible=self._words_visible(),
-                bypass=self._snap_bypass(event),
-            )
-            self._snap_guide = snapped.target
-            self.seek_requested.emit(snapped.snapped_ms)
-            self.update()
+            self._seek_playhead_at(event.position().x(), event)
             return
         if self._marquee is not None:
             self._marquee.current = event.position()
@@ -796,28 +914,25 @@ class TimelineWidget(QWidget):
                 self._multi_drag.moved = True
             if self._multi_drag.moved and self._multi_drag.movable_ids:
                 raw_delta = (
-                    (event.position().x() - self._multi_drag.press_x)
-                    / max(self.width() - HEADER_W, 1.0)
-                    * self._span()
-                )
+                    event.position().x() - self._multi_drag.press_x
+                ) * self._ms_per_px()
                 snapped = snap_block_delta(
                     raw_delta,
                     self.project,
-                    anchor_edges=(
-                        (
-                            self._multi_drag.min_start_ms,
-                            self._multi_drag.min_start_track_id,
-                        ),
-                        (self._multi_drag.max_end_ms, None),
+                    anchor_edges_ms=(
+                        self._multi_drag.min_start_ms,
+                        self._multi_drag.max_end_ms,
                     ),
+                    moved_line_starts=self._multi_drag.moved_line_starts,
                     exclude_line_ids=self._multi_drag.movable_ids,
                     min_delta_ms=-self._multi_drag.min_start_ms,
                     playhead_ms=self.playhead_ms,
                     config=self._snap_config(),
                     ms_per_px=self._ms_per_px(),
+                    duplicate_tolerance_ms=self._duplicate_start_tolerance_ms(),
                     bypass=self._snap_bypass(event),
                 )
-                self._multi_drag.delta_ms = snapped.snapped_ms
+                self._multi_drag.delta_ms = snapped.delta_ms
                 self._snap_guide = snapped.target
                 self.update()
             return
@@ -837,150 +952,23 @@ class TimelineWidget(QWidget):
                 self.update()
             return
         if self._drag is not None:
-            delta_ms = (
-                (event.position().x() - self._drag.press_x)
-                / max(self.width() - HEADER_W, 1.0)
-                * self._span()
-            )
+            delta_ms = (event.position().x() - self._drag.press_x) * self._ms_per_px()
             bypass = self._snap_bypass(event)
-            snap_cfg = self._snap_config()
-            ms_per_px = self._ms_per_px()
             if self._drag.edge == "body":
-                line = self.project.find_line(self._drag.line_id)
-                if line is not None:
-                    track, target = line
-                    snapped = snap_block_delta(
-                        delta_ms,
-                        self.project,
-                        anchor_edges=(
-                            (self._drag.old_start_ms, track.id),
-                            (self._drag.old_end_ms, None),
-                        ),
-                        exclude_line_ids=frozenset({target.id}),
-                        min_delta_ms=-self._drag.old_start_ms,
-                        playhead_ms=self.playhead_ms,
-                        config=snap_cfg,
-                        ms_per_px=ms_per_px,
-                        bypass=bypass,
-                    )
-                    applied = snapped.snapped_ms
-                    self._snap_guide = snapped.target
-                    new_start = max(0.0, self._drag.old_start_ms + applied)
-                    target.start_ms = new_start
-                    target.end_ms = max(
-                        new_start + 1.0, self._drag.old_end_ms + applied
-                    )
-                    for index, word in enumerate(target.words):
-                        if index < len(self._drag.old_word_spans):
-                            orig_s, orig_e = self._drag.old_word_spans[index]
-                        else:
-                            orig_s, orig_e = word.start_ms, word.end_ms
-                        word.start_ms = max(0.0, orig_s + applied)
-                        word.end_ms = max(word.start_ms + 1.0, orig_e + applied)
-                    self.update()
+                self._update_body_drag(self._drag, delta_ms, bypass=bypass)
                 return
-            upper = (
-                self._view_duration()
-                if self._drag.edge == "end"
-                else self.project.duration_ms()
-            )
-            new_ms = max(0.0, min(self._drag.old_ms + delta_ms, upper))
-            line = self.project.find_line(self._drag.line_id)
-            if line is not None:
+            raw_ms = self._drag.old_ms + delta_ms
+            found_line = self.project.find_line(self._drag.line_id)
+            if found_line is not None:
+                track, target = found_line
                 if self._drag.word_id is not None:
-                    found = self.project.find_word(
-                        self._drag.line_id, self._drag.word_id
+                    self._update_word_boundary_drag(
+                        self._drag, target, raw_ms, bypass=bypass
                     )
-                    if found is not None:
-                        word = found[1]
-                        parent_line = line[1]
-                        line_start = parent_line.start_ms
-                        line_end = parent_line.end_ms
-                        if self._drag.edge == "start":
-                            min_bound = line_start
-                            max_bound = max(
-                                min_bound, min(word.end_ms - 1.0, line_end - 1.0)
-                            )
-                            snapped = snap_word_boundary(
-                                new_ms,
-                                self.project,
-                                parent_line,
-                                word.id,
-                                playhead_ms=self.playhead_ms,
-                                min_ms=min_bound,
-                                max_ms=max_bound,
-                                config=snap_cfg,
-                                ms_per_px=ms_per_px,
-                                words_visible=self._words_visible(),
-                                bypass=bypass,
-                            )
-                            word.start_ms = snapped.snapped_ms
-                            self._snap_guide = snapped.target
-                        else:
-                            min_bound = min(line_end, word.start_ms + 1.0)
-                            max_bound = max(min_bound, line_end)
-                            snapped = snap_word_boundary(
-                                new_ms,
-                                self.project,
-                                parent_line,
-                                word.id,
-                                playhead_ms=self.playhead_ms,
-                                min_ms=min_bound,
-                                max_ms=max_bound,
-                                config=snap_cfg,
-                                ms_per_px=ms_per_px,
-                                words_visible=self._words_visible(),
-                                bypass=bypass,
-                            )
-                            word.end_ms = snapped.snapped_ms
-                            self._snap_guide = snapped.target
                 else:
-                    track, target = line
-                    if self._drag.edge == "start":
-                        max_bound = max(0.0, target.end_ms - 1.0)
-                        if target.words:
-                            max_bound = min(
-                                max_bound,
-                                min(word.start_ms for word in target.words),
-                            )
-                        snapped = snap_line_boundary(
-                            new_ms,
-                            self.project,
-                            track,
-                            target,
-                            edge="start",
-                            playhead_ms=self.playhead_ms,
-                            min_ms=0.0,
-                            max_ms=max(0.0, max_bound),
-                            config=snap_cfg,
-                            ms_per_px=ms_per_px,
-                            bypass=bypass,
-                        )
-                        target.start_ms = snapped.snapped_ms
-                        self._snap_guide = snapped.target
-                    else:
-                        min_bound = target.start_ms + 1.0
-                        if target.words:
-                            min_bound = max(
-                                min_bound,
-                                max(word.end_ms for word in target.words),
-                            )
-                        snapped = snap_line_boundary(
-                            new_ms,
-                            self.project,
-                            track,
-                            target,
-                            edge="end",
-                            playhead_ms=self.playhead_ms,
-                            min_ms=min_bound,
-                            max_ms=max(min_bound, upper),
-                            config=snap_cfg,
-                            ms_per_px=ms_per_px,
-                            bypass=bypass,
-                        )
-                        target.end_ms = snapped.snapped_ms
-                        target.end_explicit = True
-                        self._snap_guide = snapped.target
+                    self._update_line_boundary_drag(
+                        self._drag, track, target, raw_ms, bypass=bypass
+                    )
                 self.update()
             return
         if self._pan is not None:
@@ -1025,6 +1013,15 @@ class TimelineWidget(QWidget):
             self.setCursor(Qt.CursorShape.ArrowCursor)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        if self._pan is not None and event.button() in (
+            Qt.MouseButton.MiddleButton,
+            Qt.MouseButton.RightButton,
+        ):
+            self._pan = None
+            self.setCursor(Qt.CursorShape.ArrowCursor)
+            return
+        if event.button() != Qt.MouseButton.LeftButton:
+            return super().mouseReleaseEvent(event)
         if self._playhead_drag:
             self._playhead_drag = False
             self._snap_guide = None
@@ -1064,6 +1061,9 @@ class TimelineWidget(QWidget):
                         target.start_ms == drag.old_start_ms
                         and target.end_ms == drag.old_end_ms
                     ):
+                        if drag.old_lines is not None:
+                            track.lines = copy.deepcopy(drag.old_lines)
+                        self.update()
                         return
                     if self._line_start_taken(track.lines, target.id, target.start_ms):
                         track.lines = copy.deepcopy(drag.old_lines or [])
@@ -1116,11 +1116,7 @@ class TimelineWidget(QWidget):
                     self.project_edited.emit()
                     self.status_message.emit(tr(command.label))
             return
-        if self._pan is not None:
-            self._pan = None
-            self.setCursor(Qt.CursorShape.ArrowCursor)
-            return
-        super().mouseReleaseEvent(event)
+        return super().mouseReleaseEvent(event)
 
     def _marquee_viewport(self) -> QRectF:
         return QRectF(
