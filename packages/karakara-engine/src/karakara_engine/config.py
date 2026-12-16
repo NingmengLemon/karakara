@@ -103,8 +103,8 @@ class Settings:
         aligner_timeout_s: 对齐 HTTP 请求默认超时；``<= 0`` 表示不超时。
         separator_timeout_s: 单次人声分离请求默认超时；``<= 0`` 表示不超时。
         separator_cmd: 分离 worker 的显式启动命令；``None`` 用后端登记表的默认命令。
-        aligner_cmd: 对齐节点的显式本地启动命令；给出且未配置 aligner_url 时
-            engine 拉起受管本地对齐节点，而不是连默认地址。
+        aligner_cmd: 对齐节点的显式本地启动命令；``None`` 且未配置 ``aligner_url`` 时
+            按后端登记表默认命令拉起受管本地对齐节点（``--port 0``）。
         worker_idle_ttl_s: 空闲实例回收秒数；``0`` 表示不回收。
         shutdown_grace_s: 关闭时等待在跑请求完成的秒数。
         node_host / node_port: 显式开启的节点面监听地址与端口；两者都不配置时节点面关闭。

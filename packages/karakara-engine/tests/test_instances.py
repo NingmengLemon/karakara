@@ -127,6 +127,41 @@ def test_instances_warm_list_idempotent_and_stop(tmp_path: Path) -> None:
         assert client.get(f"/v1/instances/{first['instance_id']}").status_code == 404
 
 
+def test_instances_warm_managed_local_aligner_and_stop(tmp_path: Path) -> None:
+    settings = Settings(
+        temp_dir=tmp_path / "engine",
+        aligner_cmd=(
+            sys.executable,
+            str(FAKE_NODE),
+            "--capability",
+            "aligner",
+            "--backend",
+            "hfa",
+        ),
+        aligner_timeout_s=30.0,
+        max_active_jobs=4,
+    )
+    app = create_app(settings=settings)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.post(
+            "/v1/instances",
+            params={"wait": "ready"},
+            json={"capability": "aligner", "backend": "hfa"},
+        )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["capability"] == "aligner"
+        assert body["backend"] == "hfa"
+        assert body["managed"] is True
+        assert body["state"] == "ready"
+
+        stopped = client.delete(
+            f"/v1/instances/{body['instance_id']}", params={"mode": "graceful"}
+        )
+        assert stopped.status_code == 200
+        _wait_instances(client, 0)
+
+
 def test_instances_reject_command_and_url_in_body(tmp_path: Path) -> None:
     app = create_app(
         settings=Settings(temp_dir=tmp_path / "engine"),

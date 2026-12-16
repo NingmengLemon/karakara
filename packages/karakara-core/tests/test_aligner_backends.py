@@ -432,3 +432,28 @@ def test_default_registry_explicit_command_wins() -> None:
         )
     )
     assert spec.command == ("C:/some/python.exe", "my_worker.py")
+
+
+def test_default_registry_resolves_aligner_to_managed_worker_command() -> None:
+    """未指定 aligner_url / aligner_cmd 时，默认解析为受管本地 worker 命令（带 --port 0）。"""
+    from karakara_core.adapters import DefaultRegistry
+    from karakara_core.compute import EndpointSpec
+
+    entry = ALIGNER_BACKENDS["hfa"]
+    spec = DefaultRegistry().resolve(EndpointSpec(capability="aligner", backend="hfa"))
+    assert spec.url is None
+    assert spec.command == (
+        str(venv_script_path(entry.project, entry.script)),
+        "--port",
+        "0",
+    )
+
+    explicit_url = DefaultRegistry().resolve(
+        EndpointSpec(
+            capability="aligner",
+            backend="hfa",
+            url="http://127.0.0.1:8788",
+        )
+    )
+    assert explicit_url.url == "http://127.0.0.1:8788"
+    assert explicit_url.command is None

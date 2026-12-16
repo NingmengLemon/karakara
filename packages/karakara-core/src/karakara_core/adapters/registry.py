@@ -42,7 +42,14 @@ class DefaultRegistry(Registry):
             if entry_al is None:
                 raise InvalidRequest(f"未登记的对齐后端: {spec.backend!r}")
             if spec.command is None and spec.url is None:
-                spec = replace(spec, url=entry_al.default_url)
+                spec = replace(
+                    spec,
+                    command=(
+                        *worker_command(entry_al.project, entry_al.script),
+                        "--port",
+                        "0",
+                    ),
+                )
             return spec
         raise InvalidRequest(f"未知能力: {spec.capability!r}")
 
