@@ -60,7 +60,7 @@ from karakara_app.ui.lyric_editor import LyricEditor
 from karakara_app.ui.preview import LyricsPreview
 from karakara_app.ui.project_controller import ProjectController
 from karakara_app.ui.tap_workspace import TapWorkspace
-from karakara_app.ui.timeline import Selection, TimelineWidget
+from karakara_app.ui.timeline import ContextMenuRequest, Selection, TimelineWidget
 
 APP_NAME = "karakara"
 PLAYBACK_TIMER_MS = 33
@@ -683,6 +683,115 @@ class MainWindow(QMainWindow):
         self.timeline.track_selected.connect(self._track_selected)
         self.timeline.line_edit_requested.connect(self._edit_line_from_timeline)
         self.timeline.word_edit_requested.connect(self._edit_word_from_timeline)
+        self.timeline.context_menu_requested.connect(self._show_timeline_context_menu)
+
+    def build_timeline_context_menu(self, request: ContextMenuRequest) -> QMenu:
+        """按时间轴右键命中目标构建上下文菜单（复用现有 QAction 保持快捷键与译文一致）。"""
+        menu = QMenu(self)
+        if request.target_type == "track_header":
+            self._populate_track_header_menu(menu, request)
+        elif request.target_type == "word":
+            menu.addAction(self.action_edit_word)
+            menu.addAction(self.action_split_word)
+            menu.addAction(self.action_merge_word)
+            menu.addAction(self.action_delete_word)
+            menu.addSeparator()
+            menu.addAction(self.action_set_start)
+            menu.addAction(self.action_set_end)
+            menu.addAction(self.action_lock)
+            menu.addSeparator()
+            menu.addAction(self.action_align_selected)
+        elif request.target_type == "line":
+            if self.timeline.is_multi_selected():
+                menu.addAction(self.action_lock)
+                menu.addAction(self.action_delete_line)
+                menu.addSeparator()
+                menu.addAction(
+                    tr("action.clear_selection"), self.timeline.clear_selection
+                )
+            else:
+                menu.addAction(self.action_align_selected)
+                menu.addAction(self.action_edit_line)
+                menu.addAction(self.action_split_line_words)
+                menu.addSeparator()
+                menu.addAction(self.action_split_line)
+                menu.addAction(self.action_merge_line)
+                menu.addAction(self.action_set_start)
+                menu.addAction(self.action_set_end)
+                menu.addAction(self.action_lock)
+                menu.addSeparator()
+                menu.addAction(self.action_delete_line)
+        else:
+            menu.addAction(self.action_add_line)
+            menu.addAction(self.action_paste_lyrics)
+            menu.addSeparator()
+            menu.addAction(self.action_add_lyric_track)
+            menu.addAction(self.action_fit)
+        return menu
+
+    def _populate_track_header_menu(
+        self, menu: QMenu, request: ContextMenuRequest
+    ) -> None:
+        kind = request.track_kind
+        index = request.track_index
+        if kind is None or index is None:
+            return
+        if kind == "audio" and 0 <= index < len(self.project.audio_tracks):
+            track = self.project.audio_tracks[index]
+            menu.addAction(self.action_track_properties)
+            if track.is_group:
+                menu.addAction(self.action_ungroup_audio)
+            elif track.parent_id is None:
+                menu.addAction(self.action_separate_audio)
+            menu.addSeparator()
+            toggle_en = menu.addAction(
+                tr("action.toggle_track_enabled"),
+                lambda k=kind, i=index: self.timeline.toggle_track_enabled(k, i),
+            )
+            toggle_en.setCheckable(True)
+            toggle_en.setChecked(track.enabled)
+            toggle_solo = menu.addAction(
+                tr("action.toggle_track_solo"),
+                lambda k=kind, i=index: self.timeline.toggle_track_solo(k, i),
+            )
+            toggle_solo.setCheckable(True)
+            toggle_solo.setChecked(track.id == self.timeline._solo_audio_id)
+            if track.parent_id is None:
+                menu.addSeparator()
+                menu.addAction(self.action_move_track_up)
+                menu.addAction(self.action_move_track_down)
+            menu.addSeparator()
+            menu.addAction(self.action_remove_lyric_track)
+        elif kind == "lyric" and 0 <= index < len(self.project.lyric_tracks):
+            lyric_track = self.project.lyric_tracks[index]
+            menu.addAction(self.action_track_properties)
+            menu.addAction(self.action_text_draft)
+            menu.addAction(self.action_align)
+            menu.addSeparator()
+            toggle_hide = menu.addAction(
+                tr("action.toggle_track_hidden"),
+                lambda k=kind, i=index: self.timeline.toggle_track_enabled(k, i),
+            )
+            toggle_hide.setCheckable(True)
+            toggle_hide.setChecked(lyric_track.mute)
+            toggle_solo = menu.addAction(
+                tr("action.toggle_track_solo"),
+                lambda k=kind, i=index: self.timeline.toggle_track_solo(k, i),
+            )
+            toggle_solo.setCheckable(True)
+            toggle_solo.setChecked(lyric_track.solo)
+            menu.addSeparator()
+            menu.addAction(self.action_add_lyric_track)
+            menu.addAction(self.action_move_track_up)
+            menu.addAction(self.action_move_track_down)
+            menu.addAction(self.action_remove_lyric_track)
+
+    def _show_timeline_context_menu(self, request: object) -> None:
+        if not isinstance(request, ContextMenuRequest):
+            return
+        menu = self.build_timeline_context_menu(request)
+        if menu.actions():
+            menu.exec(request.global_pos)
 
     # ------------------------------------------------------------------- state
     def _update_preview(self) -> None:

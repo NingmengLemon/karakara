@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
-from PySide6.QtCore import QLineF, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QLineF, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QFocusEvent,
@@ -21,9 +21,10 @@ from PySide6.QtGui import (
     QPainter,
     QPen,
     QPolygonF,
+    QResizeEvent,
     QWheelEvent,
 )
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QScrollBar, QWidget
 
 from karakara_app.audio import AudioData
 from karakara_app.i18n import tr
@@ -155,11 +156,28 @@ class _Marquee:
     active: bool = False
 
 
+@dataclass(frozen=True)
+class ContextMenuRequest:
+    """时间轴右键菜单请求（由 MainWindow 组装并弹出 QMenu）。"""
+
+    target_type: Literal["track_header", "word", "line", "empty"]
+    global_pos: QPoint
+    time_ms: float
+    track_kind: TrackKind | None = None
+    track_index: int | None = None
+    line_id: str | None = None
+    word_id: str | None = None
+
+
 @dataclass
 class _Pan:
     press_x: float
+    press_y: float
     view_start: float
     view_end: float
+    allow_pan: bool = True
+    can_context_menu: bool = False
+    moved: bool = False
 
 
 @dataclass
@@ -180,6 +198,7 @@ class TimelineWidget(QWidget):
     track_properties_requested = Signal(object)
     line_edit_requested = Signal(str)
     word_edit_requested = Signal(str, str)
+    context_menu_requested = Signal(object)
 
     def __init__(
         self,
@@ -214,12 +233,18 @@ class TimelineWidget(QWidget):
         self._track_resize: _TrackResize | None = None
         self._playhead_drag = False
         self._snap_guide: SnapTarget | None = None
+        self._scroll_y = 0.0
+        self._content_bottom = RULER_H + 8.0
+        self._vscroll = QScrollBar(Qt.Orientation.Vertical, self)
+        self._vscroll.setSingleStep(48)
+        self._vscroll.valueChanged.connect(self._on_vscroll_changed)
+        self._vscroll.hide()
         self._solo_audio_id: str | None = None
         self.draft_preview_track_id: str | None = None
         self.draft_preview_lines: list[tuple[float, float, str]] = []
         self.active_track: tuple[TrackKind, int] | None = None
         self.active_track_id: str | None = None
-        self.setMinimumHeight(360)
+        self.setMinimumHeight(240)
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self._rebuild_tracks()
@@ -246,7 +271,65 @@ class TimelineWidget(QWidget):
             )
             y += height + TRACK_GAP
         self._tracks = tracks
-        self.setMinimumHeight(int(max(360, y + 8.0)))
+        self._content_bottom = y + 8.0
+        self._sync_scrollbar()
+
+    def _max_scroll_y(self) -> float:
+        return max(0.0, self._content_bottom - float(self.height()))
+
+    def _content_right(self) -> float:
+        sb_w = self._vscroll.width() if not self._vscroll.isHidden() else 0
+        return float(max(HEADER_W + 1.0, self.width() - sb_w))
+
+    def _content_width(self) -> float:
+        return max(self._content_right() - HEADER_W, 1.0)
+
+    def _sync_scrollbar(self) -> None:
+        max_scroll = self._max_scroll_y()
+        self._scroll_y = max(0.0, min(self._scroll_y, max_scroll))
+        sb_w = max(14, self._vscroll.sizeHint().width())
+        self._vscroll.setGeometry(
+            max(0, self.width() - sb_w),
+            int(RULER_H),
+            sb_w,
+            max(0, self.height() - int(RULER_H)),
+        )
+        self._vscroll.blockSignals(True)
+        try:
+            max_int = round(max_scroll)
+            self._vscroll.setRange(0, max_int)
+            self._vscroll.setPageStep(max(1, int(self.height() - RULER_H)))
+            self._vscroll.setValue(round(self._scroll_y))
+            self._vscroll.setVisible(max_int > 0)
+        finally:
+            self._vscroll.blockSignals(False)
+
+    def _on_vscroll_changed(self, value: int) -> None:
+        self._scroll_y = max(0.0, min(float(value), self._max_scroll_y()))
+        self.update()
+
+    @property
+    def scroll_y(self) -> float:
+        return self._scroll_y
+
+    def set_scroll_y(self, value: float) -> None:
+        clamped = max(0.0, min(float(value), self._max_scroll_y()))
+        if clamped == self._scroll_y:
+            return
+        self._scroll_y = clamped
+        self._vscroll.blockSignals(True)
+        try:
+            self._vscroll.setValue(round(self._scroll_y))
+        finally:
+            self._vscroll.blockSignals(False)
+        self.update()
+
+    def scroll_vertical_by(self, delta_px: float) -> None:
+        self.set_scroll_y(self._scroll_y + delta_px)
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._sync_scrollbar()
 
     @property
     def tracks(self) -> list[TrackView]:
@@ -266,6 +349,7 @@ class TimelineWidget(QWidget):
         self.selected_word_id = None
         self.playhead_ms = 0.0
         self._snap_guide = None
+        self._scroll_y = 0.0
         self._solo_audio_id = None
         self.active_track = ("lyric", 0) if project.lyric_tracks else None
         self.active_track_id = (
@@ -332,7 +416,7 @@ class TimelineWidget(QWidget):
         return max(self.view_end_ms - self.view_start_ms, self.min_span_ms)
 
     def _ms_per_px(self) -> float:
-        return self._span() / max(self.width() - HEADER_W, 1.0)
+        return self._span() / self._content_width()
 
     def _duplicate_start_tolerance_ms(self) -> float:
         return max(HIT_TOLERANCE_MS, self._ms_per_px())
@@ -357,13 +441,12 @@ class TimelineWidget(QWidget):
 
     def ms_to_x(self, time_ms: float) -> float:
         return HEADER_W + (time_ms - self.view_start_ms) / self._span() * (
-            self.width() - HEADER_W
+            self._content_width()
         )
 
     def x_to_ms(self, x: float) -> float:
         return (
-            self.view_start_ms
-            + (x - HEADER_W) / max(self.width() - HEADER_W, 1.0) * self._span()
+            self.view_start_ms + (x - HEADER_W) / self._content_width() * self._span()
         )
 
     def fit_to_project(self) -> None:
@@ -556,7 +639,9 @@ class TimelineWidget(QWidget):
                     continue
                 x1 = self.ms_to_x(line.start_ms)
                 x2 = max(self.ms_to_x(line.end_ms), x1 + 1.0)
-                block = QRectF(x1, track.y + 12, x2 - x1, track.height - 24)
+                block = QRectF(
+                    x1, track.y - self._scroll_y + 12, x2 - x1, track.height - 24
+                )
                 if rect.intersects(block):
                     hits.append((lyric_track.id, line.id))
         return hits
@@ -589,12 +674,28 @@ class TimelineWidget(QWidget):
                     )
                     self.setCursor(Qt.CursorShape.SizeVerCursor)
             return
-        if (
-            event.button() == Qt.MouseButton.MiddleButton
-            or event.button() == Qt.MouseButton.RightButton
-        ):
-            self._pan = _Pan(x, self.view_start_ms, self.view_end_ms)
+        if event.button() == Qt.MouseButton.MiddleButton:
+            self._pan = _Pan(
+                x,
+                y,
+                self.view_start_ms,
+                self.view_end_ms,
+                allow_pan=True,
+                can_context_menu=False,
+                moved=True,
+            )
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+        if event.button() == Qt.MouseButton.RightButton:
+            self._pan = _Pan(
+                x,
+                y,
+                self.view_start_ms,
+                self.view_end_ms,
+                allow_pan=(x >= HEADER_W and y > RULER_H),
+                can_context_menu=True,
+                moved=False,
+            )
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
@@ -972,9 +1073,20 @@ class TimelineWidget(QWidget):
                 self.update()
             return
         if self._pan is not None:
+            if not self._pan.allow_pan:
+                return
+            if not self._pan.moved:
+                if (
+                    abs(event.position().x() - self._pan.press_x)
+                    + abs(event.position().y() - self._pan.press_y)
+                    < DRAG_THRESHOLD_PX
+                ):
+                    return
+                self._pan.moved = True
+                self.setCursor(Qt.CursorShape.ClosedHandCursor)
             delta_ms = (
                 (event.position().x() - self._pan.press_x)
-                / max(self.width() - HEADER_W, 1.0)
+                / self._content_width()
                 * (self._pan.view_end - self._pan.view_start)
             )
             span = self._pan.view_end - self._pan.view_start
@@ -1017,8 +1129,11 @@ class TimelineWidget(QWidget):
             Qt.MouseButton.MiddleButton,
             Qt.MouseButton.RightButton,
         ):
+            pan = self._pan
             self._pan = None
             self.setCursor(Qt.CursorShape.ArrowCursor)
+            if pan.can_context_menu and not pan.moved:
+                self._emit_context_menu(event)
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mouseReleaseEvent(event)
@@ -1122,8 +1237,79 @@ class TimelineWidget(QWidget):
         return QRectF(
             HEADER_W,
             RULER_H,
-            max(0.0, self.width() - HEADER_W),
+            max(0.0, self._content_right() - HEADER_W),
             max(0.0, self.height() - RULER_H),
+        )
+
+    def _emit_context_menu(self, event: QMouseEvent) -> None:
+        x = event.position().x()
+        y = event.position().y()
+        global_pos = event.globalPosition().toPoint()
+        if x < HEADER_W:
+            header = self._track_header_hit(x, y)
+            if header is None:
+                return
+            _action, track = header
+            self.select_track(track.kind, track.index)
+            self.context_menu_requested.emit(
+                ContextMenuRequest(
+                    target_type="track_header",
+                    global_pos=global_pos,
+                    time_ms=self.playhead_ms,
+                    track_kind=track.kind,
+                    track_index=track.index,
+                )
+            )
+            return
+        if y <= RULER_H:
+            return
+        time_ms = max(0.0, self.x_to_ms(x))
+        hit = self._hit_test(x, y)
+        if isinstance(hit, Selection):
+            found = self.project.find_line(hit.line_id)
+            if found is None:
+                return
+            track_index = self.project.lyric_tracks.index(found[0])
+            self.select_track("lyric", track_index)
+            if hit.word_id is not None:
+                self.select_word(hit.line_id, hit.word_id)
+                self.context_menu_requested.emit(
+                    ContextMenuRequest(
+                        target_type="word",
+                        global_pos=global_pos,
+                        time_ms=time_ms,
+                        track_kind="lyric",
+                        track_index=track_index,
+                        line_id=hit.line_id,
+                        word_id=hit.word_id,
+                    )
+                )
+                return
+            clicked_key: SelectionKey = (found[0].id, hit.line_id)
+            if clicked_key not in self.selected_keys:
+                self.select_line(hit.line_id)
+            self.context_menu_requested.emit(
+                ContextMenuRequest(
+                    target_type="line",
+                    global_pos=global_pos,
+                    time_ms=time_ms,
+                    track_kind="lyric",
+                    track_index=track_index,
+                    line_id=hit.line_id,
+                )
+            )
+            return
+        track = self._track_at(y)
+        if track is not None:
+            self.select_track(track.kind, track.index)
+        self.context_menu_requested.emit(
+            ContextMenuRequest(
+                target_type="empty",
+                global_pos=global_pos,
+                time_ms=time_ms,
+                track_kind=track.kind if track is not None else None,
+                track_index=track.index if track is not None else None,
+            )
         )
 
     def _finish_marquee(self, marquee: _Marquee) -> None:
@@ -1292,6 +1478,7 @@ class TimelineWidget(QWidget):
         modifiers = event.modifiers() | QApplication.keyboardModifiers()
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         alt = bool(modifiers & Qt.KeyboardModifier.AltModifier)
+        shift = bool(modifiers & Qt.KeyboardModifier.ShiftModifier)
         if ctrl or alt:
             factor = 0.8 if delta > 0 else 1.25
             if alt:
@@ -1299,7 +1486,12 @@ class TimelineWidget(QWidget):
             else:
                 self.zoom_at(event.position().x(), factor)
             return
-        # 无修饰键默认平移：滚轮向上看更早，向下看更晚。
+        if shift or event.position().x() < HEADER_W:
+            if self._max_scroll_y() > 0.0:
+                self.scroll_vertical_by(-delta / 120.0 * 48.0)
+            event.accept()
+            return
+        # 无修饰键在时间轴内容区默认水平平移：滚轮向上看更早，向下看更晚。
         self.pan_by(-delta / 120.0 * self._span() * 0.12)
         event.accept()
 
@@ -1330,9 +1522,9 @@ class TimelineWidget(QWidget):
         elif key == Qt.Key.Key_F:
             self.fit_to_project()
         elif key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal):
-            self.zoom_at(self.width() / 2, 0.8)
+            self.zoom_at(HEADER_W + self._content_width() / 2, 0.8)
         elif key == Qt.Key.Key_Minus:
-            self.zoom_at(self.width() / 2, 1.25)
+            self.zoom_at(HEADER_W + self._content_width() / 2, 1.25)
         else:
             super().keyPressEvent(event)
 
@@ -1386,13 +1578,47 @@ class TimelineWidget(QWidget):
 
     # ----------------------------------------------------------------- hit test
     def _track_at(self, y: float) -> TrackView | None:
+        if y < RULER_H:
+            return None
+        content_y = y + self._scroll_y
         for track in self._tracks:
-            if track.y <= y < track.y + track.height:
+            if track.y <= content_y < track.y + track.height:
                 return track
         return None
 
+    def _edge_candidates(
+        self,
+        x: float,
+        start_ms: float,
+        end_ms: float,
+        *,
+        is_selected: bool,
+    ) -> list[tuple[tuple[int, float, int], Literal["start", "end"]]]:
+        """收集命中 EDGE_PX 的边界候选并按（内侧优先、更近优先、已选中优先）打分。"""
+        start_x = self.ms_to_x(start_ms)
+        end_x = self.ms_to_x(end_ms)
+        inside = start_x <= x <= end_x
+        out: list[tuple[tuple[int, float, int], Literal["start", "end"]]] = []
+        dist_start = abs(x - start_x)
+        if dist_start <= EDGE_PX:
+            out.append(
+                (
+                    (0 if inside else 1, round(dist_start, 4), 0 if is_selected else 1),
+                    "start",
+                )
+            )
+        dist_end = abs(x - end_x)
+        if dist_end <= EDGE_PX:
+            out.append(
+                (
+                    (0 if inside else 1, round(dist_end, 4), 0 if is_selected else 1),
+                    "end",
+                )
+            )
+        return out
+
     def _hit_test(self, x: float, y: float) -> Selection | float | None:
-        if x < HEADER_W:
+        if x < HEADER_W or x > self._content_right():
             return None
         track = self._track_at(y)
         if track is None:
@@ -1401,23 +1627,56 @@ class TimelineWidget(QWidget):
             return self.x_to_ms(x)
         lyric_track = self.project.lyric_tracks[track.index]
         time_ms = self.x_to_ms(x)
+
+        # 1) 汇总所有行的边界候选，避免相邻两块总是先命中左侧块的右边界。
+        best_line_edge: tuple[tuple[int, float, int], Selection] | None = None
         for line in lyric_track.lines:
-            edge = self._edge_at(x, line.start_ms, line.end_ms)
-            if edge == "body" and (
+            for rank, edge in self._edge_candidates(
+                x,
+                line.start_ms,
+                line.end_ms,
+                is_selected=(line.id == self.selected_line_id),
+            ):
+                if best_line_edge is None or rank < best_line_edge[0]:
+                    best_line_edge = (
+                        rank,
+                        Selection("line", track.index, line.id, None, edge),
+                    )
+        if best_line_edge is not None:
+            return best_line_edge[1]
+
+        # 2) 未命中行边界时，定位命中的行块；词级 LOD 下同样按接缝内侧优先挑词边界。
+        words_visible = self._words_visible()
+        for line in lyric_track.lines:
+            if (
                 time_ms < line.start_ms - HIT_TOLERANCE_MS
                 or time_ms > line.end_ms + HIT_TOLERANCE_MS
             ):
                 continue
-            if edge in ("start", "end"):
-                return Selection("line", track.index, line.id, None, edge)
-            if (
-                line.words
-                and self._span() / max(self.width() - HEADER_W, 1.0)
-                <= self.word_lod_ms_per_px
-            ):
+            if line.words and words_visible:
+                best_word_edge: tuple[tuple[int, float, int], Selection] | None = None
                 for word in line.words:
-                    word_edge = self._edge_at(x, word.start_ms, word.end_ms)
-                    if word_edge in ("start", "end") or (
+                    for rank, word_edge in self._edge_candidates(
+                        x,
+                        word.start_ms,
+                        word.end_ms,
+                        is_selected=(word.id == self.selected_word_id),
+                    ):
+                        if best_word_edge is None or rank < best_word_edge[0]:
+                            best_word_edge = (
+                                rank,
+                                Selection(
+                                    "word",
+                                    track.index,
+                                    line.id,
+                                    word.id,
+                                    word_edge,
+                                ),
+                            )
+                if best_word_edge is not None:
+                    return best_word_edge[1]
+                for word in line.words:
+                    if (
                         word.start_ms - HIT_TOLERANCE_MS
                         <= time_ms
                         <= word.end_ms + HIT_TOLERANCE_MS
@@ -1427,19 +1686,37 @@ class TimelineWidget(QWidget):
                             track.index,
                             line.id,
                             word.id,
-                            word_edge,
+                            "body",
                         )
-            return Selection("line", track.index, line.id, None, edge)
+            return Selection("line", track.index, line.id, None, "body")
         return self.x_to_ms(x)
 
-    def _edge_at(self, x: float, start_ms: float, end_ms: float) -> Edge:
-        start_x = self.ms_to_x(start_ms)
-        end_x = self.ms_to_x(end_ms)
-        if abs(x - start_x) <= EDGE_PX:
-            return "start"
-        if abs(x - end_x) <= EDGE_PX:
-            return "end"
-        return "body"
+    def _ruler_ticks(self) -> list[int]:
+        ms_per_px = self._ms_per_px()
+        steps = (1_000, 2_000, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000)
+        step = next(
+            (
+                value
+                for value in steps
+                if value / ms_per_px >= RULER_MIN_LABEL_SPACING_PX
+            ),
+            steps[-1],
+        )
+        first = int(self.view_start_ms // step) * step
+        ticks: list[int] = []
+        value = first
+        while value <= self.view_end_ms:
+            ticks.append(value)
+            value += step
+        return ticks
+
+    def _paint_grid(self, painter: QPainter, ticks: list[int]) -> None:
+        content_right = self._content_right()
+        painter.setPen(QPen(QColor(GRID), 1))
+        for value in ticks:
+            x = self.ms_to_x(value)
+            if HEADER_W <= x <= content_right:
+                painter.drawLine(QLineF(x, RULER_H, x, self.height()))
 
     # ------------------------------------------------------------------ painter
     def paintEvent(self, event) -> None:  # noqa: ANN001
@@ -1448,12 +1725,26 @@ class TimelineWidget(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
         painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
         painter.fillRect(self.rect(), QColor(BG))
-        self._paint_ruler(painter)
+        content_right = self._content_right()
+        ticks = self._ruler_ticks()
+        self._paint_grid(painter, ticks)
+        # 轨道区在标尺下方垂直滚动并裁剪，顶部标尺始终吸顶固定。
+        painter.save()
+        painter.setClipRect(
+            QRectF(0.0, RULER_H, content_right, max(0.0, self.height() - RULER_H))
+        )
+        painter.translate(0.0, -self._scroll_y)
+        vis_top = RULER_H + self._scroll_y
+        vis_bottom = self.height() + self._scroll_y
         for track in self._tracks:
+            if track.y + track.height < vis_top or track.y > vis_bottom:
+                continue
             if track.kind == "audio":
                 self._paint_audio_track(painter, track)
             else:
                 self._paint_lyric_track(painter, track)
+        painter.restore()
+        self._paint_ruler(painter, ticks)
         self._paint_playhead(painter)
         self._paint_snap_guide(painter)
         if self._marquee is not None and self._marquee.active:
@@ -1471,7 +1762,8 @@ class TimelineWidget(QWidget):
             painter.restore()
         painter.end()
 
-    def _paint_ruler(self, painter: QPainter) -> None:
+    def _paint_ruler(self, painter: QPainter, ticks: list[int]) -> None:
+        content_right = self._content_right()
         painter.fillRect(
             QRectF(HEADER_W, 0, self.width() - HEADER_W, RULER_H), QColor(RULER)
         )
@@ -1479,27 +1771,10 @@ class TimelineWidget(QWidget):
         painter.setPen(QPen(QColor(MUTED), 1))
         painter.setFont(QFont("Segoe UI", 8))
         painter.drawText(QRectF(12, 0, HEADER_W - 20, RULER_H), tr("ui.time"))
-        span = self._span()
-        ms_per_px = span / max(self.width() - HEADER_W, 1.0)
-        steps = (1_000, 2_000, 5_000, 10_000, 30_000, 60_000, 120_000, 300_000)
-        step = next(
-            (
-                value
-                for value in steps
-                if value / ms_per_px >= RULER_MIN_LABEL_SPACING_PX
-            ),
-            steps[-1],
-        )
-        first = int(self.view_start_ms // step) * step
-        value = first
-        while value <= self.view_end_ms:
+        for value in ticks:
             x = self.ms_to_x(value)
-            if x >= HEADER_W:
-                painter.setPen(QPen(QColor(GRID), 1))
-                painter.drawLine(QLineF(x, RULER_H, x, self.height()))
-                painter.setPen(QPen(QColor(MUTED), 1))
+            if HEADER_W <= x <= content_right:
                 painter.drawText(QRectF(x + 4, 2, 90, RULER_H - 4), _format_ms(value))
-            value += step
 
     def _track_flags(self, track: TrackView) -> tuple[bool, bool]:
         data = track.data
@@ -1520,12 +1795,13 @@ class TimelineWidget(QWidget):
         track = self._track_at(y)
         if track is None:
             return None
-        if y >= track.y + track.height - 6:
+        content_y = y + self._scroll_y
+        if content_y >= track.y + track.height - 6:
             return "resize", track
         buttons = self._track_button_rects(track)
-        if buttons["enabled"].contains(x, y):
+        if buttons["enabled"].contains(x, content_y):
             return "enabled", track
-        if buttons["solo"].contains(x, y):
+        if buttons["solo"].contains(x, content_y):
             return "solo", track
         return "select", track
 
@@ -1540,14 +1816,33 @@ class TimelineWidget(QWidget):
         self.track_selected.emit(self.active_track)
         self.update()
 
+    def toggle_track_enabled(self, kind: TrackKind, index: int) -> None:
+        track = next(
+            (t for t in self._tracks if t.kind == kind and t.index == index), None
+        )
+        if track is None:
+            return
+        if kind == "audio":
+            self._toggle_audio_enabled(track)
+        else:
+            self._toggle_track_flag(track, "mute")
+
+    def toggle_track_solo(self, kind: TrackKind, index: int) -> None:
+        track = next(
+            (t for t in self._tracks if t.kind == kind and t.index == index), None
+        )
+        if track is None:
+            return
+        if kind == "audio":
+            self._solo_audio_track(track)
+        else:
+            self._toggle_track_flag(track, "solo")
+
     def _line_start_taken(
         self, lines: list[LyricLine], line_id: str, start_ms: float
     ) -> bool:
         # 拖拽位置由像素反算，允许一个像素的量化误差，避免看起来已经对齐却漏判。
-        tolerance = max(
-            HIT_TOLERANCE_MS,
-            self._span() / max(self.width() - HEADER_W, 1.0),
-        )
+        tolerance = self._duplicate_start_tolerance_ms()
         return any(
             line.id != line_id and abs(line.start_ms - start_ms) <= tolerance
             for line in lines
@@ -1670,12 +1965,17 @@ class TimelineWidget(QWidget):
 
     def _paint_audio_track(self, painter: QPainter, track: TrackView) -> None:
         self._paint_track_header(painter, track)
-        rect = QRectF(HEADER_W, track.y, self.width() - HEADER_W, track.height)
+        content_right = self._content_right()
+        content_width = self._content_width()
+        rect = QRectF(HEADER_W, track.y, content_width, track.height)
         painter.fillRect(rect, QColor(PANEL_ALT))
         painter.setPen(QPen(QColor(GRID), 1))
         painter.drawLine(
             QLineF(
-                HEADER_W, track.y + track.height, self.width(), track.y + track.height
+                HEADER_W,
+                track.y + track.height,
+                content_right,
+                track.y + track.height,
             )
         )
         if not isinstance(track.data, AudioTrack):
@@ -1704,7 +2004,7 @@ class TimelineWidget(QWidget):
             audio,
             center=center,
             amplitude=amplitude,
-            width=int(self.width() - HEADER_W),
+            width=int(content_width),
             offset_ms=track.data.offset_ms,
             gain=track.data.gain,
         )
@@ -1720,7 +2020,7 @@ class TimelineWidget(QWidget):
         )
         painter.drawLines(lines)
         painter.setPen(QPen(QColor(GRID), 1))
-        painter.drawLine(QLineF(HEADER_W, center, self.width(), center))
+        painter.drawLine(QLineF(HEADER_W, center, content_right, center))
         painter.restore()
 
     def _paint_group_waveform(
@@ -1732,7 +2032,8 @@ class TimelineWidget(QWidget):
         children.sort(key=lambda child: 1 if child.stem_type == "vocals" else 0)
         center = track.y + track.height / 2
         amplitude = track.height / 2 - 12
-        width = int(self.width() - HEADER_W)
+        content_right = self._content_right()
+        width = int(self._content_width())
         loaded = 0
         has_loaded_audio = any(child.id in self.audios for child in children)
         painter.save()
@@ -1770,13 +2071,13 @@ class TimelineWidget(QWidget):
             )
         else:
             painter.setPen(QPen(QColor(GRID), 1))
-            painter.drawLine(QLineF(HEADER_W, center, self.width(), center))
+            painter.drawLine(QLineF(HEADER_W, center, content_right, center))
         painter.restore()
 
     def _paint_lyric_track(self, painter: QPainter, track: TrackView) -> None:
         lyric_track: LyricTrack = self.project.lyric_tracks[track.index]
         self._paint_track_header(painter, track)
-        rect = QRectF(HEADER_W, track.y, self.width() - HEADER_W, track.height)
+        rect = QRectF(HEADER_W, track.y, self._content_width(), track.height)
         painter.fillRect(rect, QColor(PANEL_ALT))
         any_solo = any(item.solo for item in self.project.lyric_tracks)
         muted = lyric_track.mute or (any_solo and not lyric_track.solo)
@@ -1784,8 +2085,7 @@ class TimelineWidget(QWidget):
         painter.setClipRect(rect)
         if muted:
             painter.setOpacity(0.35)
-        span = self._span()
-        ms_per_px = span / max(self.width() - HEADER_W, 1.0)
+        ms_per_px = self._ms_per_px()
         selected_ids = self.selected_line_ids()
         multi_drag = self._multi_drag
         for line in lyric_track.lines:
@@ -1875,7 +2175,7 @@ class TimelineWidget(QWidget):
 
     def _paint_playhead(self, painter: QPainter) -> None:
         x = self.ms_to_x(self.playhead_ms)
-        if x < HEADER_W:
+        if x < HEADER_W or x > self._content_right():
             return
         painter.setPen(QPen(QColor(PLAYHEAD), 2))
         painter.drawLine(QLineF(x, 0, x, self.height()))
@@ -1896,7 +2196,7 @@ class TimelineWidget(QWidget):
         if guide is None:
             return
         x = self.ms_to_x(guide.time_ms)
-        if x < HEADER_W or x > self.width():
+        if x < HEADER_W or x > self._content_right():
             return
         painter.save()
         color = QColor(SNAP_GUIDE)
