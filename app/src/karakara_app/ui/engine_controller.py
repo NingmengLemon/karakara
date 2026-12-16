@@ -323,6 +323,26 @@ class EngineController(QObject):
     def open_instances(self) -> None:
         win = self._window
 
+        def _sync_separator(backend: str, model: str, device: str) -> None:
+            self.last_separate_settings = replace(
+                self.last_separate_settings,
+                backend=backend,
+                model=model,
+                device=device,
+            )
+            self.last_align_settings = replace(
+                self.last_align_settings,
+                separator_backend=backend,
+                separator_model=model,
+                separator_device=device,
+            )
+
+        def _sync_aligner(backend: str) -> None:
+            self.last_align_settings = replace(
+                self.last_align_settings,
+                aligner_backend=backend,
+            )
+
         def _open(session: EngineSession) -> None:
             dialog = EngineDialog(
                 win,
@@ -330,6 +350,8 @@ class EngineController(QObject):
                 settings=self.last_align_settings,
             )
             dialog.engine_shutdown_sent.connect(self.on_shutdown_from_dialog)
+            dialog.separator_warmed.connect(_sync_separator)
+            dialog.aligner_warmed.connect(_sync_aligner)
             dialog.exec()
 
         self.ensure_running_async(None, _open)

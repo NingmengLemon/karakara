@@ -35,6 +35,7 @@ class SeparateWorker(QObject):
                 {
                     "separator_backend": self.settings.backend,
                     "separator_model": self.settings.model or None,
+                    "separator_device": self.settings.device or None,
                 },
             )
             job_id = str(job["job_id"])

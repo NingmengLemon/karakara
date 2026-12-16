@@ -84,7 +84,11 @@ class SubprocessAligner:
         if self._worker_tag is not None:
             env.setdefault("KARAKARA_WORKER_TAG", self._worker_tag)
         env["KARAKARA_NODE_TOKEN"] = token
-        timeout = self._timeout if self._timeout is not None else _HANDSHAKE_TIMEOUT_S
+        timeout = (
+            self._timeout
+            if (self._timeout is not None and self._timeout > 0)
+            else _HANDSHAKE_TIMEOUT_S
+        )
         local = LocalNodeProcess(
             self._command,
             env=env,
@@ -92,6 +96,8 @@ class SubprocessAligner:
             label="aligner",
         )
         with self._state_lock:
+            if self._closed:
+                raise Stopped("SubprocessAligner 已关闭")
             self._local = local
         try:
             handshake = local.start()

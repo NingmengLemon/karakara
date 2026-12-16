@@ -28,7 +28,10 @@ uv run karakara align -l song.lrc -a song.flac \
 uv run karakara align -l song.lrc -a song.flac --aligner-ja-granularity char
 ```
 
-对齐后端目前只有 HFA。CLI 的 `--aligner-language` 固定接受 `auto` / `zh` / `ja` / `en`；
+对齐后端目前只有 HFA。通过 `karakara-engine` / 桌面 app 使用时，未显式设置
+`KARAKARA_ALIGNER_URL` 会默认拉起受管本地对齐节点（`karakara-align-hfa --port 0`），
+也可在 `Engine -> Engine Instances...` 预热或停止；独立 CLI 默认仍连接 `127.0.0.1:8788`
+（传 `--aligner-cmd` 可切换为受管本地拉起）。CLI 的 `--aligner-language` 固定接受 `auto` / `zh` / `ja` / `en`；
 `auto` 会在开跑前按整首歌判定，HFA 不支持的语言在**开跑前**报错，而不是等人声分离跑完
 才从服务端拿到 400。后端能力仍登记在 `karakara_core/backends.py`，新增后端时要同步更新
 这里与 app 的语言选项。

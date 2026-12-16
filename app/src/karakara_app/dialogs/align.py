@@ -33,6 +33,7 @@ class AlignDialog(QDialog):
         initial = settings or AlignSettings()
         self._initial_separator_backend = initial.separator_backend
         self._initial_separator_model = initial.separator_model
+        self._initial_separator_device = initial.separator_device
         self.setWindowTitle(tr("align.title"))
         self.setMinimumWidth(420)
         layout = QVBoxLayout(self)
@@ -94,6 +95,7 @@ class AlignDialog(QDialog):
             aligner_language=self.language.currentText(),
             separator_backend=self._initial_separator_backend,
             separator_model=self._initial_separator_model,
+            separator_device=self._initial_separator_device,
             offset_ms=self.offset.value(),
             min_vocal_activity=self.min_activity.value(),
             existing_byword_policy=self.policy.currentText(),

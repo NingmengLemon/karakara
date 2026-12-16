@@ -136,6 +136,11 @@ def test_engine_dialog_forwards_selected_backend_model_device_and_aligner(
     assert model_cell is not None and model_cell.text() == "UVR_Demucs_Model_1"
     assert device_cell is not None and device_cell.text() == "cuda"
 
+    warmed_sep: list[tuple[str, str, str]] = []
+    warmed_align: list[str] = []
+    dialog.separator_warmed.connect(lambda b, m, d: warmed_sep.append((b, m, d)))
+    dialog.aligner_warmed.connect(warmed_align.append)
+
     dialog.separator_backend_combo.setCurrentText("audio-separator")
     dialog.separator_model_edit.setText("mel_band.ckpt")
     cpu_idx = dialog.separator_device_combo.findData("cpu")
@@ -156,6 +161,12 @@ def test_engine_dialog_forwards_selected_backend_model_device_and_aligner(
     assert warm_calls[1][1] == ("aligner", "hfa")
     assert warm_calls[1][2]["model"] is None
     assert warm_calls[1][2]["device"] is None
+    assert warmed_sep == [("audio-separator", "mel_band.ckpt", "cpu")]
+    assert warmed_align == ["hfa"]
+    assert (
+        AlignSettings(separator_device="cpu").to_request_options()["separator_device"]
+        == "cpu"
+    )
 
 
 def test_engine_dialog_reject_during_inflight_request_does_not_crash_or_refresh(

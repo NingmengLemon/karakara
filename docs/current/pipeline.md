@@ -60,7 +60,9 @@
 
 ## 与计算节点的协议
 
-分离 worker 与对齐服务都是 **HTTP 计算节点**。本地节点由 `SubprocessStemSeparator` 拉起：
+分离 worker 与对齐服务都是 **HTTP 计算节点**。本地受管节点分别由 `SubprocessStemSeparator` 与
+`SubprocessAligner` 拉起（engine 未显式配置 `KARAKARA_ALIGNER_URL` 时默认拉起本地受管
+`karakara-align-hfa --port 0`；独立 CLI 未传 `--aligner-cmd` 时继续连接后端默认地址）：
 父进程读 stdout 的一行启动握手拿到实际端口，之后上传音频、查询信息、下载产物与关闭都走
 HTTP；stderr 直接继承给父进程（节点日志与 Demucs 进度条从那里透出）。父进程还会把当前的
 日志级别、日志文件与节点 Bearer token 通过环境变量传给节点，所以 `-v` / `--log-file`

@@ -24,6 +24,7 @@ class AlignSettings:
     aligner_language: str = "auto"
     separator_backend: str = DEFAULT_SEPARATOR_BACKEND
     separator_model: str = ""
+    separator_device: str = ""
     offset_ms: float = 0.0
     min_vocal_activity: float = 0.01
     existing_byword_policy: str = "realign"
@@ -41,7 +42,7 @@ class AlignSettings:
             "aligner_timeout": None,
             "separator_backend": self.separator_backend,
             "separator_model": self.separator_model or None,
-            "separator_device": None,
+            "separator_device": self.separator_device or None,
             "language": self.aligner_language,
             "target_lang": None,
             "ja_granularity": resolve_granularity(self.aligner_backend, None),
@@ -58,6 +59,7 @@ class AlignSettings:
 class SeparateSettings:
     backend: str = DEFAULT_SEPARATOR_BACKEND
     model: str = ""
+    device: str = ""
     engine_url: str = ""
 
     def resolved_engine_url(self) -> str:

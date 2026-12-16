@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from karakara_core.backends import SEPARATOR_BACKENDS
+from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -33,13 +34,28 @@ class SeparateDialog(QDialog):
         self.backend = QComboBox()
         for name, backend in SEPARATOR_BACKENDS.items():
             self.backend.addItem(name)
-            self.backend.setItemData(self.backend.count() - 1, backend.description, 3)
+            self.backend.setItemData(
+                self.backend.count() - 1,
+                backend.description,
+                Qt.ItemDataRole.ToolTipRole,
+            )
         self.backend.setCurrentText(initial.backend)
         form.addRow(tr("separate.backend"), self.backend)
 
         self.model = QLineEdit(initial.model)
         self.model.setPlaceholderText("UVR_Demucs_Model_1")
         form.addRow(tr("separate.model"), self.model)
+
+        self.device = QComboBox()
+        self.device.addItem(tr("engine.device_auto"), "")
+        self.device.addItem("cuda", "cuda")
+        self.device.addItem("cpu", "cpu")
+        device_idx = self.device.findData(initial.device)
+        if device_idx < 0 and initial.device:
+            self.device.addItem(initial.device, initial.device)
+            device_idx = self.device.count() - 1
+        self.device.setCurrentIndex(max(0, device_idx))
+        form.addRow(tr("engine.column_device"), self.device)
 
         layout.addLayout(form)
         buttons = QDialogButtonBox(
@@ -50,7 +66,9 @@ class SeparateDialog(QDialog):
         layout.addWidget(buttons)
 
     def settings(self) -> SeparateSettings:
+        raw_device = self.device.currentData()
         return SeparateSettings(
             backend=self.backend.currentText(),
             model=self.model.text().strip(),
+            device=str(raw_device) if raw_device else "",
         )

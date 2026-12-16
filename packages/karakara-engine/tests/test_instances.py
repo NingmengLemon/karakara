@@ -138,7 +138,7 @@ def test_instances_warm_managed_local_aligner_and_stop(tmp_path: Path) -> None:
             "--backend",
             "hfa",
         ),
-        aligner_timeout_s=30.0,
+        aligner_timeout_s=0.0,
         max_active_jobs=4,
     )
     app = create_app(settings=settings)

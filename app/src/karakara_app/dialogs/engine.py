@@ -94,6 +94,8 @@ class EngineDialog(QDialog):
     """读取 manifest 特性位后决定可用操作；engine 不可用时只报告状态。"""
 
     engine_shutdown_sent = Signal()
+    separator_warmed = Signal(str, str, str)
+    aligner_warmed = Signal(str)
 
     def __init__(
         self,
@@ -153,7 +155,9 @@ class EngineDialog(QDialog):
         for name, backend in SEPARATOR_BACKENDS.items():
             self.separator_backend_combo.addItem(name)
             self.separator_backend_combo.setItemData(
-                self.separator_backend_combo.count() - 1, backend.description, 3
+                self.separator_backend_combo.count() - 1,
+                backend.description,
+                Qt.ItemDataRole.ToolTipRole,
             )
         self.separator_backend_combo.setCurrentText(self.settings.separator_backend)
         sep_row.addWidget(self.separator_backend_combo)
@@ -168,6 +172,16 @@ class EngineDialog(QDialog):
         for label_or_key, value in _DEVICE_OPTIONS:
             label = tr(label_or_key) if value is None else label_or_key
             self.separator_device_combo.addItem(label, value)
+        if self.settings.separator_device:
+            dev_idx = self.separator_device_combo.findData(
+                self.settings.separator_device
+            )
+            if dev_idx < 0:
+                self.separator_device_combo.addItem(
+                    self.settings.separator_device, self.settings.separator_device
+                )
+                dev_idx = self.separator_device_combo.count() - 1
+            self.separator_device_combo.setCurrentIndex(dev_idx)
         sep_row.addWidget(self.separator_device_combo)
 
         self.warm_separator_button = QPushButton(tr("engine.warm_separator"))
@@ -181,7 +195,9 @@ class EngineDialog(QDialog):
         for name, backend in ALIGNER_BACKENDS.items():
             self.aligner_backend_combo.addItem(name)
             self.aligner_backend_combo.setItemData(
-                self.aligner_backend_combo.count() - 1, backend.description, 3
+                self.aligner_backend_combo.count() - 1,
+                backend.description,
+                Qt.ItemDataRole.ToolTipRole,
             )
         self.aligner_backend_combo.setCurrentText(self.settings.aligner_backend)
         align_row.addWidget(self.aligner_backend_combo)
@@ -287,6 +303,7 @@ class EngineDialog(QDialog):
 
     def _begin_close(self) -> None:
         self._closing = True
+        self._busy = False
         task = self._active_task
         self._active_task = None
         if task is not None and task.isRunning():
@@ -404,13 +421,26 @@ class EngineDialog(QDialog):
         model = self.separator_model_edit.text().strip() or None
         raw_device = self.separator_device_combo.currentData()
         device = str(raw_device) if raw_device else None
-        self._warm("separator", backend, model, device=device)
+        self._warm(
+            "separator",
+            backend,
+            model,
+            device=device,
+            on_warmed=lambda: self.separator_warmed.emit(
+                backend, model or "", device or ""
+            ),
+        )
 
     def warm_aligner(self) -> None:
         backend = (
             self.aligner_backend_combo.currentText() or self.settings.aligner_backend
         )
-        self._warm("aligner", backend, None)
+        self._warm(
+            "aligner",
+            backend,
+            None,
+            on_warmed=lambda: self.aligner_warmed.emit(backend),
+        )
 
     def _warm(
         self,
@@ -419,6 +449,7 @@ class EngineDialog(QDialog):
         model: str | None,
         *,
         device: str | None = None,
+        on_warmed: Callable[[], None] | None = None,
     ) -> None:
         def _work(client: EngineClient) -> dict[str, Any]:
             return client.warm_instance(
@@ -431,6 +462,8 @@ class EngineDialog(QDialog):
             )
 
         def _on_success(_result: Any) -> None:
+            if on_warmed is not None:
+                on_warmed()
             self.refresh()
 
         def _on_error(error: str) -> None:

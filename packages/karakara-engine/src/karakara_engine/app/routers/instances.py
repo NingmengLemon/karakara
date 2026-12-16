@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Query, Response, status
-from karakara_core.backends import validate_separator_model
+from karakara_core.backends import resolve_timeout, validate_separator_model
 from karakara_core.compute import EndpointSpec, InstanceState, Pool, StopMode
 from karakara_core.compute.errors import ComputeError, NotManaged
 from karakara_core.errors import InvalidOptions
@@ -107,7 +107,7 @@ def _spec_from_request(
         model_dir=Path(request.model_dir) if request.model_dir else None,
         command=command,
         url=url,
-        request_timeout_s=(
+        request_timeout_s=resolve_timeout(
             settings.separator_timeout_s
             if request.capability == "separator"
             else settings.aligner_timeout_s

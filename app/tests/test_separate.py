@@ -10,12 +10,15 @@ from PySide6.QtWidgets import QApplication
 
 
 def test_separate_dialog_roundtrip(qapp: QApplication) -> None:
-    dialog = SeparateDialog(settings=SeparateSettings(backend="demucs", model="m.onnx"))
+    dialog = SeparateDialog(
+        settings=SeparateSettings(backend="demucs", model="m.onnx", device="cpu")
+    )
 
     values = dialog.settings()
 
     assert values.backend == "demucs"
     assert values.model == "m.onnx"
+    assert values.device == "cpu"
 
 
 def test_separate_worker_downloads_engine_stems(
@@ -54,7 +57,7 @@ def test_separate_worker_downloads_engine_stems(
     worker = separate_worker.SeparateWorker(
         tmp_path / "mix.wav",
         tmp_path / "stems",
-        SeparateSettings(backend="demucs", model="m.onnx"),
+        SeparateSettings(backend="demucs", model="m.onnx", device="cpu"),
     )
     results: list[object] = []
     failures: list[str] = []
@@ -69,4 +72,5 @@ def test_separate_worker_downloads_engine_stems(
     assert FakeEngineClient.options == {
         "separator_backend": "demucs",
         "separator_model": "m.onnx",
+        "separator_device": "cpu",
     }
