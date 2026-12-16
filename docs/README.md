@@ -43,6 +43,7 @@
 | [2026-12-14-timeline-selection.md](design/2026-12-14-timeline-selection.md) | 播放头拖动区域、空白框选、行块多选与批量命令 |
 | [2026-12-14-compute-resource-abstraction.md](design/2026-12-14-compute-resource-abstraction.md) | 计算资源的抽象与生命周期：能力/spec/实例/池、统一 HTTP 计算节点、engine 代管资源、CLI 临时池、取消与进程启停 |
 | [2026-12-15-engine-launcher.md](design/2026-12-15-engine-launcher.md) | Engine 启动器：单实例锁、端口发现与动态回退、启动握手、owned/attached 归属、Job Object 孤儿防护、单一路径日志与 UI 后台启动 |
+| [2026-12-16-audio-marks-and-word-mapping.md](design/2026-12-16-audio-marks-and-word-mapping.md) | 音频 Mark 选区切分与词块映射草案：非破坏性音频 mark、`V/C` 工具模式与手动/规则化自动映射 |
 | [2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md) | core/engine/app 拆分、CLI 作为 core 的 cli 附加能力、HTTP API、资源池与迁移阶段 |
 
 ## current/
