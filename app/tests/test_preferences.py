@@ -43,10 +43,54 @@ def test_preferences_clamp_invalid_values(tmp_path: Path) -> None:
 
 def test_preferences_dialog_returns_values(qapp: QApplication) -> None:
     dialog = PreferencesDialog(
-        preferences=Preferences(auto_page_anchor=0.4, nudge_step_ms=20.0)
+        preferences=Preferences(
+            auto_page_anchor=0.4,
+            nudge_step_ms=20.0,
+            engine_executable="C:/tools/karakara-engine.exe",
+            demucs_model_dir="D:/models/demucs",
+        )
     )
 
     values = dialog.preferences()
 
     assert values.auto_page_anchor == 0.4
     assert values.nudge_step_ms == 20.0
+    assert values.engine_executable == "C:/tools/karakara-engine.exe"
+    assert values.demucs_model_dir == "D:/models/demucs"
+
+
+def test_preferences_engine_paths_round_trip_and_launch_config(tmp_path: Path) -> None:
+    settings = QSettings(str(tmp_path / "prefs.ini"), QSettings.Format.IniFormat)
+    prefs = Preferences(
+        engine_executable="E:/My Tools/karakara-engine.exe",
+        demucs_executable="E:/My Tools/karakara-sep-demucs.exe",
+        audio_separator_executable="E:/My Tools/karakara-sep-audio-separator.exe",
+        aligner_executable="E:/My Tools/karakara-align-hfa.exe",
+        demucs_model_dir="E:/Models/demucs",
+        audio_separator_model_dir="E:/Models/audio-sep",
+        aligner_model_dir="E:/Models/HubertFA",
+    )
+
+    prefs.save(settings)
+    loaded = Preferences.load(settings)
+    assert loaded == prefs
+
+    command, env = loaded.engine_launch_config()
+    assert command == ["E:/My Tools/karakara-engine.exe"]
+    assert "karakara-sep-demucs.exe" in env["KARAKARA_SEPARATOR_CMD_DEMUCS"]
+    assert (
+        "karakara-sep-audio-separator.exe"
+        in env["KARAKARA_SEPARATOR_CMD_AUDIO_SEPARATOR"]
+    )
+    assert "karakara-align-hfa.exe" in env["KARAKARA_ALIGNER_CMD"]
+    assert "--port 0" in env["KARAKARA_ALIGNER_CMD"]
+    assert env["KARAKARA_DEMUCS_MODEL_DIR"] == "E:/Models/demucs"
+    assert env["KARAKARA_AUDIO_SEPARATOR_MODEL_DIR"] == "E:/Models/audio-sep"
+    assert env["KARAKARA_ALIGNER_MODEL_DIR"] == "E:/Models/HubertFA"
+    assert loaded.configured_model_dir("separator", "demucs") == Path(
+        "E:/Models/demucs"
+    )
+    assert loaded.configured_model_dir("separator", "audio-separator") == Path(
+        "E:/Models/audio-sep"
+    )
+    assert loaded.configured_model_dir("aligner", "hfa") == Path("E:/Models/HubertFA")

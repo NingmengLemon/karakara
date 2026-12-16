@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from karakara_core.backends import SEPARATOR_BACKENDS
+from collections.abc import Callable
+
+from karakara_core.backends import SEPARATOR_BACKENDS, scan_local_models
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
-    QLineEdit,
     QVBoxLayout,
     QWidget,
 )
@@ -17,17 +18,27 @@ from PySide6.QtWidgets import (
 from karakara_app.engine.settings import SeparateSettings
 from karakara_app.i18n import tr
 
+ModelsProvider = Callable[[str], tuple[list[str], str | None]]
+
+
+def _default_models_provider(backend: str) -> tuple[list[str], str | None]:
+    _, models, default_model = scan_local_models("separator", backend)
+    return models, default_model
+
 
 class SeparateDialog(QDialog):
     def __init__(
         self,
         parent: QWidget | None = None,
         settings: SeparateSettings | None = None,
+        *,
+        models_provider: ModelsProvider | None = None,
     ) -> None:
         super().__init__(parent)
         initial = settings or SeparateSettings()
+        self._models_provider = models_provider or _default_models_provider
         self.setWindowTitle(tr("separate.title"))
-        self.setMinimumWidth(380)
+        self.setMinimumWidth(420)
         layout = QVBoxLayout(self)
         form = QFormLayout()
 
@@ -42,9 +53,15 @@ class SeparateDialog(QDialog):
         self.backend.setCurrentText(initial.backend)
         form.addRow(tr("separate.backend"), self.backend)
 
-        self.model = QLineEdit(initial.model)
-        self.model.setPlaceholderText("UVR_Demucs_Model_1")
+        self.model = QComboBox()
+        self.model.setEditable(True)
+        self.model.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
         form.addRow(tr("separate.model"), self.model)
+
+        self._populate_models(self.backend.currentText(), initial_model=initial.model)
+        self.backend.currentTextChanged.connect(
+            lambda backend: self._populate_models(backend, initial_model=None)
+        )
 
         self.device = QComboBox()
         self.device.addItem(tr("engine.device_auto"), "")
@@ -65,10 +82,37 @@ class SeparateDialog(QDialog):
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
+    def _populate_models(self, backend: str, *, initial_model: str | None) -> None:
+        try:
+            models, default_model = self._models_provider(backend)
+        except Exception:  # noqa: BLE001 - 扫描异常不阻塞打开分离对话框
+            models, default_model = [], None
+        self.model.blockSignals(True)
+        try:
+            self.model.clear()
+            self.model.addItems(models)
+            line_edit = self.model.lineEdit()
+            if line_edit is not None:
+                line_edit.setPlaceholderText(default_model or tr("engine.model_hint"))
+            if initial_model:
+                idx = self.model.findText(initial_model)
+                if idx >= 0:
+                    self.model.setCurrentIndex(idx)
+                else:
+                    self.model.setCurrentIndex(-1)
+                    self.model.setEditText(initial_model)
+            elif default_model and default_model in models:
+                self.model.setCurrentText(default_model)
+            else:
+                self.model.setCurrentIndex(-1)
+                self.model.setEditText("")
+        finally:
+            self.model.blockSignals(False)
+
     def settings(self) -> SeparateSettings:
         raw_device = self.device.currentData()
         return SeparateSettings(
             backend=self.backend.currentText(),
-            model=self.model.text().strip(),
+            model=self.model.currentText().strip(),
             device=str(raw_device) if raw_device else "",
         )

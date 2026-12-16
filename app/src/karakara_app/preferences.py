@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import os
+import shlex
+import subprocess
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
 
 from PySide6.QtCore import QSettings
 
@@ -25,6 +30,48 @@ class Preferences:
     tap_back_key: str = "Backspace"
     tap_fill_key: str = "Ctrl+Return"
     tap_exit_key: str = "Escape"
+    engine_executable: str = ""
+    demucs_executable: str = ""
+    audio_separator_executable: str = ""
+    aligner_executable: str = ""
+    demucs_model_dir: str = ""
+    audio_separator_model_dir: str = ""
+    aligner_model_dir: str = ""
+
+    def engine_launch_config(self) -> tuple[list[str] | None, dict[str, str]]:
+        """把首选项里的自定义可执行路径和模型目录转成 EngineLauncher 参数。"""
+        command = [self.engine_executable] if self.engine_executable else None
+        env: dict[str, str] = {}
+        if self.demucs_executable:
+            env["KARAKARA_SEPARATOR_CMD_DEMUCS"] = _format_cmd(self.demucs_executable)
+        if self.audio_separator_executable:
+            env["KARAKARA_SEPARATOR_CMD_AUDIO_SEPARATOR"] = _format_cmd(
+                self.audio_separator_executable
+            )
+        if self.aligner_executable:
+            env["KARAKARA_ALIGNER_CMD"] = _format_cmd(
+                self.aligner_executable, ("--port", "0")
+            )
+        if self.demucs_model_dir:
+            env["KARAKARA_DEMUCS_MODEL_DIR"] = self.demucs_model_dir
+        if self.audio_separator_model_dir:
+            env["KARAKARA_AUDIO_SEPARATOR_MODEL_DIR"] = self.audio_separator_model_dir
+        if self.aligner_model_dir:
+            env["KARAKARA_ALIGNER_MODEL_DIR"] = self.aligner_model_dir
+        return command, env
+
+    def configured_model_dir(
+        self, capability: Literal["separator", "aligner"], backend: str
+    ) -> Path | None:
+        raw = ""
+        if capability == "separator":
+            if backend == "demucs":
+                raw = self.demucs_model_dir
+            elif backend == "audio-separator":
+                raw = self.audio_separator_model_dir
+        elif capability == "aligner":
+            raw = self.aligner_model_dir
+        return Path(raw) if raw else None
 
     @classmethod
     def load(cls, settings: QSettings) -> Preferences:
@@ -73,6 +120,19 @@ class Preferences:
             tap_back_key=_read_str(settings, "preferences/tap_back_key", "Backspace"),
             tap_fill_key=_read_str(settings, "preferences/tap_fill_key", "Ctrl+Return"),
             tap_exit_key=_read_str(settings, "preferences/tap_exit_key", "Escape"),
+            engine_executable=_read_str(settings, "preferences/engine_executable", ""),
+            demucs_executable=_read_str(settings, "preferences/demucs_executable", ""),
+            audio_separator_executable=_read_str(
+                settings, "preferences/audio_separator_executable", ""
+            ),
+            aligner_executable=_read_str(
+                settings, "preferences/aligner_executable", ""
+            ),
+            demucs_model_dir=_read_str(settings, "preferences/demucs_model_dir", ""),
+            audio_separator_model_dir=_read_str(
+                settings, "preferences/audio_separator_model_dir", ""
+            ),
+            aligner_model_dir=_read_str(settings, "preferences/aligner_model_dir", ""),
         )
 
     def save(self, settings: QSettings) -> None:
@@ -89,6 +149,26 @@ class Preferences:
         settings.setValue("preferences/tap_back_key", self.tap_back_key)
         settings.setValue("preferences/tap_fill_key", self.tap_fill_key)
         settings.setValue("preferences/tap_exit_key", self.tap_exit_key)
+        settings.setValue("preferences/engine_executable", self.engine_executable)
+        settings.setValue("preferences/demucs_executable", self.demucs_executable)
+        settings.setValue(
+            "preferences/audio_separator_executable",
+            self.audio_separator_executable,
+        )
+        settings.setValue("preferences/aligner_executable", self.aligner_executable)
+        settings.setValue("preferences/demucs_model_dir", self.demucs_model_dir)
+        settings.setValue(
+            "preferences/audio_separator_model_dir",
+            self.audio_separator_model_dir,
+        )
+        settings.setValue("preferences/aligner_model_dir", self.aligner_model_dir)
+
+
+def _format_cmd(executable: str, extra_args: tuple[str, ...] = ()) -> str:
+    argv = [executable, *extra_args]
+    if os.name == "nt":
+        return subprocess.list2cmdline(argv)
+    return shlex.join(argv)
 
 
 def _read_float(

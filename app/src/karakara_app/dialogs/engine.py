@@ -108,6 +108,7 @@ class EngineDialog(QDialog):
         self.settings = settings or AlignSettings()
         self.capabilities: set[str] = set()
         self.instances: list[dict[str, object]] = []
+        self._models_by_backend: dict[str, tuple[list[str], str | None]] = {}
         self.last_error: str | None = None
         self._active_task: _EngineRequestThread | None = None
         self._busy = False
@@ -160,12 +161,21 @@ class EngineDialog(QDialog):
                 Qt.ItemDataRole.ToolTipRole,
             )
         self.separator_backend_combo.setCurrentText(self.settings.separator_backend)
+        self.separator_backend_combo.currentTextChanged.connect(
+            self._on_separator_backend_changed
+        )
         sep_row.addWidget(self.separator_backend_combo)
 
         sep_row.addWidget(QLabel(tr("engine.column_model")))
-        self.separator_model_edit = QLineEdit(self.settings.separator_model, self)
-        self.separator_model_edit.setPlaceholderText(tr("engine.model_hint"))
-        sep_row.addWidget(self.separator_model_edit, 1)
+        self.separator_model_combo = QComboBox(self)
+        self.separator_model_combo.setEditable(True)
+        self.separator_model_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.separator_model_combo.setMinimumWidth(200)
+        line_edit = self.separator_model_combo.lineEdit()
+        if line_edit is not None:
+            line_edit.setPlaceholderText(tr("engine.model_hint"))
+        self.separator_model_combo.setCurrentText(self.settings.separator_model)
+        sep_row.addWidget(self.separator_model_combo, 1)
 
         sep_row.addWidget(QLabel(tr("engine.column_device")))
         self.separator_device_combo = QComboBox(self)
@@ -244,7 +254,7 @@ class EngineDialog(QDialog):
         self.refresh_button.setEnabled(enabled)
         for widget in (
             self.separator_backend_combo,
-            self.separator_model_edit,
+            self.separator_model_combo,
             self.separator_device_combo,
             self.aligner_backend_combo,
             self.warm_separator_button,
@@ -353,11 +363,30 @@ class EngineDialog(QDialog):
                 if "instances" in caps
                 else []
             )
+            models_by_backend: dict[str, tuple[list[str], str | None]] = {}
+            if "models" in caps:
+                for backend_name in SEPARATOR_BACKENDS:
+                    with suppress(Exception):
+                        model_payload = client.models("separator", backend_name)
+                        raw_models = model_payload.get("models")
+                        names = (
+                            [str(name) for name in raw_models]
+                            if isinstance(raw_models, list)
+                            else []
+                        )
+                        raw_default = model_payload.get("default_model")
+                        default_name = (
+                            str(raw_default)
+                            if isinstance(raw_default, str) and raw_default
+                            else None
+                        )
+                        models_by_backend[backend_name] = (names, default_name)
             return {
                 "health": health,
                 "manifest": manifest,
                 "capabilities": caps,
                 "instances": items,
+                "models_by_backend": models_by_backend,
             }
 
         def _on_success(payload: dict[str, Any]) -> None:
@@ -365,9 +394,11 @@ class EngineDialog(QDialog):
             manifest = payload["manifest"]
             self.capabilities = payload["capabilities"]
             self.instances = payload["instances"]
+            self._models_by_backend = payload["models_by_backend"]
             self.last_error = None
             self._apply_capabilities()
             self._populate()
+            self._populate_separator_models(preserve_current=True)
             pool = health.get("pool") if isinstance(health, dict) else None
             self._set_status(
                 tr(
@@ -383,11 +414,41 @@ class EngineDialog(QDialog):
             self.last_error = error
             self.capabilities = set()
             self.instances = []
+            self._models_by_backend = {}
             self._apply_capabilities()
             self.table.setRowCount(0)
             self._set_status(tr("engine.unavailable", error=self.last_error))
 
         self._start_task(_work, on_success=_on_success, on_error=_on_error)
+
+    def _on_separator_backend_changed(self, _backend: str) -> None:
+        self._populate_separator_models(preserve_current=False)
+
+    def _populate_separator_models(self, *, preserve_current: bool) -> None:
+        backend = self.separator_backend_combo.currentText()
+        models, default_model = self._models_by_backend.get(backend, ([], None))
+        current = self.separator_model_combo.currentText().strip()
+        self.separator_model_combo.blockSignals(True)
+        try:
+            self.separator_model_combo.clear()
+            self.separator_model_combo.addItems(models)
+            line_edit = self.separator_model_combo.lineEdit()
+            if line_edit is not None:
+                line_edit.setPlaceholderText(default_model or tr("engine.model_hint"))
+            if preserve_current and current:
+                idx = self.separator_model_combo.findText(current)
+                if idx >= 0:
+                    self.separator_model_combo.setCurrentIndex(idx)
+                else:
+                    self.separator_model_combo.setCurrentIndex(-1)
+                    self.separator_model_combo.setEditText(current)
+            elif default_model and default_model in models:
+                self.separator_model_combo.setCurrentText(default_model)
+            else:
+                self.separator_model_combo.setCurrentIndex(-1)
+                self.separator_model_combo.setEditText("")
+        finally:
+            self.separator_model_combo.blockSignals(False)
 
     def _populate(self) -> None:
         self.table.setRowCount(len(self.instances))
@@ -418,7 +479,7 @@ class EngineDialog(QDialog):
             self.separator_backend_combo.currentText()
             or self.settings.separator_backend
         )
-        model = self.separator_model_edit.text().strip() or None
+        model = self.separator_model_combo.currentText().strip() or None
         raw_device = self.separator_device_combo.currentData()
         device = str(raw_device) if raw_device else None
         self._warm(

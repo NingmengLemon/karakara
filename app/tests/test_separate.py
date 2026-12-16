@@ -11,7 +11,12 @@ from PySide6.QtWidgets import QApplication
 
 def test_separate_dialog_roundtrip(qapp: QApplication) -> None:
     dialog = SeparateDialog(
-        settings=SeparateSettings(backend="demucs", model="m.onnx", device="cpu")
+        settings=SeparateSettings(backend="demucs", model="m.onnx", device="cpu"),
+        models_provider=lambda backend: (
+            (["UVR_Demucs_Model_1", "htdemucs"], "UVR_Demucs_Model_1")
+            if backend == "demucs"
+            else (["UVR_MDXNET_KARA_2.onnx"], "UVR_MDXNET_KARA_2.onnx")
+        ),
     )
 
     values = dialog.settings()
@@ -19,6 +24,14 @@ def test_separate_dialog_roundtrip(qapp: QApplication) -> None:
     assert values.backend == "demucs"
     assert values.model == "m.onnx"
     assert values.device == "cpu"
+
+    dialog.backend.setCurrentText("audio-separator")
+    switched = dialog.settings()
+    assert switched.backend == "audio-separator"
+    assert switched.model == "UVR_MDXNET_KARA_2.onnx"
+    assert [dialog.model.itemText(i) for i in range(dialog.model.count())] == [
+        "UVR_MDXNET_KARA_2.onnx"
+    ]
 
 
 def test_separate_worker_downloads_engine_stems(

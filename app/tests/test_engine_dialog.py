@@ -12,7 +12,11 @@ from PySide6.QtWidgets import QApplication
 class _FakeDialogClient:
     calls: ClassVar[list[tuple[str, tuple[Any, ...], dict[str, Any]]]] = []
     threads: ClassVar[list[QThread | None]] = []
-    capabilities: ClassVar[list[str]] = ["instances", "shutdown"]
+    capabilities: ClassVar[list[str]] = ["instances", "models", "shutdown"]
+    models_by_backend: ClassVar[dict[str, tuple[list[str], str | None]]] = {
+        "demucs": (["UVR_Demucs_Model_1", "htdemucs"], "UVR_Demucs_Model_1"),
+        "audio-separator": (["UVR_MDXNET_KARA_2.onnx"], "UVR_MDXNET_KARA_2.onnx"),
+    }
 
     def __init__(self, base_url: str) -> None:
         self.base_url = base_url
@@ -40,6 +44,17 @@ class _FakeDialogClient:
                 "managed": True,
             }
         ]
+
+    def models(self, capability: str, backend: str) -> dict[str, Any]:
+        names, default_model = self.models_by_backend.get(backend, ([], None))
+        return {
+            "capability": capability,
+            "backend": backend,
+            "model_dir": f"/models/{backend}",
+            "exists": bool(names),
+            "models": list(names),
+            "default_model": default_model,
+        }
 
     def warm_instance(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
         type(self).threads.append(QThread.currentThread())
@@ -122,7 +137,7 @@ def test_engine_dialog_forwards_selected_backend_model_device_and_aligner(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _FakeDialogClient.calls.clear()
-    _FakeDialogClient.capabilities = ["instances", "shutdown"]
+    _FakeDialogClient.capabilities = ["instances", "models", "shutdown"]
     monkeypatch.setattr(engine_dialog, "EngineClient", _FakeDialogClient)
     dialog = engine_dialog.EngineDialog(
         engine_url="http://engine.test",
@@ -130,6 +145,12 @@ def test_engine_dialog_forwards_selected_backend_model_device_and_aligner(
     )
     dialog.refresh()
     assert dialog.wait_for_idle()
+
+    assert [
+        dialog.separator_model_combo.itemText(i)
+        for i in range(dialog.separator_model_combo.count())
+    ] == ["UVR_Demucs_Model_1", "htdemucs"]
+    assert dialog.separator_model_combo.currentText() == "UVR_Demucs_Model_1"
 
     model_cell = dialog.table.item(0, 2)
     device_cell = dialog.table.item(0, 3)
@@ -142,7 +163,12 @@ def test_engine_dialog_forwards_selected_backend_model_device_and_aligner(
     dialog.aligner_warmed.connect(warmed_align.append)
 
     dialog.separator_backend_combo.setCurrentText("audio-separator")
-    dialog.separator_model_edit.setText("mel_band.ckpt")
+    assert [
+        dialog.separator_model_combo.itemText(i)
+        for i in range(dialog.separator_model_combo.count())
+    ] == ["UVR_MDXNET_KARA_2.onnx"]
+    assert dialog.separator_model_combo.currentText() == "UVR_MDXNET_KARA_2.onnx"
+    dialog.separator_model_combo.setEditText("mel_band.ckpt")
     cpu_idx = dialog.separator_device_combo.findData("cpu")
     assert cpu_idx >= 0
     dialog.separator_device_combo.setCurrentIndex(cpu_idx)

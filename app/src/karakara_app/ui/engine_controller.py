@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import shutil
 import threading
 from collections.abc import Callable
@@ -10,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import soundfile as sf
+from karakara_core.backends import scan_local_models
 from karakara_core.reports import ProgressEvent, RunReport
 from karakara_core.service import AlignResult
 from lemony_lrc_parser import Lyrics
@@ -43,6 +45,7 @@ from karakara_app.model import (
     SetLyricAudioBindingCommand,
     new_id,
 )
+from karakara_app.preferences import Preferences
 from karakara_app.workers.align import AlignFailure, AlignWorker
 from karakara_app.workers.separate import SeparateWorker
 
@@ -105,6 +108,16 @@ class _EngineLaunchThread(QThread):
 
 _ACTIVE_LAUNCH_THREADS: set[_EngineLaunchThread] = set()
 
+_SEPARATOR_MODEL_DIR_ENVS: dict[str, str] = {
+    "demucs": "KARAKARA_DEMUCS_MODEL_DIR",
+    "audio-separator": "KARAKARA_AUDIO_SEPARATOR_MODEL_DIR",
+}
+
+
+def _build_launcher(preferences: Preferences) -> EngineLauncher:
+    command, env = preferences.engine_launch_config()
+    return EngineLauncher(command=command, env=env)
+
 
 class EngineController(QObject):
     """管理 engine 会话、后台拉起、对齐与分离工作流。"""
@@ -114,7 +127,7 @@ class EngineController(QObject):
     def __init__(self, window: MainWindow) -> None:
         super().__init__(window)
         self._window = window
-        self.launcher = EngineLauncher()
+        self.launcher = _build_launcher(window.preferences)
         self.session: EngineSession | None = None
         self.status_key = "engine.status_not_started"
         self.last_align_settings = AlignSettings()
@@ -155,6 +168,23 @@ class EngineController(QObject):
 
     def retranslate_status(self) -> None:
         self.set_status_key(self.status_key)
+
+    def update_launch_config(self, preferences: Preferences) -> bool:
+        """按新首选项重建 launcher；若当前正运行本窗口受管 engine 则返回 True。"""
+        self.launcher = _build_launcher(preferences)
+        return self.session is not None and self.session.owned
+
+    def _separator_models_provider(self, backend: str) -> tuple[list[str], str | None]:
+        model_dir = self._window.preferences.configured_model_dir("separator", backend)
+        if model_dir is None:
+            env_name = _SEPARATOR_MODEL_DIR_ENVS.get(backend)
+            raw = os.environ.get(env_name, "").strip() if env_name else ""
+            if raw:
+                model_dir = Path(raw)
+        _, models, default_model = scan_local_models(
+            "separator", backend, model_dir=model_dir
+        )
+        return models, default_model
 
     def on_shutdown_from_dialog(self) -> None:
         session, self.session = self.session, None
@@ -664,7 +694,11 @@ class EngineController(QObject):
             return
         if win.project_path is None:
             return
-        dialog = SeparateDialog(win, self.last_separate_settings)
+        dialog = SeparateDialog(
+            win,
+            self.last_separate_settings,
+            models_provider=self._separator_models_provider,
+        )
         if not dialog.exec():
             return
         settings = replace(

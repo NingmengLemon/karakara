@@ -2,15 +2,22 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (
     QCheckBox,
     QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
+    QFileDialog,
     QFormLayout,
+    QHBoxLayout,
     QKeySequenceEdit,
+    QLineEdit,
     QMessageBox,
+    QPushButton,
+    QTabWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -28,8 +35,12 @@ class PreferencesDialog(QDialog):
         super().__init__(parent)
         current = preferences or Preferences()
         self.setWindowTitle(tr("dialog.preferences"))
-        self.setMinimumWidth(380)
+        self.setMinimumWidth(520)
         layout = QVBoxLayout(self)
+
+        tabs = QTabWidget(self)
+        editing_tab = QWidget(self)
+        editing_layout = QVBoxLayout(editing_tab)
         form = QFormLayout()
 
         self.auto_page = _spin(10.0, 90.0, 1.0, " %")
@@ -52,10 +63,6 @@ class PreferencesDialog(QDialog):
         self.word_lod.setValue(current.word_lod_ms_per_px)
         form.addRow(tr("preferences.word_lod"), self.word_lod)
 
-        layout.addLayout(form)
-        self.confirm_non_vocal = QCheckBox(tr("preferences.confirm_non_vocal"))
-        self.confirm_non_vocal.setChecked(current.confirm_non_vocal_alignment)
-        layout.addWidget(self.confirm_non_vocal)
         self.tap_key = QKeySequenceEdit(QKeySequence(current.tap_key))
         form.addRow(tr("preferences.tap_key"), self.tap_key)
         self.tap_back_key = QKeySequenceEdit(QKeySequence(current.tap_back_key))
@@ -64,12 +71,95 @@ class PreferencesDialog(QDialog):
         form.addRow(tr("preferences.tap_fill_key"), self.tap_fill_key)
         self.tap_exit_key = QKeySequenceEdit(QKeySequence(current.tap_exit_key))
         form.addRow(tr("preferences.tap_exit_key"), self.tap_exit_key)
+
+        editing_layout.addLayout(form)
+        self.confirm_non_vocal = QCheckBox(tr("preferences.confirm_non_vocal"))
+        self.confirm_non_vocal.setChecked(current.confirm_non_vocal_alignment)
+        editing_layout.addWidget(self.confirm_non_vocal)
+        editing_layout.addStretch(1)
+        tabs.addTab(editing_tab, tr("preferences.tab_editing"))
+
+        paths_tab = QWidget(self)
+        paths_form = QFormLayout(paths_tab)
+        self.engine_executable = self._add_path_row(
+            paths_form,
+            tr("preferences.engine_executable"),
+            current.engine_executable,
+            directory=False,
+        )
+        self.demucs_executable = self._add_path_row(
+            paths_form,
+            tr("preferences.demucs_executable"),
+            current.demucs_executable,
+            directory=False,
+        )
+        self.audio_separator_executable = self._add_path_row(
+            paths_form,
+            tr("preferences.audio_separator_executable"),
+            current.audio_separator_executable,
+            directory=False,
+        )
+        self.aligner_executable = self._add_path_row(
+            paths_form,
+            tr("preferences.aligner_executable"),
+            current.aligner_executable,
+            directory=False,
+        )
+        self.demucs_model_dir = self._add_path_row(
+            paths_form,
+            tr("preferences.demucs_model_dir"),
+            current.demucs_model_dir,
+            directory=True,
+        )
+        self.audio_separator_model_dir = self._add_path_row(
+            paths_form,
+            tr("preferences.audio_separator_model_dir"),
+            current.audio_separator_model_dir,
+            directory=True,
+        )
+        self.aligner_model_dir = self._add_path_row(
+            paths_form,
+            tr("preferences.aligner_model_dir"),
+            current.aligner_model_dir,
+            directory=True,
+        )
+        tabs.addTab(paths_tab, tr("preferences.tab_engine_models"))
+        layout.addWidget(tabs)
+
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
+
+    def _add_path_row(
+        self,
+        form: QFormLayout,
+        label: str,
+        value: str,
+        *,
+        directory: bool,
+    ) -> QLineEdit:
+        row = QHBoxLayout()
+        edit = QLineEdit(value, self)
+        edit.setPlaceholderText(tr("preferences.path_default_hint"))
+        browse = QPushButton(tr("preferences.browse"), self)
+
+        def _pick() -> None:
+            start = edit.text().strip() or str(Path.cwd())
+            if directory:
+                chosen = QFileDialog.getExistingDirectory(self, label, start)
+            else:
+                chosen, _ = QFileDialog.getOpenFileName(self, label, start)
+            if chosen:
+                edit.setText(chosen)
+
+        browse.clicked.connect(_pick)
+        row.addWidget(edit, 1)
+        row.addWidget(browse)
+        form.addRow(label, row)
+        return edit
 
     def accept(self) -> None:
         sequences = [
@@ -121,6 +211,13 @@ class PreferencesDialog(QDialog):
             tap_exit_key=self.tap_exit_key.keySequence().toString(
                 QKeySequence.SequenceFormat.PortableText
             ),
+            engine_executable=self.engine_executable.text().strip(),
+            demucs_executable=self.demucs_executable.text().strip(),
+            audio_separator_executable=self.audio_separator_executable.text().strip(),
+            aligner_executable=self.aligner_executable.text().strip(),
+            demucs_model_dir=self.demucs_model_dir.text().strip(),
+            audio_separator_model_dir=self.audio_separator_model_dir.text().strip(),
+            aligner_model_dir=self.aligner_model_dir.text().strip(),
         )
 
 

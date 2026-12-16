@@ -208,6 +208,15 @@ class EngineClient:
             )
         )
 
+    def models(self, capability: str, backend: str) -> dict[str, Any]:
+        return self._json(
+            self.session.get(
+                self._url("/v1/models"),
+                params={"capability": capability, "backend": backend},
+                timeout=10.0,
+            )
+        )
+
     def warm_instance(
         self,
         capability: str,

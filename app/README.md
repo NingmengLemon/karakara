@@ -38,10 +38,13 @@ LRC、SRT 和 WebVTT，纯文本进入 TextDraft；LRC 导出走与 CLI 相同�
   没有任何 anchor 时可以整首草稿对齐，全部行有 anchor 后手动填入当前歌词轨或新建歌词轨。
   纯文本 `.txt` 导入和“粘贴歌词”现在进入 TextDraft，不再生成一秒占位行。
 - `Engine -> Engine Instances...` 探测 engine 的 manifest/health，查看受管与外部实例（含后端/模型/设备/状态），
-  按所选后端/模型/设备启动或预热本机分离/对齐 worker，优雅或强制停止所选实例，以及请求 engine 优雅退出；
+  从 `/v1/models` 自动填充所选后端的可用模型下拉列表（支持手工输入覆盖），按所选后端/模型/设备启动或预热本机分离/对齐 worker，
+  优雅或强制停止所选实例，以及请求 engine 优雅退出；
   manifest 缺少 `instances` / `shutdown` 特性位时对应操作保持禁用。纯手动编辑路径不依赖 engine。
-- `Edit -> Preferences...`（`Ctrl+,`）可调自动翻页锚点、检查器微调步长、右侧编辑余量、
-  最大缩放视窗、词块显示阈值、对齐非已知人声轨前的确认和粗打快捷键；参数存进 `QSettings`，应用后立即生效。
+- `Edit -> Preferences...`（`Ctrl+,`）分两个标签页：编辑与快捷键（自动翻页锚点、检查器微调步长、右侧编辑余量、
+  最大缩放视窗、词块显示阈值、对齐非已知人声轨前的确认和粗打快捷键）以及引擎与模型（自定义 engine、Demucs、
+  audio-separator、HubertFA 对齐节点可执行路径与各自模型搜索目录，拉起 owned 本地引擎时经环境变量透传）；
+  参数存进 `QSettings`，路径变更时可按需停止当前受管引擎使新配置在下次启动生效。
 - `--lang en|zh`、`KARAKARA_APP_LANG` 或菜单里的 `Language` 选择界面语言；切换立即
   重译菜单、工具栏和检查器，字符串资源在 `app/src/karakara_app/locales/*.json`，缺翻译时回退英文。
 - 手动行级打轴：拖行边界，`T` 设起点、`Shift+T` 设终点，检查器里 ±10ms 微调；无歌词
@@ -51,8 +54,8 @@ LRC、SRT 和 WebVTT，纯文本进入 TextDraft；LRC 导出走与 CLI 相同�
 - 逐词编辑：选词后 `Split Word`、`Merge Word`、`Delete Word`、`F2` 改词文本；词边界可拖，
   `T`/`Shift+T` 把词起点/终点设到播放头，`±10ms` 平移。
 - 锁定行/词。
-- `Track -> Separate Audio...` 通过 engine 的 `/v1/separate` job 显式分离根音频轨，
-  生成 group 和多条 stem 参考轨；分离产物写到工程目录的 `stems/<源轨 id>/`。子音轨不能
+- `Track -> Separate Audio...` 通过 engine 的 `/v1/separate` job 显式分离根音频轨（模型输入框按所选后端自动下拉列出本地可用模型，
+  并支持手动输入），生成 group 和多条 stem 参考轨；分离产物写到工程目录的 `stems/<源轨 id>/`。子音轨不能
   再次分离，`Ungroup Audio` 会把 group 拆掉、子轨提升为根轨。Align 使用歌词轨绑定的叶子
   音频轨作为 vocals，不再隐式分离。
 - `Timing -> Align All...` 和 `Align Selected...`：对当前活动歌词轨使用它绑定的叶子音频轨，

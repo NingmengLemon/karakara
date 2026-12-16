@@ -458,12 +458,31 @@ class MainWindow(QMainWindow):
             self._apply_preferences(dialog.preferences())
 
     def _apply_preferences(self, preferences: Preferences) -> None:
+        old_launch = self.preferences.engine_launch_config()
         self.preferences = preferences
         preferences.save(self._settings)
         self.timeline.set_preferences(preferences)
         if self._tap_workspace is not None:
             self._tap_workspace.refresh_shortcuts()
         self._update_nudge_labels()
+        if old_launch != preferences.engine_launch_config():
+            owned_running = self.engine.update_launch_config(preferences)
+            if owned_running:
+                if self.engine.is_align_running or self.engine.is_separate_running:
+                    self.statusBar().showMessage(tr("status.engine_paths_next_restart"))
+                    return
+                answer = QMessageBox.question(
+                    self,
+                    tr("preferences.engine_paths_changed_title"),
+                    tr("preferences.engine_paths_changed_prompt"),
+                    QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                )
+                if answer == QMessageBox.StandardButton.Yes:
+                    self.engine.shutdown()
+                    self.statusBar().showMessage(
+                        tr("status.engine_restarted_for_paths")
+                    )
+                    return
         self.statusBar().showMessage(tr("status.preferences_saved"))
 
     def retranslate_ui(self) -> None:
