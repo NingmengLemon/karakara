@@ -395,5 +395,7 @@
   "inspector.context_line": "行",
   "inspector.context_multi": "多选行",
   "inspector.context_audio_track": "音频轨",
-  "inspector.context_lyric_track": "歌词轨"
+  "inspector.context_lyric_track": "歌词轨",
+  "ui.locked_tag": "[已锁定]",
+  "ui.line_count": "{count} 行"
 }

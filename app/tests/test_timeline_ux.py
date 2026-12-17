@@ -1,15 +1,17 @@
 from __future__ import annotations
 
-from karakara_app.i18n import tr
+from karakara_app.i18n import set_language, tr
 from karakara_app.model import (
     AudioTrack,
     History,
     LyricLine,
     LyricTrack,
     Project,
+    ReplaceLinesCommand,
     Word,
 )
 from karakara_app.preferences import Preferences
+from karakara_app.ui.inspector import InspectorPanel
 from karakara_app.ui.main_window import MainWindow
 from karakara_app.ui.timeline import (
     HEADER_W,
@@ -424,15 +426,22 @@ def test_context_menu_event_absorbed_and_gesture_conflicts_guarded(
         )
         assert tl.view_start_ms > 0.0
 
-        # 4) 标尺上触发 QContextMenuEvent：必须消费事件且不弹菜单
-        ruler_pos = QPoint(int(HEADER_W + 50.0), int(RULER_H / 2))
-        ruler_ctx = QContextMenuEvent(
-            QContextMenuEvent.Reason.Mouse, ruler_pos, ruler_pos
-        )
-        ruler_ctx.ignore()
-        QApplication.sendEvent(tl, ruler_ctx)
-        assert ruler_ctx.isAccepted()
+        # 4) 标尺上与越界坐标触发 QContextMenuEvent：必须消费事件、不弹菜单、不误改活动轨
+        active_before = tl.active_track
+        for bad_pos in (
+            QPoint(int(HEADER_W + 50.0), int(RULER_H / 2)),
+            QPoint(-30, int(lyric_y)),
+            QPoint(int(tl._content_right()) + 2, int(lyric_y)),
+            QPoint(int(HEADER_W + 50.0), tl.height() + 20),
+        ):
+            bad_ctx = QContextMenuEvent(
+                QContextMenuEvent.Reason.Mouse, bad_pos, bad_pos
+            )
+            bad_ctx.ignore()
+            QApplication.sendEvent(tl, bad_ctx)
+            assert bad_ctx.isAccepted()
         assert requests == []
+        assert tl.active_track == active_before
 
         # 5) 左键拖拽进行中收到 QContextMenuEvent，消费事件且不弹菜单
         tl.view_start_ms = 0.0
@@ -654,7 +663,7 @@ def test_context_aware_inspector_modes_and_actions(qapp: QApplication) -> None:
         insp.btn_lyric_solo.click()
         assert win.project.lyric_tracks[0].solo is True
 
-        # 选中单行（无词）-> line 模式；btn_split_line_words 启用且可拆词
+        # 选中单行（无词）-> line 模式；btn_split_line_words 启用且 tooltip 指向行操作
         tl.select_line("l2")
         assert insp.mode == "line"
         assert not insp.block_section.isHidden()
@@ -663,20 +672,36 @@ def test_context_aware_inspector_modes_and_actions(qapp: QApplication) -> None:
         assert insp.btn_split_line_words.isEnabled()
         assert insp.btn_back_to_line.isHidden()
         assert insp.btn_clear_selection.isHidden()
+        assert insp.btn_split.toolTip() == tr("action.split_line")
 
-        # 单行模式下点击 Merge 与下一行合并
+        # 单行模式下点击 Merge 与下一行合并，点击 Delete 删除单行
         expected_after_merge = 2
         insp.btn_merge.click()
         assert len(win.project.lyric_tracks[0].lines) == expected_after_merge
         win.undo()
         assert len(win.project.lyric_tracks[0].lines) == expected_after_merge + 1
+        tl.select_line("l2")
+        insp.btn_delete.click()
+        assert [line.id for line in win.project.lyric_tracks[0].lines] == ["l1", "l3"]
+        win.undo()
 
-        # 选中词 -> word 模式；显示返回选中行按钮，隐藏拆词按钮
+        # 选中词 -> word 模式；显示返回选中行按钮，隐藏拆词按钮，tooltip 指向词操作
         tl.select_word("l1", "w1")
         assert insp.mode == "word"
         assert not insp.btn_back_to_line.isHidden()
         assert insp.btn_split_line_words.isHidden()
         assert insp.btn_split.isEnabled()
+        assert insp.btn_split.toolTip() == tr("action.split_word")
+
+        # 锁定词本身时，时间与结构按钮均禁用，且父行对齐按钮也禁用
+        insp.btn_lock.click()
+        assert win.project.lyric_tracks[0].lines[0].words[0].locked is True
+        assert not insp.btn_start.isEnabled()
+        assert not insp.btn_split.isEnabled()
+        assert not insp.btn_align_selected.isEnabled()
+        assert tr("ui.locked_tag") in insp.inspector_time.text()
+        insp.btn_lock.click()
+        assert win.project.lyric_tracks[0].lines[0].words[0].locked is False
 
         # 父行锁定但词未锁定时，结构类词操作按钮禁用，避免点击后被拒
         win.project.lyric_tracks[0].lines[0].locked = True
@@ -689,6 +714,12 @@ def test_context_aware_inspector_modes_and_actions(qapp: QApplication) -> None:
         win.project.lyric_tracks[0].lines[0].locked = False
         win._update_inspector()
 
+        # 词模式下删除词并撤销
+        insp.btn_delete.click()
+        assert [w.id for w in win.project.lyric_tracks[0].lines[0].words] == ["w2"]
+        win.undo()
+        tl.select_word("l1", "w1")
+
         # 点击返回选中行按钮 -> 回到 line 模式且保留父行选中
         insp.btn_back_to_line.click()
         assert insp.mode == "line"
@@ -697,12 +728,16 @@ def test_context_aware_inspector_modes_and_actions(qapp: QApplication) -> None:
         # l1 已有词，btn_split_line_words 保持禁用
         assert not insp.btn_split_line_words.isEnabled()
 
-        # 多选行 -> multi 模式；支持批量删除与清空选择
+        # 多选行 -> multi 模式；全锁定时禁用删除，解锁后支持批量删除与清空选择
         tl.select_lines([("t1", "l1"), ("t1", "l2")], primary_line_id="l1")
         assert insp.mode == "multi"
         assert not insp.btn_clear_selection.isHidden()
         assert insp.btn_delete.isEnabled()
         assert not insp.btn_split.isEnabled()
+        insp.btn_lock.click()
+        assert not insp.btn_delete.isEnabled()
+        insp.btn_lock.click()
+        assert insp.btn_delete.isEnabled()
         insp.btn_delete.click()
         assert [line.id for line in win.project.lyric_tracks[0].lines] == ["l3"]
         win.undo()
@@ -710,6 +745,18 @@ def test_context_aware_inspector_modes_and_actions(qapp: QApplication) -> None:
         insp.btn_clear_selection.click()
         assert not tl.selected_keys
         assert insp.mode == "lyric_track"
+
+        # 歌词轨检查器支持新增/排序/删除歌词轨，且歌手名会出现在副标题
+        win.project.lyric_tracks[0].singer = "Alice"
+        win._update_inspector()
+        assert insp.inspector_time.text() == (f"Alice · {tr('ui.line_count', count=3)}")
+        insp.btn_add_lyric_track.click()
+        expected_lyric_tracks = 2
+        assert len(win.project.lyric_tracks) == expected_lyric_tracks
+        insp.btn_move_track_up.click()
+        assert win.project.lyric_tracks[0].id != "t1"
+        insp.btn_remove_track.click()
+        assert len(win.project.lyric_tracks) == 1
 
         # 切换活动轨为根音频轨 / 音频分组 / 音频子轨
         tl.select_track("audio", 0)
@@ -722,12 +769,14 @@ def test_context_aware_inspector_modes_and_actions(qapp: QApplication) -> None:
         insp.btn_audio_toggle_enabled.click()
         assert win.project.audio_tracks[0].enabled is False
         assert not insp.btn_audio_toggle_enabled.isChecked()
+        insp.btn_audio_solo.click()
+        assert win.project.audio_tracks[0].enabled is True
 
         tl.select_track("audio", 1)  # g1 group
         assert insp.mode == "audio_track"
         assert insp.btn_separate_audio.isHidden()
         assert not insp.btn_ungroup_audio.isHidden()
-        assert "1" in insp.inspector_time.text()
+        assert insp.inspector_time.text() == tr("ui.audio_group", count=1)
 
         tl.select_track("audio", 2)  # c1 child stem
         assert insp.mode == "audio_track"
@@ -735,17 +784,98 @@ def test_context_aware_inspector_modes_and_actions(qapp: QApplication) -> None:
         assert insp.btn_ungroup_audio.isHidden()
         assert insp.track_move_row_widget.isHidden()
 
+        # 未知 stem_type 回退到原字符串，不泄露原始 key
+        custom_stem = AudioTrack(
+            id="c_custom", name="Piano", stem_type="piano", parent_id="g1"
+        )
+        insp.update_selection(None, None, active_track=custom_stem)
+        assert insp.inspector_time.text() == f"piano · {tr('ui.audio')}"
+
         # 切换语言立即重译上下文标签与按钮
         win.set_ui_language("zh")
         assert insp.inspector_context.text() == tr("inspector.context_audio_track")
         assert insp.btn_track_properties.text() == tr("action.track_properties")
 
-        # 空上下文（无选中、无活动轨）-> empty 模式
-        insp.update_selection(None, None)
-        assert insp.mode == "empty"
-        assert insp.inspector_context.isHidden()
+        # 独立 InspectorPanel：构造即满足 empty 不变量，且单独 retranslate_ui 同步重译
+        standalone = InspectorPanel(10.0)
+        assert standalone.mode == "empty"
+        assert standalone.track_section.isHidden()
+        assert standalone.line_extra_section.isHidden()
+        assert not standalone.btn_split.isEnabled()
+        assert standalone.inspector_line.text() == tr("ui.no_line_selected")
+        set_language("en")
+        standalone.retranslate_ui()
+        assert standalone.inspector_line.text() == tr("ui.no_line_selected")
+        standalone.update_selection(None, None, active_track=custom_stem)
+        set_language("zh")
+        standalone.retranslate_ui()
+        assert standalone.inspector_context.text() == tr(
+            "inspector.context_audio_track"
+        )
     finally:
         win.set_ui_language("en")
+        win.history.mark_saved()
+        win.close()
+
+
+def test_stale_line_cache_after_undo_keeps_inspector_word_and_parent_line_working(
+    qapp: QApplication,
+) -> None:
+    del qapp
+    project = Project.empty("stale-cache")
+    track = LyricTrack(
+        id="t1",
+        name="Main",
+        lines=[
+            LyricLine(
+                id="l1",
+                text="hello world",
+                start_ms=1000.0,
+                end_ms=3000.0,
+                words=[
+                    Word(id="w1", text="hello", start_ms=1000.0, end_ms=2000.0),
+                    Word(id="w2", text="world", start_ms=2000.0, end_ms=3000.0),
+                ],
+            )
+        ],
+    )
+    project.lyric_tracks = [track]
+    win = MainWindow(project=project)
+    try:
+        tl = win.timeline
+        insp = win.inspector
+        new_line = LyricLine(id="l2", text="second", start_ms=4000.0, end_ms=6000.0)
+        cmd = ReplaceLinesCommand(
+            "t1", list(track.lines), [*track.lines, new_line], "command.add_line"
+        )
+        assert win.history.execute(cmd, win.project)
+        tl.refresh()
+        win._project_edited()
+
+        # 多选且主选为即将被 undo 删掉的 l2
+        tl.select_lines([("t1", "l1"), ("t1", "l2")], primary_line_id="l2")
+        assert tl.selected_line_id == "l2"
+
+        # undo 删掉 l2 后，timeline.refresh() 把主选提升为 l1
+        win.undo()
+        assert tl.selected_line_id == "l1"
+        assert insp.mode == "line"
+        assert insp.word_list.count() > 0
+
+        # 点击检查器词列表里的 w1 不应因陈旧 _current_line_id 清空选择
+        item = insp.word_list.item(0)
+        assert item is not None
+        insp._on_item_clicked(item)
+        assert tl.selected_line_id == "l1"
+        assert tl.selected_word_id == "w1"
+        assert insp.mode == "word"
+
+        # 点击返回选中行也正常切回 l1
+        insp.btn_back_to_line.click()
+        assert tl.selected_line_id == "l1"
+        assert tl.selected_word_id is None
+        assert insp.mode == "line"
+    finally:
         win.history.mark_saved()
         win.close()
 

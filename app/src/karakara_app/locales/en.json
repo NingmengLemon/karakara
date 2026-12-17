@@ -390,10 +390,12 @@
   "status.snap_enabled": "Snap: ON",
   "status.snap_disabled": "Snap: OFF",
   "status.snap_option_toggled": "{name}: {state}",
-  "inspector.select_line": "Select Line",
+  "inspector.select_line": "Back to Line",
   "inspector.context_word": "Word",
   "inspector.context_line": "Line",
   "inspector.context_multi": "Multiple Lines",
   "inspector.context_audio_track": "Audio Track",
-  "inspector.context_lyric_track": "Lyric Track"
+  "inspector.context_lyric_track": "Lyric Track",
+  "ui.locked_tag": "[locked]",
+  "ui.line_count": "{count} lines"
 }

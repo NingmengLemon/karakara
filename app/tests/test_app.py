@@ -281,7 +281,6 @@ def test_inspector_split_dispatches_to_line_or_word(
     try:
         window.set_ui_language("en")
         window.timeline.select_line(line.id)
-        window._update_inspector()
 
         assert window.inspector.mode == "line"
         assert window.inspector.btn_split.isEnabled()
@@ -289,6 +288,15 @@ def test_inspector_split_dispatches_to_line_or_word(
         assert window.statusBar().currentMessage() == (
             "Place the playhead inside the selected line."
         )
+
+        # 播放头位于行内时，点击同一个 Split 按钮直接拆分成两行并可撤销
+        expected_split_lines = 2
+        window.timeline.set_playhead(3_000.0)
+        window.inspector.btn_split.click()
+        assert len(project.lyric_tracks[0].lines) == expected_split_lines
+        window.undo()
+        assert len(project.lyric_tracks[0].lines) == 1
+        window.timeline.select_line(project.lyric_tracks[0].lines[0].id)
 
         # 拆成词并选中词后，同一个 Split 按钮会派发到词级拆分
         window.inspector.btn_split_line_words.click()

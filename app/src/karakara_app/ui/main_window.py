@@ -469,24 +469,28 @@ class MainWindow(QMainWindow):
         self.inspector.clear_selection_requested.connect(self.timeline.clear_selection)
         self.inspector.select_parent_line_requested.connect(self._select_parent_line)
         self.inspector.word_selected.connect(self._word_clicked)
-        self.inspector.track_properties_requested.connect(
-            lambda: self.edit_track_properties()
-        )
+        self.inspector.track_properties_requested.connect(self.edit_track_properties)
         self.inspector.separate_audio_requested.connect(self.open_separate_audio)
         self.inspector.ungroup_audio_requested.connect(self.ungroup_active_audio)
         self.inspector.toggle_audio_enabled_requested.connect(
-            self._toggle_active_audio_enabled
+            lambda: self._invoke_active_track(
+                "audio", self.timeline.toggle_audio_enabled
+            )
         )
-        self.inspector.solo_audio_requested.connect(self._solo_active_audio)
+        self.inspector.solo_audio_requested.connect(
+            lambda: self._invoke_active_track("audio", self.timeline.solo_audio_track)
+        )
         self.inspector.text_draft_requested.connect(self.open_text_draft)
-        self.inspector.align_all_requested.connect(lambda: self.open_align_dialog())
+        self.inspector.align_all_requested.connect(self.open_align_dialog)
         self.inspector.add_line_requested.connect(self.add_line)
         self.inspector.paste_lyrics_requested.connect(self.paste_lyrics)
         self.inspector.toggle_lyric_hidden_requested.connect(
-            self._toggle_active_lyric_hidden
+            lambda: self._invoke_active_track(
+                "lyric", self.timeline.toggle_lyric_hidden
+            )
         )
         self.inspector.toggle_lyric_solo_requested.connect(
-            self._toggle_active_lyric_solo
+            lambda: self._invoke_active_track("lyric", self.timeline.toggle_lyric_solo)
         )
         self.inspector.add_lyric_track_requested.connect(self.add_lyric_track)
         self.inspector.move_track_requested.connect(self.move_active_track)
@@ -901,6 +905,8 @@ class MainWindow(QMainWindow):
         return None, 0
 
     def _update_inspector(self) -> None:
+        self._current_line_id = self.timeline.selected_line_id
+        self._current_word_id = self.timeline.selected_word_id
         selected = self.timeline.selected_lines()
         selected_count = len(selected)
         locked_count = sum(1 for _track, item in selected if item.locked)
@@ -930,33 +936,22 @@ class MainWindow(QMainWindow):
             action.setEnabled(single_only)
 
     def _select_parent_line(self) -> None:
-        if self._current_line_id is not None:
-            self.timeline.select_line(self._current_line_id)
+        line_id = self.timeline.selected_line_id
+        if line_id is not None:
+            self.timeline.select_line(line_id)
 
-    def _toggle_active_audio_enabled(self) -> None:
+    def _invoke_active_track(
+        self, kind: TrackKind, action: Callable[[int], None]
+    ) -> None:
         active = self.timeline.active_track
-        if active is not None and active[0] == "audio":
-            self.timeline.toggle_audio_enabled(active[1])
-
-    def _solo_active_audio(self) -> None:
-        active = self.timeline.active_track
-        if active is not None and active[0] == "audio":
-            self.timeline.solo_audio_track(active[1])
-
-    def _toggle_active_lyric_hidden(self) -> None:
-        active = self.timeline.active_track
-        if active is not None and active[0] == "lyric":
-            self.timeline.toggle_lyric_hidden(active[1])
-
-    def _toggle_active_lyric_solo(self) -> None:
-        active = self.timeline.active_track
-        if active is not None and active[0] == "lyric":
-            self.timeline.toggle_lyric_solo(active[1])
+        if active is not None and active[0] == kind:
+            action(active[1])
 
     def _word_clicked(self, word_id: str) -> None:
-        if self._current_line_id is None:
+        line_id = self.timeline.selected_line_id
+        if line_id is None:
             return
-        self.timeline.select_word(self._current_line_id, word_id)
+        self.timeline.select_word(line_id, word_id)
 
     def _sync_audio_mix(self) -> None:
         self.project_io.sync_audio_mix()

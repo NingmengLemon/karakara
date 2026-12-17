@@ -68,6 +68,10 @@ from karakara_app.theme import (
     TEXT,
     default_track_color,
 )
+from karakara_app.ui.inspector import (
+    format_audio_track_subtitle,
+    format_lyric_track_subtitle,
+)
 from karakara_app.ui.snapping import (
     SnapConfig,
     SnapTarget,
@@ -678,9 +682,9 @@ class TimelineWidget(QWidget):
             header = self._track_header_hit(x, y)
             if header is not None:
                 action, track = header
+                self.select_track(track.kind, track.index)
                 if action == "select" and self.selected_keys:
                     self.clear_selection()
-                self.select_track(track.kind, track.index)
                 if action in ("enabled", "solo"):
                     if track.kind == "audio":
                         if action == "solo":
@@ -1241,7 +1245,7 @@ class TimelineWidget(QWidget):
         )
 
     def _emit_context_menu_at(self, x: float, y: float, global_pos: QPoint) -> None:
-        if y <= RULER_H or x > self._content_right():
+        if x < 0.0 or x >= self._content_right() or y <= RULER_H or y >= self.height():
             return
         if x < HEADER_W:
             header = self._track_header_hit(x, y)
@@ -1791,6 +1795,8 @@ class TimelineWidget(QWidget):
         }
 
     def _track_header_hit(self, x: float, y: float) -> tuple[str, TrackView] | None:
+        if not (0.0 <= x < HEADER_W):
+            return None
         track = self._track_at(y)
         if track is None:
             return None
@@ -1875,19 +1881,15 @@ class TimelineWidget(QWidget):
         painter.setPen(QPen(QColor(MUTED), 1))
         painter.setFont(QFont("Segoe UI", 8))
         if isinstance(track.data, AudioTrack):
-            if track.data.is_group:
-                count = len(self.project.audio_children(track.data.id))
-                subtitle = tr("ui.audio_group", count=count)
-            elif track.data.stem_type:
-                subtitle = f"{tr(f'stem.{track.data.stem_type}')} · {tr('ui.audio')}"
-            else:
-                subtitle = tr("ui.audio")
+            count = (
+                len(self.project.audio_children(track.data.id))
+                if track.data.is_group
+                else 0
+            )
+            subtitle = format_audio_track_subtitle(track.data, count)
         else:
             lyric_track = self.project.lyric_tracks[track.index]
-            count = f"{len(lyric_track.lines)} {tr('lines')}"
-            subtitle = (
-                f"{lyric_track.singer} · {count}" if lyric_track.singer else count
-            )
+            subtitle = format_lyric_track_subtitle(lyric_track)
         painter.drawText(
             QRectF(14 + indent, track.y + 30, HEADER_W - 24 - indent, 18), subtitle
         )

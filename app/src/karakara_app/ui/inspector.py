@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from PySide6.QtCore import QSignalBlocker, Qt, Signal
+from PySide6.QtCore import QSignalBlocker, Qt, Signal, SignalInstance
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -21,12 +21,42 @@ from karakara_app.theme import MUTED
 
 InspectorMode = Literal["word", "line", "multi", "audio_track", "lyric_track", "empty"]
 
+_CONTEXT_KEYS: dict[InspectorMode, str] = {
+    "word": "inspector.context_word",
+    "line": "inspector.context_line",
+    "multi": "inspector.context_multi",
+    "audio_track": "inspector.context_audio_track",
+    "lyric_track": "inspector.context_lyric_track",
+}
+
 
 def format_ms(value: float) -> str:
     value = max(0, round(value))
     minutes, remainder = divmod(value, 60_000)
     seconds, milliseconds = divmod(remainder, 1_000)
     return f"{minutes:02d}:{seconds:02d}.{milliseconds:03d}"
+
+
+def format_audio_track_subtitle(track: AudioTrack, children_count: int) -> str:
+    if track.is_group:
+        return tr("ui.audio_group", count=children_count)
+    if track.stem_type:
+        stem_key = f"stem.{track.stem_type}"
+        stem_label = tr(stem_key)
+        if stem_label == stem_key:
+            stem_label = track.stem_type
+        return f"{stem_label} · {tr('ui.audio')}"
+    return tr("ui.audio")
+
+
+def format_lyric_track_subtitle(track: LyricTrack) -> str:
+    count = tr("ui.line_count", count=len(track.lines))
+    return f"{track.singer} · {count}" if track.singer else count
+
+
+def _format_span(start_ms: float, end_ms: float, *, locked: bool) -> str:
+    base = f"{format_ms(start_ms)} -> {format_ms(end_ms)}  ({end_ms - start_ms:.0f}ms)"
+    return f"{base}  {tr('ui.locked_tag')}" if locked else base
 
 
 class InspectorPanel(QWidget):
@@ -71,16 +101,15 @@ class InspectorPanel(QWidget):
         self.setMaximumWidth(360)
         layout = QVBoxLayout(self)
 
-        self.inspector_title = QLabel(tr("ui.inspector"))
+        self.inspector_title = QLabel()
         self.inspector_title.setStyleSheet("font-weight: 600; font-size: 14px;")
         layout.addWidget(self.inspector_title)
 
         self.inspector_context = QLabel("")
         self.inspector_context.setStyleSheet(f"color: {MUTED}; font-size: 11px;")
-        self.inspector_context.hide()
         layout.addWidget(self.inspector_context)
 
-        self.inspector_line = QLabel(tr("ui.no_line_selected"))
+        self.inspector_line = QLabel()
         self.inspector_line.setWordWrap(True)
         layout.addWidget(self.inspector_line)
 
@@ -94,8 +123,8 @@ class InspectorPanel(QWidget):
         block_layout.setContentsMargins(0, 0, 0, 0)
 
         row = QHBoxLayout()
-        self.btn_start = QPushButton(tr("action.set_start"))
-        self.btn_end = QPushButton(tr("action.set_end"))
+        self.btn_start = QPushButton()
+        self.btn_end = QPushButton()
         row.addWidget(self.btn_start)
         row.addWidget(self.btn_end)
         block_layout.addLayout(row)
@@ -103,7 +132,7 @@ class InspectorPanel(QWidget):
         row2 = QHBoxLayout()
         self.btn_minus = QPushButton()
         self.btn_plus = QPushButton()
-        self.btn_lock = QPushButton(tr("action.lock"))
+        self.btn_lock = QPushButton()
         self.set_nudge_step(nudge_step_ms)
         row2.addWidget(self.btn_minus)
         row2.addWidget(self.btn_plus)
@@ -111,36 +140,35 @@ class InspectorPanel(QWidget):
         block_layout.addLayout(row2)
 
         edit_row = QHBoxLayout()
-        self.btn_split = QPushButton(tr("action.split"))
-        self.btn_merge = QPushButton(tr("action.merge"))
-        self.btn_delete = QPushButton(tr("action.delete"))
+        self.btn_split = QPushButton()
+        self.btn_merge = QPushButton()
+        self.btn_delete = QPushButton()
         edit_row.addWidget(self.btn_split)
         edit_row.addWidget(self.btn_merge)
         edit_row.addWidget(self.btn_delete)
         block_layout.addLayout(edit_row)
 
-        self.btn_edit = QPushButton(tr("action.edit_text"))
+        self.btn_edit = QPushButton()
         block_layout.addWidget(self.btn_edit)
 
         self.line_extra_section = QWidget(self.block_section)
         line_extra_layout = QVBoxLayout(self.line_extra_section)
         line_extra_layout.setContentsMargins(0, 0, 0, 0)
-        self.btn_split_line_words = QPushButton(tr("action.split_line_words"))
-        self.btn_align_selected = QPushButton(tr("action.align_selected"))
-        self.btn_back_to_line = QPushButton(tr("inspector.select_line"))
+        self.btn_split_line_words = QPushButton()
+        self.btn_align_selected = QPushButton()
+        self.btn_back_to_line = QPushButton()
         line_extra_layout.addWidget(self.btn_split_line_words)
         line_extra_layout.addWidget(self.btn_align_selected)
         line_extra_layout.addWidget(self.btn_back_to_line)
         block_layout.addWidget(self.line_extra_section)
 
-        self.btn_clear_selection = QPushButton(tr("action.clear_selection"))
-        self.btn_clear_selection.hide()
+        self.btn_clear_selection = QPushButton()
         block_layout.addWidget(self.btn_clear_selection)
 
         self.words_section = QWidget(self.block_section)
         words_layout = QVBoxLayout(self.words_section)
         words_layout.setContentsMargins(0, 0, 0, 0)
-        self.words_title = QLabel(tr("ui.words"))
+        self.words_title = QLabel()
         self.words_title.setStyleSheet(f"color: {MUTED}; margin-top: 8px;")
         words_layout.addWidget(self.words_title)
         self.word_list = QListWidget()
@@ -154,20 +182,21 @@ class InspectorPanel(QWidget):
         track_layout = QVBoxLayout(self.track_section)
         track_layout.setContentsMargins(0, 4, 0, 0)
 
-        self.btn_track_properties = QPushButton(tr("action.track_properties"))
+        self.btn_track_properties = QPushButton()
         track_layout.addWidget(self.btn_track_properties)
 
         self.audio_track_section = QWidget(self.track_section)
         audio_layout = QVBoxLayout(self.audio_track_section)
         audio_layout.setContentsMargins(0, 0, 0, 0)
-        self.btn_separate_audio = QPushButton(tr("action.separate_audio"))
-        self.btn_ungroup_audio = QPushButton(tr("action.ungroup_audio"))
+        self.btn_separate_audio = QPushButton()
+        self.btn_ungroup_audio = QPushButton()
         audio_layout.addWidget(self.btn_separate_audio)
         audio_layout.addWidget(self.btn_ungroup_audio)
         audio_flags_row = QHBoxLayout()
-        self.btn_audio_toggle_enabled = QPushButton(tr("action.toggle_track_enabled"))
+        self.btn_audio_toggle_enabled = QPushButton()
         self.btn_audio_toggle_enabled.setCheckable(True)
-        self.btn_audio_solo = QPushButton(tr("action.toggle_track_solo"))
+        # 音频独奏是单向命令（SoloAudioCommand），因此不设 checkable，避免无法取消勾选。
+        self.btn_audio_solo = QPushButton()
         audio_flags_row.addWidget(self.btn_audio_toggle_enabled)
         audio_flags_row.addWidget(self.btn_audio_solo)
         audio_layout.addLayout(audio_flags_row)
@@ -176,42 +205,41 @@ class InspectorPanel(QWidget):
         self.lyric_track_section = QWidget(self.track_section)
         lyric_layout = QVBoxLayout(self.lyric_track_section)
         lyric_layout.setContentsMargins(0, 0, 0, 0)
-        self.btn_text_draft = QPushButton(tr("action.text_draft"))
-        self.btn_align_all = QPushButton(tr("action.align_all"))
+        self.btn_text_draft = QPushButton()
+        self.btn_align_all = QPushButton()
         lyric_layout.addWidget(self.btn_text_draft)
         lyric_layout.addWidget(self.btn_align_all)
         lyric_add_row = QHBoxLayout()
-        self.btn_add_line = QPushButton(tr("action.add_line"))
-        self.btn_paste_lyrics = QPushButton(tr("action.paste_lyrics"))
+        self.btn_add_line = QPushButton()
+        self.btn_paste_lyrics = QPushButton()
         lyric_add_row.addWidget(self.btn_add_line)
         lyric_add_row.addWidget(self.btn_paste_lyrics)
         lyric_layout.addLayout(lyric_add_row)
         lyric_flags_row = QHBoxLayout()
-        self.btn_lyric_toggle_hidden = QPushButton(tr("action.toggle_track_hidden"))
+        self.btn_lyric_toggle_hidden = QPushButton()
         self.btn_lyric_toggle_hidden.setCheckable(True)
-        self.btn_lyric_solo = QPushButton(tr("action.toggle_track_solo"))
+        self.btn_lyric_solo = QPushButton()
         self.btn_lyric_solo.setCheckable(True)
         lyric_flags_row.addWidget(self.btn_lyric_toggle_hidden)
         lyric_flags_row.addWidget(self.btn_lyric_solo)
         lyric_layout.addLayout(lyric_flags_row)
-        self.btn_add_lyric_track = QPushButton(tr("action.add_lyric_track"))
+        self.btn_add_lyric_track = QPushButton()
         lyric_layout.addWidget(self.btn_add_lyric_track)
         track_layout.addWidget(self.lyric_track_section)
 
         self.track_move_row_widget = QWidget(self.track_section)
         track_move_row = QHBoxLayout(self.track_move_row_widget)
         track_move_row.setContentsMargins(0, 0, 0, 0)
-        self.btn_move_track_up = QPushButton(tr("action.move_track_up"))
-        self.btn_move_track_down = QPushButton(tr("action.move_track_down"))
+        self.btn_move_track_up = QPushButton()
+        self.btn_move_track_down = QPushButton()
         track_move_row.addWidget(self.btn_move_track_up)
         track_move_row.addWidget(self.btn_move_track_down)
         track_layout.addWidget(self.track_move_row_widget)
 
-        self.btn_remove_track = QPushButton(tr("action.remove_track"))
+        self.btn_remove_track = QPushButton()
         track_layout.addWidget(self.btn_remove_track)
         track_layout.addStretch(1)
 
-        self.track_section.hide()
         layout.addWidget(self.track_section, 1)
 
         # ----------------------------------------------------------- signals
@@ -258,35 +286,49 @@ class InspectorPanel(QWidget):
         )
         self.btn_remove_track.clicked.connect(self.remove_track_requested.emit)
 
-        self._apply_action_tooltips()
+        self.retranslate_ui()
+        self._show_empty()
 
     @property
     def mode(self) -> InspectorMode:
         return self._mode
 
-    def _on_split_clicked(self) -> None:
+    def _emit_for_mode(
+        self,
+        *,
+        word_signal: SignalInstance,
+        line_signal: SignalInstance,
+        allow_multi: bool = False,
+    ) -> None:
         if self._mode == "word":
-            self.split_word_requested.emit()
-        elif self._mode == "line":
-            self.split_line_requested.emit()
+            word_signal.emit()
+        elif self._mode == "line" or (allow_multi and self._mode == "multi"):
+            line_signal.emit()
+
+    def _on_split_clicked(self) -> None:
+        self._emit_for_mode(
+            word_signal=self.split_word_requested,
+            line_signal=self.split_line_requested,
+        )
 
     def _on_merge_clicked(self) -> None:
-        if self._mode == "word":
-            self.merge_word_requested.emit()
-        elif self._mode == "line":
-            self.merge_line_requested.emit()
+        self._emit_for_mode(
+            word_signal=self.merge_word_requested,
+            line_signal=self.merge_line_requested,
+        )
 
     def _on_delete_clicked(self) -> None:
-        if self._mode == "word":
-            self.delete_word_requested.emit()
-        elif self._mode in ("line", "multi"):
-            self.delete_line_requested.emit()
+        self._emit_for_mode(
+            word_signal=self.delete_word_requested,
+            line_signal=self.delete_line_requested,
+            allow_multi=True,
+        )
 
     def _on_edit_clicked(self) -> None:
-        if self._mode == "word":
-            self.edit_word_requested.emit()
-        elif self._mode == "line":
-            self.edit_line_requested.emit()
+        self._emit_for_mode(
+            word_signal=self.edit_word_requested,
+            line_signal=self.edit_line_requested,
+        )
 
     def set_nudge_step(self, step_ms: float) -> None:
         self._nudge_step_ms = step_ms
@@ -334,6 +376,11 @@ class InspectorPanel(QWidget):
         self.btn_move_track_up.setText(tr("action.move_track_up"))
         self.btn_move_track_down.setText(tr("action.move_track_down"))
         self.btn_remove_track.setText(tr("action.remove_track"))
+        context_key = _CONTEXT_KEYS.get(self._mode)
+        if context_key is not None:
+            self.inspector_context.setText(tr(context_key))
+        elif self._mode == "empty":
+            self.inspector_line.setText(tr("ui.no_line_selected"))
         self._apply_action_tooltips()
 
     def update_selection(
@@ -407,9 +454,7 @@ class InspectorPanel(QWidget):
         self.inspector_context.show()
         self.inspector_line.setText(word.text)
         self.inspector_time.setText(
-            f"{format_ms(word.start_ms)} -> {format_ms(word.end_ms)}"
-            f"  ({word.end_ms - word.start_ms:.0f}ms)"
-            + ("  [locked]" if word.locked else "")
+            _format_span(word.start_ms, word.end_ms, locked=word.locked)
         )
         word_unlocked = not word.locked
         structure_unlocked = word_unlocked and not line.locked
@@ -448,9 +493,7 @@ class InspectorPanel(QWidget):
         self.inspector_context.show()
         self.inspector_line.setText(line.text)
         self.inspector_time.setText(
-            f"{format_ms(line.start_ms)} -> {format_ms(line.end_ms)}"
-            f"  ({line.end_ms - line.start_ms:.0f}ms)"
-            + ("  [locked]" if line.locked else "")
+            _format_span(line.start_ms, line.end_ms, locked=line.locked)
         )
         unlocked = not line.locked
         for button in (
@@ -480,17 +523,7 @@ class InspectorPanel(QWidget):
         self.inspector_context.setText(tr("inspector.context_audio_track"))
         self.inspector_context.show()
         self.inspector_line.setText(track.name)
-        if track.is_group:
-            subtitle = tr("ui.audio_group", count=children_count)
-        elif track.stem_type:
-            stem_key = f"stem.{track.stem_type}"
-            stem_label = tr(stem_key)
-            if stem_label == stem_key:
-                stem_label = track.stem_type
-            subtitle = f"{stem_label} · {tr('ui.audio')}"
-        else:
-            subtitle = tr("ui.audio")
-        self.inspector_time.setText(subtitle)
+        self.inspector_time.setText(format_audio_track_subtitle(track, children_count))
         self.btn_separate_audio.setVisible(
             not track.is_group and track.parent_id is None
         )
@@ -510,10 +543,7 @@ class InspectorPanel(QWidget):
         self.inspector_context.setText(tr("inspector.context_lyric_track"))
         self.inspector_context.show()
         self.inspector_line.setText(track.name)
-        count = f"{len(track.lines)} {tr('ui.lines')}"
-        self.inspector_time.setText(
-            f"{track.singer} · {count}" if track.singer else count
-        )
+        self.inspector_time.setText(format_lyric_track_subtitle(track))
         hide_blocker = QSignalBlocker(self.btn_lyric_toggle_hidden)
         self.btn_lyric_toggle_hidden.setChecked(track.mute)
         del hide_blocker

@@ -13,7 +13,7 @@ from karakara_app.i18n import (
 )
 
 _SOURCE = Path(__file__).resolve().parents[1] / "src" / "karakara_app"
-_KEY_CALL = re.compile(r'(?:tr|_action)\(\s*"([a-z]+\.[a-z_]+)"')
+_KEY_CALL = re.compile(r"""\b(?:tr|_action)\(\s*["']([a-z][a-z0-9_.]*)["']""")
 
 
 def test_language_normalization_and_fallback() -> None:
