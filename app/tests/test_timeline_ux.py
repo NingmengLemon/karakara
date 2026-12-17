@@ -16,6 +16,8 @@ from karakara_app.ui.main_window import MainWindow
 from karakara_app.ui.timeline import (
     HEADER_W,
     RULER_H,
+    TRACK_MIN_H,
+    WORD_BOTTOM_PAD_Y,
     ContextMenuRequest,
     Selection,
     TimelineWidget,
@@ -135,54 +137,70 @@ def test_adjacent_line_and_word_edge_hit_testing(qapp: QApplication) -> None:
     widget.view_end_ms = 10_000.0
     widget.refresh()
     track_view = widget.tracks[0]
-    y_mid = track_view.y + track_view.height / 2
+    block_top, word_top, word_bottom, block_bottom = widget._lyric_vertical_bands(
+        track_view
+    )
+    y_line_header = (block_top + word_top) / 2
+    y_word = (word_top + word_bottom) / 2
+    assert word_bottom < block_bottom
 
     seam_x = widget.ms_to_x(3000.0)
-    # 接缝左侧 2px -> 左侧行 l1 的右边界
-    hit_left = widget._hit_test(seam_x - 2.0, y_mid)
+    # 顶部黄区（行文字条）：接缝左侧 2px -> 左侧行 l1 的右边界；右侧 2px -> 右侧行 l2 的左边界
+    hit_left = widget._hit_test(seam_x - 2.0, y_line_header)
     assert isinstance(hit_left, Selection)
-    assert (hit_left.line_id, hit_left.edge) == ("l1", "end")
+    assert (hit_left.line_id, hit_left.word_id, hit_left.edge) == ("l1", None, "end")
 
-    # 接缝右侧 2px -> 右侧行 l2 的左边界（不再误抓 l1.end）
-    hit_right = widget._hit_test(seam_x + 2.0, y_mid)
+    hit_right = widget._hit_test(seam_x + 2.0, y_line_header)
     assert isinstance(hit_right, Selection)
-    assert (hit_right.line_id, hit_right.edge) == ("l2", "start")
+    assert (hit_right.line_id, hit_right.word_id, hit_right.edge) == (
+        "l2",
+        None,
+        "start",
+    )
 
-    # 恰好压在正中接缝像素：优先已选中行
+    # 恰好压在正中接缝像素（黄区）：优先已选中行
     widget.select_line("l2")
-    hit_center_l2 = widget._hit_test(seam_x, y_mid)
+    hit_center_l2 = widget._hit_test(seam_x, y_line_header)
     assert isinstance(hit_center_l2, Selection)
-    assert (hit_center_l2.line_id, hit_center_l2.edge) == ("l2", "start")
+    assert (hit_center_l2.line_id, hit_center_l2.word_id, hit_center_l2.edge) == (
+        "l2",
+        None,
+        "start",
+    )
 
     widget.select_line("l1")
-    hit_center_l1 = widget._hit_test(seam_x, y_mid)
+    hit_center_l1 = widget._hit_test(seam_x, y_line_header)
     assert isinstance(hit_center_l1, Selection)
-    assert (hit_center_l1.line_id, hit_center_l1.edge) == ("l1", "end")
+    assert (hit_center_l1.line_id, hit_center_l1.word_id, hit_center_l1.edge) == (
+        "l1",
+        None,
+        "end",
+    )
 
-    # 相邻词 w1 [1000,2000] 与 w2 [2000,3000] 接缝同理
+    # 相邻词 w1 [1000,2000] 与 w2 [2000,3000] 接缝在词条红区同理
     word_seam_x = widget.ms_to_x(2000.0)
-    hit_w_left = widget._hit_test(word_seam_x - 2.0, y_mid)
+    hit_w_left = widget._hit_test(word_seam_x - 2.0, y_word)
     assert isinstance(hit_w_left, Selection)
     assert (hit_w_left.word_id, hit_w_left.edge) == ("w1", "end")
 
-    hit_w_right = widget._hit_test(word_seam_x + 2.0, y_mid)
+    hit_w_right = widget._hit_test(word_seam_x + 2.0, y_word)
     assert isinstance(hit_w_right, Selection)
     assert (hit_w_right.word_id, hit_w_right.edge) == ("w2", "start")
 
     widget.select_word("l1", "w2")
-    hit_w_center = widget._hit_test(word_seam_x, y_mid)
+    hit_w_center = widget._hit_test(word_seam_x, y_word)
     assert isinstance(hit_w_center, Selection)
     assert (hit_w_center.word_id, hit_w_center.edge) == ("w2", "start")
 
-    # 窄块 l3 [6000,6080]（8px 宽）：靠近右边界 2px 时命中 end 而非 start
+    # 窄块 l3 [6000,6080]（8px 宽，无词）：红区回退命中行右边界 end 而非 start
     narrow_right_x = widget.ms_to_x(6060.0)
-    hit_narrow = widget._hit_test(narrow_right_x, y_mid)
+    hit_narrow = widget._hit_test(narrow_right_x, y_word)
     assert isinstance(hit_narrow, Selection)
     assert (hit_narrow.line_id, hit_narrow.edge) == ("l3", "end")
 
-    # 实操拖拽行接缝右侧 2px：拖动的是 l2.start_ms，l1.end_ms 保持不变
-    press_line = QPointF(seam_x + 2.0, y_mid)
-    release_line = QPointF(seam_x + 2.0 + 50.0, y_mid)  # +500ms
+    # 实操拖拽黄区行接缝右侧 2px：拖动的是 l2.start_ms，l1.end_ms 保持不变
+    press_line = QPointF(seam_x + 2.0, y_line_header)
+    release_line = QPointF(seam_x + 2.0 + 50.0, y_line_header)  # +500ms
     widget.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, press_line))
     widget.mouseMoveEvent(
         _mouse_event(
@@ -203,8 +221,8 @@ def test_adjacent_line_and_word_edge_hit_testing(qapp: QApplication) -> None:
     assert abs(lines[1].start_ms - 3500.0) < 1.0
 
     # 实操拖拽词接缝右侧 2px：拖动的是 w2.start_ms，w1.end_ms 保持不变
-    press_word = QPointF(word_seam_x + 2.0, y_mid)
-    release_word = QPointF(word_seam_x + 2.0 + 40.0, y_mid)  # +400ms
+    press_word = QPointF(word_seam_x + 2.0, y_word)
+    release_word = QPointF(word_seam_x + 2.0 + 40.0, y_word)  # +400ms
     widget.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, press_word))
     widget.mouseMoveEvent(
         _mouse_event(
@@ -582,7 +600,11 @@ def test_right_click_context_menus_for_tracks_blocks_words_and_multi_selection(
         assert win.project.lyric_tracks[0].mute is True
         lyric_hdr_menu.deleteLater()
 
-        # 5) 词块右键 -> 选中词；随后右键同一行的行边界 -> 清除陈旧 selected_word_id
+        # 5) 词块右键 -> 选中词；随后右键同一行的黄区行边界 -> 清除陈旧 selected_word_id
+        block_top, word_top, _word_bottom, _block_bottom = tl._lyric_vertical_bands(
+            lyric_view
+        )
+        lyric_header_y = (block_top + word_top) / 2
         req_word = _right_click(QPointF(tl.ms_to_x(1500.0), lyric_y))
         assert req_word.target_type == "word"
         assert tl.selected_word_id == "w1"
@@ -590,7 +612,12 @@ def test_right_click_context_menus_for_tracks_blocks_words_and_multi_selection(
         assert win.action_edit_word in word_menu.actions()
         word_menu.deleteLater()
 
-        req_line_edge = _right_click(QPointF(tl.ms_to_x(1000.0), lyric_y))
+        # 词条红区压在重合起点 1000ms 上仍命中词 w1；移到顶部黄区则命中行 l1 并清除词选中
+        req_word_edge = _right_click(QPointF(tl.ms_to_x(1000.0), lyric_y))
+        assert req_word_edge.target_type == "word"
+        assert tl.selected_word_id == "w1"
+
+        req_line_edge = _right_click(QPointF(tl.ms_to_x(1000.0), lyric_header_y))
         assert req_line_edge.target_type == "line"
         assert tl.selected_line_id == "l1"
         assert tl.selected_word_id is None
@@ -930,3 +957,301 @@ def test_clicking_track_header_switches_inspector_without_breaking_toggle_button
     finally:
         win.history.mark_saved()
         win.close()
+
+
+# --------------------------- red/yellow vertical zones, overlap & min height
+
+
+def test_red_yellow_zones_for_coincident_and_overlapping_boundaries(
+    qapp: QApplication,
+) -> None:
+    del qapp
+    # 场景 A：相邻两行且词边界与行边界完全重合（L1 尾词 w2 与 L2 首词 w3 均压在 3000ms）
+    # 场景 B：相交两行（L3 [5000,8000] 含 w5 [5500,7000] 与 L4 [7000,9500] 含 w6 [7500,8500]）
+    #         使 w5.end (7000) 紧贴 L4.start (7000)，且 L3.end (8000) 穿过 w6 [7500,8500]
+    project = Project(
+        title="zones",
+        lyric_tracks=[
+            LyricTrack(
+                id="t1",
+                name="Main",
+                lines=[
+                    LyricLine(
+                        id="l1",
+                        start_ms=1000.0,
+                        end_ms=3000.0,
+                        text="ab",
+                        words=[
+                            Word(id="w1", start_ms=1000.0, end_ms=2000.0, text="a"),
+                            Word(id="w2", start_ms=2000.0, end_ms=3000.0, text="b"),
+                        ],
+                    ),
+                    LyricLine(
+                        id="l2",
+                        start_ms=3000.0,
+                        end_ms=4500.0,
+                        text="cd",
+                        words=[
+                            Word(id="w3", start_ms=3000.0, end_ms=3800.0, text="c"),
+                            Word(id="w4", start_ms=3800.0, end_ms=4200.0, text="d"),
+                        ],
+                    ),
+                    LyricLine(
+                        id="l3",
+                        start_ms=5000.0,
+                        end_ms=8000.0,
+                        text="ef",
+                        words=[
+                            Word(id="w5", start_ms=5500.0, end_ms=7000.0, text="e"),
+                        ],
+                    ),
+                    LyricLine(
+                        id="l4",
+                        start_ms=7000.0,
+                        end_ms=9500.0,
+                        text="gh",
+                        words=[
+                            Word(id="w6", start_ms=7500.0, end_ms=8500.0, text="g"),
+                        ],
+                    ),
+                ],
+            )
+        ],
+    )
+    widget = TimelineWidget(project, History())
+    widget.set_preferences(Preferences())
+    widget.resize(1168, 400)  # 内容区 1000px -> 10 ms/px（词级 LOD）
+    widget.view_start_ms = 0.0
+    widget.view_end_ms = 10_000.0
+    widget.refresh()
+    track_view = widget.tracks[0]
+    block_top, word_top, word_bottom, block_bottom = widget._lyric_vertical_bands(
+        track_view
+    )
+    y_top_yellow = (block_top + word_top) / 2
+    y_red = (word_top + word_bottom) / 2
+    y_bottom_yellow = (word_bottom + block_bottom) / 2
+
+    # 1) 重合接缝 3000ms：红区抓词边界，上下黄区抓行边界
+    seam = widget.ms_to_x(3000.0)
+    hit_red_left = widget._hit_test(seam - 2.0, y_red)
+    hit_red_right = widget._hit_test(seam + 2.0, y_red)
+    assert isinstance(hit_red_left, Selection)
+    assert (hit_red_left.line_id, hit_red_left.word_id, hit_red_left.edge) == (
+        "l1",
+        "w2",
+        "end",
+    )
+    assert isinstance(hit_red_right, Selection)
+    assert (hit_red_right.line_id, hit_red_right.word_id, hit_red_right.edge) == (
+        "l2",
+        "w3",
+        "start",
+    )
+
+    for y_yellow in (y_top_yellow, y_bottom_yellow):
+        hit_y_left = widget._hit_test(seam - 2.0, y_yellow)
+        hit_y_right = widget._hit_test(seam + 2.0, y_yellow)
+        assert isinstance(hit_y_left, Selection)
+        assert (hit_y_left.line_id, hit_y_left.word_id, hit_y_left.edge) == (
+            "l1",
+            None,
+            "end",
+        )
+        assert isinstance(hit_y_right, Selection)
+        assert (hit_y_right.line_id, hit_y_right.word_id, hit_y_right.edge) == (
+            "l2",
+            None,
+            "start",
+        )
+
+    # 2) 红区实际拖动 w2.end 向内收缩 200ms，不改变 l1.end_ms 与 l2.start_ms
+    widget.mousePressEvent(
+        _mouse_event(QEvent.Type.MouseButtonPress, QPointF(seam - 2.0, y_red))
+    )
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            QPointF(seam - 22.0, y_red),
+            modifiers=Qt.KeyboardModifier.AltModifier,
+        )
+    )
+    widget.mouseReleaseEvent(
+        _mouse_event(
+            QEvent.Type.MouseButtonRelease,
+            QPointF(seam - 22.0, y_red),
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    expected_w2_end = 2800.0
+    expected_l1_end = 3000.0
+    assert abs(project.lyric_tracks[0].lines[0].words[1].end_ms - expected_w2_end) < 1.0
+    assert project.lyric_tracks[0].lines[0].end_ms == expected_l1_end
+    assert project.lyric_tracks[0].lines[1].start_ms == expected_l1_end
+
+    # 3) 红区拖动 w3.start 向外拉过 l2.start_ms（不联动扩行，仍夹紧在 3000ms）
+    widget.mousePressEvent(
+        _mouse_event(QEvent.Type.MouseButtonPress, QPointF(seam + 2.0, y_red))
+    )
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            QPointF(seam - 40.0, y_red),
+            modifiers=Qt.KeyboardModifier.AltModifier,
+        )
+    )
+    widget.mouseReleaseEvent(
+        _mouse_event(
+            QEvent.Type.MouseButtonRelease,
+            QPointF(seam - 40.0, y_red),
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    assert project.lyric_tracks[0].lines[1].words[0].start_ms == expected_l1_end
+    assert project.lyric_tracks[0].lines[1].start_ms == expected_l1_end
+
+    # 4) 相交句子：w5.end (7000) 贴着 L4.start (7000) -> 红区抓 w5.end，黄区抓 L4.start
+    overlap_x = widget.ms_to_x(7000.0)
+    hit_overlap_red = widget._hit_test(overlap_x, y_red)
+    assert isinstance(hit_overlap_red, Selection)
+    assert (
+        hit_overlap_red.line_id,
+        hit_overlap_red.word_id,
+        hit_overlap_red.edge,
+    ) == ("l3", "w5", "end")
+    hit_overlap_yellow = widget._hit_test(overlap_x, y_top_yellow)
+    assert isinstance(hit_overlap_yellow, Selection)
+    assert (
+        hit_overlap_yellow.line_id,
+        hit_overlap_yellow.word_id,
+        hit_overlap_yellow.edge,
+    ) == ("l4", None, "start")
+
+    # 5) 相交句子：L3.end (8000) 穿过 w6 [7500,8500] -> 红区命中 w6 本体，黄区命中 L3.end
+    cross_x = widget.ms_to_x(8000.0)
+    hit_cross_red = widget._hit_test(cross_x, y_red)
+    assert isinstance(hit_cross_red, Selection)
+    assert (hit_cross_red.line_id, hit_cross_red.word_id, hit_cross_red.edge) == (
+        "l4",
+        "w6",
+        "body",
+    )
+    hit_cross_yellow = widget._hit_test(cross_x, y_top_yellow)
+    assert isinstance(hit_cross_yellow, Selection)
+    assert (
+        hit_cross_yellow.line_id,
+        hit_cross_yellow.word_id,
+        hit_cross_yellow.edge,
+    ) == ("l3", None, "end")
+
+    # 6) 红区回退：L2.end (4500) 与最后一个词 w4.end (4200) 有空隙，在红区仍可抓到 L2.end
+    hit_fallback = widget._hit_test(widget.ms_to_x(4500.0), y_red)
+    assert isinstance(hit_fallback, Selection)
+    assert (hit_fallback.line_id, hit_fallback.word_id, hit_fallback.edge) == (
+        "l2",
+        None,
+        "end",
+    )
+
+
+def test_min_track_height_clamps_word_band_and_hover_edge_highlight(
+    qapp: QApplication,
+) -> None:
+    del qapp
+    project = Project(
+        title="min-height",
+        lyric_tracks=[
+            LyricTrack(
+                id="t1",
+                name="Main",
+                height=TRACK_MIN_H,
+                lines=[
+                    LyricLine(
+                        id="l1",
+                        start_ms=1000.0,
+                        end_ms=3000.0,
+                        text="hello",
+                        words=[
+                            Word(id="w1", start_ms=1000.0, end_ms=2000.0, text="hel"),
+                            Word(id="w2", start_ms=2000.0, end_ms=3000.0, text="lo"),
+                        ],
+                    ),
+                    LyricLine(
+                        id="l2",
+                        start_ms=3500.0,
+                        end_ms=5000.0,
+                        text="world",
+                    ),
+                ],
+            )
+        ],
+    )
+    widget = TimelineWidget(project, History())
+    widget.set_preferences(Preferences())
+    widget.resize(1168, 300)
+    widget.view_start_ms = 0.0
+    widget.view_end_ms = 6000.0
+    widget.refresh()
+    track_view = widget.tracks[0]
+    assert track_view.height == TRACK_MIN_H
+
+    # 压到最小高度 80px 时，词条必须严格落在行块底框之内，不越界
+    block_top, word_top, word_bottom, block_bottom = widget._lyric_vertical_bands(
+        track_view
+    )
+    assert block_top < word_top < word_bottom <= block_bottom - WORD_BOTTOM_PAD_Y
+    assert not widget.grab().isNull()
+
+    # 悬停在红区词边界 -> _hover_edge 指向词边界；移到黄区同一 x -> 切到行边界
+    x_edge = widget.ms_to_x(1000.0)
+    y_red = (word_top + word_bottom) / 2
+    y_yellow = (block_top + word_top) / 2
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            QPointF(x_edge, y_red),
+            button=Qt.MouseButton.NoButton,
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    assert widget._hover_edge == Selection("word", 0, "l1", "w1", "start")
+    assert widget.cursor().shape() == Qt.CursorShape.SizeHorCursor
+    assert not widget.grab().isNull()
+
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            QPointF(x_edge, y_yellow),
+            button=Qt.MouseButton.NoButton,
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    assert widget._hover_edge == Selection("line", 0, "l1", None, "start")
+    assert not widget.grab().isNull()
+
+    # 多选状态下悬停已选行的词边界不显示边界拖拽高亮
+    widget.select_lines([("t1", "l1"), ("t1", "l2")], primary_line_id="l1")
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            QPointF(x_edge, y_red),
+            button=Qt.MouseButton.NoButton,
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    assert widget._hover_edge is None
+    assert widget.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+    # 离开控件时清除 _hover_edge
+    widget.clear_selection()
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            QPointF(x_edge, y_red),
+            button=Qt.MouseButton.NoButton,
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    assert widget._hover_edge is not None
+    widget.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert widget._hover_edge is None

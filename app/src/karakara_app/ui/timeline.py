@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Literal
 
 import numpy as np
-from PySide6.QtCore import QLineF, QPoint, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QLineF, QPoint, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import (
     QColor,
     QContextMenuEvent,
@@ -99,6 +99,12 @@ RULER_MIN_LABEL_SPACING_PX = 90.0
 WAVEFORM_MIN_STEP_MS_PER_PX = 4.0
 LINE_LABEL_MIN_WIDTH_PX = 50.0
 WORD_LABEL_MIN_WIDTH_PX = 28.0
+LINE_BLOCK_PAD_Y = 12.0
+LINE_HEADER_MAX_H = 32.0
+LINE_HEADER_MIN_H = 20.0
+LINE_HEADER_RATIO = 0.42
+WORD_MAX_H = 58.0
+WORD_BOTTOM_PAD_Y = 6.0
 VSCROLL_STEP_PX = 48
 VSCROLL_MIN_W = 14
 _EDGE_INSIDE_EPS_PX = 1e-4
@@ -167,11 +173,12 @@ class _Marquee:
 
 @dataclass(frozen=True, order=True)
 class _EdgeRank:
-    """边界命中排序键：内侧优先、距边界更近优先、已选中块优先。"""
+    """边界命中排序键：内侧优先、距边界更近优先、已选中词/行优先。"""
 
     outside: bool
     distance_px: float
     unselected: bool
+    parent_unselected: bool = False
 
 
 @dataclass(frozen=True)
@@ -244,6 +251,7 @@ class TimelineWidget(QWidget):
         self._track_resize: _TrackResize | None = None
         self._playhead_drag = False
         self._snap_guide: SnapTarget | None = None
+        self._hover_edge: Selection | None = None
         self._scroll_y = 0.0
         self._content_bottom = RULER_H + 8.0
         self._vscroll = QScrollBar(Qt.Orientation.Vertical, self)
@@ -360,6 +368,7 @@ class TimelineWidget(QWidget):
         self.selected_word_id = None
         self.playhead_ms = 0.0
         self._snap_guide = None
+        self._hover_edge = None
         self._scroll_y = 0.0
         self._solo_audio_id = None
         self.active_track = ("lyric", 0) if project.lyric_tracks else None
@@ -375,6 +384,7 @@ class TimelineWidget(QWidget):
         self._clamp_active_track()
         self._prune_selection()
         self._snap_guide = None
+        self._hover_edge = None
         self._solo_audio_id = None
         self.update()
 
@@ -391,10 +401,22 @@ class TimelineWidget(QWidget):
         self.update()
 
     def focusOutEvent(self, event: QFocusEvent) -> None:
-        if self._snap_guide is not None:
+        if self._snap_guide is not None or self._hover_edge is not None:
             self._snap_guide = None
+            self._hover_edge = None
             self.update()
         super().focusOutEvent(event)
+
+    def leaveEvent(self, event: QEvent) -> None:
+        if self._hover_edge is not None:
+            self._hover_edge = None
+            self.update()
+        super().leaveEvent(event)
+
+    def _set_hover_edge(self, hover: Selection | None) -> None:
+        if hover != self._hover_edge:
+            self._hover_edge = hover
+            self.update()
 
     def _view_duration(self) -> float:
         return max(self.project.duration_ms() + self.view_tail_ms, self.min_span_ms)
@@ -676,6 +698,7 @@ class TimelineWidget(QWidget):
 
     # ------------------------------------------------------------------ events
     def mousePressEvent(self, event: QMouseEvent) -> None:
+        self._set_hover_edge(None)
         x = event.position().x()
         y = event.position().y()
         if event.button() == Qt.MouseButton.LeftButton and x < HEADER_W:
@@ -1103,6 +1126,7 @@ class TimelineWidget(QWidget):
             self.update()
             return
         if event.position().x() < HEADER_W:
+            self._set_hover_edge(None)
             header = self._track_header_hit(event.position().x(), event.position().y())
             if header is None:
                 self.setCursor(Qt.CursorShape.ArrowCursor)
@@ -1118,16 +1142,24 @@ class TimelineWidget(QWidget):
             and abs(event.position().x() - self.ms_to_x(self.playhead_ms))
             <= PLAYHEAD_HIT_PX
         ):
+            self._set_hover_edge(None)
             self.setCursor(Qt.CursorShape.SizeHorCursor)
             return
         hit = self._hit_test(event.position().x(), event.position().y())
+        multi_blocked = (
+            isinstance(hit, Selection)
+            and self.is_multi_selected()
+            and (hit.word_id is None or hit.line_id in self.selected_line_ids())
+        )
         if (
             isinstance(hit, Selection)
             and hit.edge in ("start", "end")
-            and not (self.is_multi_selected() and hit.word_id is None)
+            and not multi_blocked
         ):
+            self._set_hover_edge(hit)
             self.setCursor(Qt.CursorShape.SizeHorCursor)
         else:
+            self._set_hover_edge(None)
             self.setCursor(Qt.CursorShape.ArrowCursor)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
@@ -1481,6 +1513,7 @@ class TimelineWidget(QWidget):
             delta = pixel.y() or pixel.x()
         if delta == 0:
             return
+        self._set_hover_edge(None)
         modifiers = event.modifiers() | QApplication.keyboardModifiers()
         ctrl = bool(modifiers & Qt.KeyboardModifier.ControlModifier)
         alt = bool(modifiers & Qt.KeyboardModifier.AltModifier)
@@ -1592,6 +1625,26 @@ class TimelineWidget(QWidget):
                 return track
         return None
 
+    def _lyric_vertical_bands(
+        self, track: TrackView
+    ) -> tuple[float, float, float, float]:
+        """返回歌词轨内（行顶, 词条顶, 词条底, 行底）四个内容区纵坐标。
+
+        绘制、红/黄纵坐标分区命中与悬停边界高亮统一复用此几何，
+        同时保证压到 TRACK_MIN_H 时词条仍严格落在行块底框以内。
+        """
+        block_top = track.y + LINE_BLOCK_PAD_Y
+        block_bottom = track.y + track.height - LINE_BLOCK_PAD_Y
+        block_h = max(1.0, block_bottom - block_top)
+        header_h = min(
+            LINE_HEADER_MAX_H, max(LINE_HEADER_MIN_H, block_h * LINE_HEADER_RATIO)
+        )
+        word_top = block_top + header_h
+        avail_word_h = max(1.0, block_bottom - WORD_BOTTOM_PAD_Y - word_top)
+        word_h = min(WORD_MAX_H, avail_word_h)
+        word_bottom = min(block_bottom - WORD_BOTTOM_PAD_Y, word_top + word_h)
+        return block_top, word_top, max(word_top, word_bottom), block_bottom
+
     def _edge_candidates(
         self,
         x: float,
@@ -1599,6 +1652,7 @@ class TimelineWidget(QWidget):
         end_ms: float,
         *,
         is_selected: bool,
+        parent_selected: bool = True,
     ) -> list[tuple[_EdgeRank, Literal["start", "end"]]]:
         """收集命中 EDGE_PX 的边界候选并按（内侧优先、更近优先、已选中优先）打分。"""
         start_x = self.ms_to_x(start_ms)
@@ -1614,6 +1668,7 @@ class TimelineWidget(QWidget):
                             outside=not inside,
                             distance_px=round(dist, 4),
                             unselected=not is_selected,
+                            parent_unselected=not parent_selected,
                         ),
                         edge,
                     )
@@ -1630,8 +1685,75 @@ class TimelineWidget(QWidget):
             return self.x_to_ms(x)
         lyric_track = self.project.lyric_tracks[track.index]
         time_ms = self.x_to_ms(x)
+        content_y = y + self._scroll_y
+        _block_top, word_top, word_bottom, _block_bottom = self._lyric_vertical_bands(
+            track
+        )
+        in_word_band = self._words_visible() and (word_top <= content_y <= word_bottom)
 
-        # 1) 汇总所有行的边界候选，避免相邻两块总是先命中左侧块的右边界。
+        # 1) 词级 LOD 且光标位于词条垂直带（红区）：
+        #    跨所有行先竞争词边界，再命中词本体；若此处无词则自然回退到行边界/行本体。
+        if in_word_band:
+            best_word_edge: tuple[_EdgeRank, Selection] | None = None
+            for line in lyric_track.lines:
+                if not line.words:
+                    continue
+                parent_sel = line.id == self.selected_line_id
+                for word in line.words:
+                    for rank, word_edge in self._edge_candidates(
+                        x,
+                        word.start_ms,
+                        word.end_ms,
+                        is_selected=(word.id == self.selected_word_id),
+                        parent_selected=parent_sel,
+                    ):
+                        if best_word_edge is None or rank < best_word_edge[0]:
+                            best_word_edge = (
+                                rank,
+                                Selection(
+                                    "word",
+                                    track.index,
+                                    line.id,
+                                    word.id,
+                                    word_edge,
+                                ),
+                            )
+            if best_word_edge is not None:
+                return best_word_edge[1]
+
+            best_word_body: tuple[tuple[bool, bool, int], Selection] | None = None
+            for line_idx, line in enumerate(lyric_track.lines):
+                if not line.words:
+                    continue
+                parent_unselected = line.id != self.selected_line_id
+                for word in line.words:
+                    if (
+                        word.start_ms - HIT_TOLERANCE_MS
+                        <= time_ms
+                        <= word.end_ms + HIT_TOLERANCE_MS
+                    ):
+                        # 优先当前选中词/选中行，否则按视觉置顶顺序（后绘制者优先）。
+                        body_rank = (
+                            word.id != self.selected_word_id,
+                            parent_unselected,
+                            -line_idx,
+                        )
+                        if best_word_body is None or body_rank < best_word_body[0]:
+                            best_word_body = (
+                                body_rank,
+                                Selection(
+                                    "word",
+                                    track.index,
+                                    line.id,
+                                    word.id,
+                                    "body",
+                                ),
+                            )
+            if best_word_body is not None:
+                return best_word_body[1]
+
+        # 2) 黄区（行顶文字条/行底留白）、行级 LOD，或红区无词时的回退：
+        #    先汇总所有行的边界候选，再命中行本体。
         best_line_edge: tuple[_EdgeRank, Selection] | None = None
         for line in lyric_track.lines:
             for rank, edge in self._edge_candidates(
@@ -1648,50 +1770,21 @@ class TimelineWidget(QWidget):
         if best_line_edge is not None:
             return best_line_edge[1]
 
-        # 2) 未命中行边界时，定位命中的行块；词级 LOD 下同样按接缝内侧优先挑词边界。
-        words_visible = self._words_visible()
-        for line in lyric_track.lines:
+        best_line_body: tuple[tuple[bool, int], Selection] | None = None
+        for line_idx, line in enumerate(lyric_track.lines):
             if (
-                time_ms < line.start_ms - HIT_TOLERANCE_MS
-                or time_ms > line.end_ms + HIT_TOLERANCE_MS
+                line.start_ms - HIT_TOLERANCE_MS
+                <= time_ms
+                <= line.end_ms + HIT_TOLERANCE_MS
             ):
-                continue
-            if line.words and words_visible:
-                best_word_edge: tuple[_EdgeRank, Selection] | None = None
-                for word in line.words:
-                    for rank, word_edge in self._edge_candidates(
-                        x,
-                        word.start_ms,
-                        word.end_ms,
-                        is_selected=(word.id == self.selected_word_id),
-                    ):
-                        if best_word_edge is None or rank < best_word_edge[0]:
-                            best_word_edge = (
-                                rank,
-                                Selection(
-                                    "word",
-                                    track.index,
-                                    line.id,
-                                    word.id,
-                                    word_edge,
-                                ),
-                            )
-                if best_word_edge is not None:
-                    return best_word_edge[1]
-                for word in line.words:
-                    if (
-                        word.start_ms - HIT_TOLERANCE_MS
-                        <= time_ms
-                        <= word.end_ms + HIT_TOLERANCE_MS
-                    ):
-                        return Selection(
-                            "word",
-                            track.index,
-                            line.id,
-                            word.id,
-                            "body",
-                        )
-            return Selection("line", track.index, line.id, None, "body")
+                line_body_rank = (line.id != self.selected_line_id, -line_idx)
+                if best_line_body is None or line_body_rank < best_line_body[0]:
+                    best_line_body = (
+                        line_body_rank,
+                        Selection("line", track.index, line.id, None, "body"),
+                    )
+        if best_line_body is not None:
+            return best_line_body[1]
         return self.x_to_ms(x)
 
     def _ruler_ticks(self) -> list[int]:
@@ -1746,6 +1839,7 @@ class TimelineWidget(QWidget):
                 self._paint_audio_track(painter, track)
             else:
                 self._paint_lyric_track(painter, track)
+        self._paint_hover_edge(painter)
         painter.restore()
         self._paint_ruler(painter, ticks)
         self._paint_playhead(painter)
@@ -2090,6 +2184,12 @@ class TimelineWidget(QWidget):
         if muted:
             painter.setOpacity(0.35)
         ms_per_px = self._ms_per_px()
+        block_top, word_top, word_bottom, block_bottom = self._lyric_vertical_bands(
+            track
+        )
+        block_h = block_bottom - block_top
+        header_h = word_top - block_top
+        word_h = max(1.0, word_bottom - word_top)
         selected_ids = self.selected_line_ids()
         multi_drag = self._multi_drag
         for line in lyric_track.lines:
@@ -2108,7 +2208,7 @@ class TimelineWidget(QWidget):
                 continue
             x1 = self.ms_to_x(draw_start)
             x2 = max(self.ms_to_x(draw_end), x1 + 1)
-            block = QRectF(x1, track.y + 12, x2 - x1, track.height - 24)
+            block = QRectF(x1, block_top, x2 - x1, block_h)
             is_selected = line.id in selected_ids
             is_primary = line.id == self.selected_line_id
             color = QColor(MUTED if muted else track.color)
@@ -2132,14 +2232,14 @@ class TimelineWidget(QWidget):
                 text_rect = block.adjusted(5, 0, -5, 0)
                 # 行级 LOD 用整块高度；词块出现后只占顶部文字条，避免压到词条。
                 if line.words and ms_per_px <= self.word_lod_ms_per_px:
-                    text_rect.setHeight(min(34.0, block.height()))
+                    text_rect.setHeight(min(header_h, block.height()))
                 flags |= int(Qt.TextFlag.TextWordWrap)
                 painter.drawText(text_rect, flags, line.text)
             if ms_per_px <= self.word_lod_ms_per_px:
                 for word in line.words:
                     wx1 = self.ms_to_x(word.start_ms + drag_delta)
                     wx2 = max(self.ms_to_x(word.end_ms + drag_delta), wx1 + 1)
-                    word_rect = QRectF(wx1 + 1, track.y + 44, max(wx2 - wx1 - 2, 1), 58)
+                    word_rect = QRectF(wx1 + 1, word_top, max(wx2 - wx1 - 2, 1), word_h)
                     painter.setPen(Qt.PenStyle.NoPen)
                     painter.setBrush(QColor(MUTED if muted else track.color))
                     painter.drawRoundedRect(word_rect, 2, 2)
@@ -2164,7 +2264,7 @@ class TimelineWidget(QWidget):
                     continue
                 x1 = self.ms_to_x(start_ms)
                 x2 = max(self.ms_to_x(end_ms), x1 + 1)
-                block = QRectF(x1, track.y + 12, x2 - x1, track.height - 24)
+                block = QRectF(x1, block_top, x2 - x1, block_h)
                 painter.drawRoundedRect(block, 3, 3)
                 if x2 - x1 > LINE_LABEL_MIN_WIDTH_PX:
                     painter.setPen(QPen(QColor(TEXT), 1))
@@ -2175,6 +2275,46 @@ class TimelineWidget(QWidget):
                         text,
                     )
                     painter.setPen(QPen(QColor(track.color), 1, Qt.PenStyle.DashLine))
+        painter.restore()
+
+    def _paint_hover_edge(self, painter: QPainter) -> None:
+        """在悬停命中的行/词边界上绘制高亮竖线：行边界画整行高，词边界只画词条高。"""
+        hover = self._hover_edge
+        if hover is None or hover.edge not in ("start", "end"):
+            return
+        track_view = self._find_track_view("lyric", hover.track_index)
+        if track_view is None:
+            return
+        found = self.project.find_line(hover.line_id)
+        if found is None:
+            return
+        _lyric_track, line = found
+        block_top, word_top, word_bottom, block_bottom = self._lyric_vertical_bands(
+            track_view
+        )
+        content_right = self._content_right()
+        if hover.word_id is not None:
+            if not self._words_visible():
+                return
+            word = next((w for w in line.words if w.id == hover.word_id), None)
+            if word is None:
+                return
+            wx1 = self.ms_to_x(word.start_ms)
+            wx2 = max(self.ms_to_x(word.end_ms), wx1 + 1.0)
+            edge_x = (wx1 + 1.0) if hover.edge == "start" else max(wx1 + 1.0, wx2 - 1.0)
+            y1, y2 = word_top, word_bottom
+            locked = word.locked
+        else:
+            x1 = self.ms_to_x(line.start_ms)
+            x2 = max(self.ms_to_x(line.end_ms), x1 + 1.0)
+            edge_x = (x1 + 1.0) if hover.edge == "start" else max(x1 + 1.0, x2 - 1.0)
+            y1, y2 = block_top, block_bottom
+            locked = line.locked
+        if edge_x < HEADER_W or edge_x > content_right:
+            return
+        painter.save()
+        painter.setPen(QPen(QColor(LOCKED if locked else ACCENT), 2.5))
+        painter.drawLine(QLineF(edge_x, y1, edge_x, y2))
         painter.restore()
 
     def _paint_playhead(self, painter: QPainter) -> None:
