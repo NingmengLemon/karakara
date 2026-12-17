@@ -181,15 +181,10 @@ class ContextMenuRequest:
 
 
 @dataclass
-class _PanOrContextPress:
-    button: Qt.MouseButton
+class _Pan:
     press_x: float
-    press_y: float
     view_start: float
     view_end: float
-    allow_pan: bool = True
-    can_context_menu: bool = False
-    moved: bool = False
 
 
 @dataclass
@@ -241,7 +236,7 @@ class TimelineWidget(QWidget):
         self._drag: _Drag | None = None
         self._multi_drag: _MultiDrag | None = None
         self._marquee: _Marquee | None = None
-        self._pan: _PanOrContextPress | None = None
+        self._pan: _Pan | None = None
         self._track_resize: _TrackResize | None = None
         self._playhead_drag = False
         self._snap_guide: SnapTarget | None = None
@@ -668,9 +663,12 @@ class TimelineWidget(QWidget):
         )
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
-        # 右键菜单由 mouseReleaseEvent 在区分右键拖拽平移后显式触发；
-        # 必须接住 WM_CONTEXTMENU，避免冒泡给 QMainWindow 弹出工具栏开关菜单。
+        # 右键专注打开上下文菜单，始终消费事件避免冒泡给 QMainWindow 弹出工具栏菜单。
         event.accept()
+        if self._has_active_left_gesture() or self._pan is not None:
+            return
+        pos = event.pos()
+        self._emit_context_menu_at(float(pos.x()), float(pos.y()), event.globalPos())
 
     # ------------------------------------------------------------------ events
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -680,6 +678,8 @@ class TimelineWidget(QWidget):
             header = self._track_header_hit(x, y)
             if header is not None:
                 action, track = header
+                if action == "select" and self.selected_keys:
+                    self.clear_selection()
                 self.select_track(track.kind, track.index)
                 if action in ("enabled", "solo"):
                     if track.kind == "audio":
@@ -700,37 +700,15 @@ class TimelineWidget(QWidget):
                     )
                     self.setCursor(Qt.CursorShape.SizeVerCursor)
             return
-        if event.button() in (
-            Qt.MouseButton.MiddleButton,
-            Qt.MouseButton.RightButton,
-        ):
+        if event.button() == Qt.MouseButton.MiddleButton:
             if self._has_active_left_gesture() or self._pan is not None:
                 return
-            if event.button() == Qt.MouseButton.MiddleButton:
-                self._pan = _PanOrContextPress(
-                    Qt.MouseButton.MiddleButton,
-                    x,
-                    y,
-                    self.view_start_ms,
-                    self.view_end_ms,
-                    allow_pan=True,
-                    can_context_menu=False,
-                    moved=True,
-                )
-                self.setCursor(Qt.CursorShape.ClosedHandCursor)
-                return
-            if y <= RULER_H:
-                return
-            self._pan = _PanOrContextPress(
-                Qt.MouseButton.RightButton,
-                x,
-                y,
-                self.view_start_ms,
-                self.view_end_ms,
-                allow_pan=(x >= HEADER_W),
-                can_context_menu=True,
-                moved=False,
-            )
+            self._pan = _Pan(x, self.view_start_ms, self.view_end_ms)
+            self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            return
+        if event.button() == Qt.MouseButton.RightButton:
+            # 右键专注上下文菜单（经 contextMenuEvent 处理），不进入平移也不触发其它手势。
+            event.accept()
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mousePressEvent(event)
@@ -1108,18 +1086,6 @@ class TimelineWidget(QWidget):
                 self.update()
             return
         if self._pan is not None:
-            if not self._pan.moved:
-                if (
-                    abs(event.position().x() - self._pan.press_x)
-                    + abs(event.position().y() - self._pan.press_y)
-                    < DRAG_THRESHOLD_PX
-                ):
-                    return
-                self._pan.moved = True
-                if self._pan.allow_pan:
-                    self.setCursor(Qt.CursorShape.ClosedHandCursor)
-            if not self._pan.allow_pan:
-                return
             delta_ms = (
                 (event.position().x() - self._pan.press_x)
                 / self._content_width()
@@ -1161,12 +1127,12 @@ class TimelineWidget(QWidget):
             self.setCursor(Qt.CursorShape.ArrowCursor)
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:
-        if self._pan is not None and event.button() == self._pan.button:
-            pan = self._pan
+        if self._pan is not None and event.button() == Qt.MouseButton.MiddleButton:
             self._pan = None
             self.setCursor(Qt.CursorShape.ArrowCursor)
-            if pan.can_context_menu and not pan.moved:
-                self._emit_context_menu(event)
+            return
+        if event.button() == Qt.MouseButton.RightButton:
+            event.accept()
             return
         if event.button() != Qt.MouseButton.LeftButton:
             return super().mouseReleaseEvent(event)
@@ -1274,10 +1240,9 @@ class TimelineWidget(QWidget):
             max(0.0, self.height() - RULER_H),
         )
 
-    def _emit_context_menu(self, event: QMouseEvent) -> None:
-        x = event.position().x()
-        y = event.position().y()
-        global_pos = event.globalPosition().toPoint()
+    def _emit_context_menu_at(self, x: float, y: float, global_pos: QPoint) -> None:
+        if y <= RULER_H or x > self._content_right():
+            return
         if x < HEADER_W:
             header = self._track_header_hit(x, y)
             if header is None:
@@ -1292,8 +1257,6 @@ class TimelineWidget(QWidget):
                     track_index=track.index,
                 )
             )
-            return
-        if y <= RULER_H:
             return
         hit = self._hit_test(x, y)
         if isinstance(hit, Selection):

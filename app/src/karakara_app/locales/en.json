@@ -389,5 +389,11 @@
   "status.shifted_lines_skipped": "Shifted {count} lines (skipped {skipped} locked)",
   "status.snap_enabled": "Snap: ON",
   "status.snap_disabled": "Snap: OFF",
-  "status.snap_option_toggled": "{name}: {state}"
+  "status.snap_option_toggled": "{name}: {state}",
+  "inspector.select_line": "Select Line",
+  "inspector.context_word": "Word",
+  "inspector.context_line": "Line",
+  "inspector.context_multi": "Multiple Lines",
+  "inspector.context_audio_track": "Audio Track",
+  "inspector.context_lyric_track": "Lyric Track"
 }

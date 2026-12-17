@@ -356,18 +356,19 @@ def test_context_menu_event_absorbed_and_gesture_conflicts_guarded(
         tl.context_menu_requested.disconnect()
         tl.context_menu_requested.connect(requests.append)
 
-        # 1) QContextMenuEvent 必须被 TimelineWidget 消费，避免冒泡给 MainWindow 弹出 Transport 菜单
-        ctx_event = QContextMenuEvent(
-            QContextMenuEvent.Reason.Mouse, QPoint(300, 200), QPoint(300, 200)
-        )
-        ctx_event.ignore()
-        QApplication.sendEvent(tl, ctx_event)
-        assert ctx_event.isAccepted()
-
         lyric_view = next(t for t in tl.tracks if t.kind == "lyric")
         lyric_y = lyric_view.y + lyric_view.height / 2
 
-        # 2) 右键拖动超过阈值 -> 平移视窗，不弹菜单
+        # 1) QContextMenuEvent 必须被 TimelineWidget 消费，避免冒泡给 MainWindow 弹出 Transport 菜单
+        ctx_pos = QPoint(int(tl.ms_to_x(2500.0)), int(lyric_y))
+        ctx_event = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, ctx_pos, ctx_pos)
+        ctx_event.ignore()
+        QApplication.sendEvent(tl, ctx_event)
+        assert ctx_event.isAccepted()
+        assert len(requests) == 1
+        requests.clear()
+
+        # 2) 右键拖动不平移视窗（右键专注上下文菜单，平移交给中键拖动和滚轮）
         p0 = QPointF(tl.ms_to_x(2500.0), lyric_y)
         p1 = QPointF(tl.ms_to_x(1500.0), lyric_y)
         tl.mousePressEvent(
@@ -394,113 +395,90 @@ def test_context_menu_event_absorbed_and_gesture_conflicts_guarded(
                 buttons=Qt.MouseButton.NoButton,
             )
         )
-        assert requests == []
-        assert tl.view_start_ms > 0.0
+        assert tl.view_start_ms == 0.0
 
-        # 3) 标尺上右键、或从轨道头右键拖离都不应弹出菜单
+        # 3) 中键拖动正常平移视窗
         tl.mousePressEvent(
             _mouse_event(
                 QEvent.Type.MouseButtonPress,
-                QPointF(HEADER_W + 50.0, RULER_H / 2),
-                button=Qt.MouseButton.RightButton,
-                buttons=Qt.MouseButton.RightButton,
-            )
-        )
-        tl.mouseReleaseEvent(
-            _mouse_event(
-                QEvent.Type.MouseButtonRelease,
-                QPointF(HEADER_W + 50.0, lyric_y),
-                button=Qt.MouseButton.RightButton,
-                buttons=Qt.MouseButton.NoButton,
-            )
-        )
-        assert requests == []
-
-        tl.mousePressEvent(
-            _mouse_event(
-                QEvent.Type.MouseButtonPress,
-                QPointF(40.0, lyric_y),
-                button=Qt.MouseButton.RightButton,
-                buttons=Qt.MouseButton.RightButton,
+                p0,
+                button=Qt.MouseButton.MiddleButton,
+                buttons=Qt.MouseButton.MiddleButton,
             )
         )
         tl.mouseMoveEvent(
             _mouse_event(
                 QEvent.Type.MouseMove,
-                QPointF(300.0, lyric_y),
+                p1,
                 button=Qt.MouseButton.NoButton,
-                buttons=Qt.MouseButton.RightButton,
+                buttons=Qt.MouseButton.MiddleButton,
             )
         )
         tl.mouseReleaseEvent(
             _mouse_event(
                 QEvent.Type.MouseButtonRelease,
-                QPointF(300.0, lyric_y),
-                button=Qt.MouseButton.RightButton,
+                p1,
+                button=Qt.MouseButton.MiddleButton,
                 buttons=Qt.MouseButton.NoButton,
             )
         )
+        assert tl.view_start_ms > 0.0
+
+        # 4) 标尺上触发 QContextMenuEvent：必须消费事件且不弹菜单
+        ruler_pos = QPoint(int(HEADER_W + 50.0), int(RULER_H / 2))
+        ruler_ctx = QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse, ruler_pos, ruler_pos
+        )
+        ruler_ctx.ignore()
+        QApplication.sendEvent(tl, ruler_ctx)
+        assert ruler_ctx.isAccepted()
         assert requests == []
 
-        # 4) 左键拖拽进行中按右键并释放，不弹菜单也不破坏左键拖拽
+        # 5) 左键拖拽进行中收到 QContextMenuEvent，消费事件且不弹菜单
         tl.view_start_ms = 0.0
         tl.view_end_ms = 10_000.0
-        tl.mousePressEvent(
-            _mouse_event(
-                QEvent.Type.MouseButtonPress, QPointF(tl.ms_to_x(5000.0), lyric_y)
-            )
+        drag_pt = QPointF(tl.ms_to_x(5000.0), lyric_y)
+        tl.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, drag_pt))
+        during_drag = QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse, drag_pt.toPoint(), drag_pt.toPoint()
         )
-        tl.mousePressEvent(
-            _mouse_event(
-                QEvent.Type.MouseButtonPress,
-                QPointF(tl.ms_to_x(5000.0), lyric_y),
-                button=Qt.MouseButton.RightButton,
-                buttons=Qt.MouseButton.LeftButton | Qt.MouseButton.RightButton,
-            )
-        )
+        during_drag.ignore()
+        QApplication.sendEvent(tl, during_drag)
+        assert during_drag.isAccepted()
+        assert requests == []
         tl.mouseReleaseEvent(
             _mouse_event(
                 QEvent.Type.MouseButtonRelease,
-                QPointF(tl.ms_to_x(5000.0), lyric_y),
-                button=Qt.MouseButton.RightButton,
-                buttons=Qt.MouseButton.LeftButton,
-            )
-        )
-        tl.mouseReleaseEvent(
-            _mouse_event(
-                QEvent.Type.MouseButtonRelease,
-                QPointF(tl.ms_to_x(5000.0), lyric_y),
+                drag_pt,
                 buttons=Qt.MouseButton.NoButton,
             )
         )
-        assert requests == []
 
-        # 5) 中键按下期间再按右键，释放中键不会触发右键菜单
+        # 6) 中键平移进行中收到 QContextMenuEvent，消费事件且不弹菜单
+        pan_pt = QPointF(tl.ms_to_x(8000.0), lyric_y)
         tl.mousePressEvent(
             _mouse_event(
                 QEvent.Type.MouseButtonPress,
-                QPointF(tl.ms_to_x(8000.0), lyric_y),
+                pan_pt,
                 button=Qt.MouseButton.MiddleButton,
                 buttons=Qt.MouseButton.MiddleButton,
             )
         )
-        tl.mousePressEvent(
-            _mouse_event(
-                QEvent.Type.MouseButtonPress,
-                QPointF(tl.ms_to_x(8000.0), lyric_y),
-                button=Qt.MouseButton.RightButton,
-                buttons=Qt.MouseButton.MiddleButton | Qt.MouseButton.RightButton,
-            )
+        during_pan = QContextMenuEvent(
+            QContextMenuEvent.Reason.Mouse, pan_pt.toPoint(), pan_pt.toPoint()
         )
+        during_pan.ignore()
+        QApplication.sendEvent(tl, during_pan)
+        assert during_pan.isAccepted()
+        assert requests == []
         tl.mouseReleaseEvent(
             _mouse_event(
                 QEvent.Type.MouseButtonRelease,
-                QPointF(tl.ms_to_x(8000.0), lyric_y),
+                pan_pt,
                 button=Qt.MouseButton.MiddleButton,
-                buttons=Qt.MouseButton.RightButton,
+                buttons=Qt.MouseButton.NoButton,
             )
         )
-        assert requests == []
     finally:
         win.history.mark_saved()
         win.close()
@@ -534,22 +512,11 @@ def test_right_click_context_menus_for_tracks_blocks_words_and_multi_selection(
 
         def _right_click(pos: QPointF) -> ContextMenuRequest:
             before = len(requests)
-            tl.mousePressEvent(
-                _mouse_event(
-                    QEvent.Type.MouseButtonPress,
-                    pos,
-                    button=Qt.MouseButton.RightButton,
-                    buttons=Qt.MouseButton.RightButton,
-                )
-            )
-            tl.mouseReleaseEvent(
-                _mouse_event(
-                    QEvent.Type.MouseButtonRelease,
-                    pos,
-                    button=Qt.MouseButton.RightButton,
-                    buttons=Qt.MouseButton.NoButton,
-                )
-            )
+            pt = pos.toPoint()
+            ctx = QContextMenuEvent(QContextMenuEvent.Reason.Mouse, pt, pt)
+            ctx.ignore()
+            QApplication.sendEvent(tl, ctx)
+            assert ctx.isAccepted()
             assert len(requests) == before + 1
             return requests[-1]
 
@@ -652,6 +619,184 @@ def test_right_click_context_menus_for_tracks_blocks_words_and_multi_selection(
         assert win.action_add_line in empty_menu.actions()
         assert win.action_fit in empty_menu.actions()
         empty_menu.deleteLater()
+    finally:
+        win.history.mark_saved()
+        win.close()
+
+
+# -------------------------------------------- context-aware inspector panel
+
+
+def test_context_aware_inspector_modes_and_actions(qapp: QApplication) -> None:
+    del qapp
+    win = MainWindow(project=_menu_project())
+    try:
+        win.set_ui_language("en")
+        tl = win.timeline
+        insp = win.inspector
+        tl.set_preferences(Preferences())
+        tl.resize(1168, 600)
+        tl.refresh()
+
+        # 初始无行选中、默认活动轨为歌词轨 -> lyric_track 模式
+        assert insp.mode == "lyric_track"
+        assert not insp.track_section.isHidden()
+        assert insp.block_section.isHidden()
+        assert not insp.lyric_track_section.isHidden()
+        assert insp.audio_track_section.isHidden()
+        assert insp.inspector_line.text() == "Main"
+        assert insp.btn_lyric_toggle_hidden.isCheckable()
+        assert insp.btn_lyric_solo.isCheckable()
+
+        # 切换歌词轨隐藏/独奏按钮直接同步到模型
+        insp.btn_lyric_toggle_hidden.click()
+        assert win.project.lyric_tracks[0].mute is True
+        insp.btn_lyric_solo.click()
+        assert win.project.lyric_tracks[0].solo is True
+
+        # 选中单行（无词）-> line 模式；btn_split_line_words 启用且可拆词
+        tl.select_line("l2")
+        assert insp.mode == "line"
+        assert not insp.block_section.isHidden()
+        assert insp.track_section.isHidden()
+        assert not insp.btn_split_line_words.isHidden()
+        assert insp.btn_split_line_words.isEnabled()
+        assert insp.btn_back_to_line.isHidden()
+        assert insp.btn_clear_selection.isHidden()
+
+        # 单行模式下点击 Merge 与下一行合并
+        expected_after_merge = 2
+        insp.btn_merge.click()
+        assert len(win.project.lyric_tracks[0].lines) == expected_after_merge
+        win.undo()
+        assert len(win.project.lyric_tracks[0].lines) == expected_after_merge + 1
+
+        # 选中词 -> word 模式；显示返回选中行按钮，隐藏拆词按钮
+        tl.select_word("l1", "w1")
+        assert insp.mode == "word"
+        assert not insp.btn_back_to_line.isHidden()
+        assert insp.btn_split_line_words.isHidden()
+        assert insp.btn_split.isEnabled()
+
+        # 父行锁定但词未锁定时，结构类词操作按钮禁用，避免点击后被拒
+        win.project.lyric_tracks[0].lines[0].locked = True
+        win._update_inspector()
+        assert not insp.btn_split.isEnabled()
+        assert not insp.btn_merge.isEnabled()
+        assert not insp.btn_delete.isEnabled()
+        assert not insp.btn_edit.isEnabled()
+        assert insp.btn_start.isEnabled()
+        win.project.lyric_tracks[0].lines[0].locked = False
+        win._update_inspector()
+
+        # 点击返回选中行按钮 -> 回到 line 模式且保留父行选中
+        insp.btn_back_to_line.click()
+        assert insp.mode == "line"
+        assert tl.selected_line_id == "l1"
+        assert tl.selected_word_id is None
+        # l1 已有词，btn_split_line_words 保持禁用
+        assert not insp.btn_split_line_words.isEnabled()
+
+        # 多选行 -> multi 模式；支持批量删除与清空选择
+        tl.select_lines([("t1", "l1"), ("t1", "l2")], primary_line_id="l1")
+        assert insp.mode == "multi"
+        assert not insp.btn_clear_selection.isHidden()
+        assert insp.btn_delete.isEnabled()
+        assert not insp.btn_split.isEnabled()
+        insp.btn_delete.click()
+        assert [line.id for line in win.project.lyric_tracks[0].lines] == ["l3"]
+        win.undo()
+        tl.select_lines([("t1", "l1"), ("t1", "l2")], primary_line_id="l1")
+        insp.btn_clear_selection.click()
+        assert not tl.selected_keys
+        assert insp.mode == "lyric_track"
+
+        # 切换活动轨为根音频轨 / 音频分组 / 音频子轨
+        tl.select_track("audio", 0)
+        assert insp.mode == "audio_track"
+        assert not insp.btn_separate_audio.isHidden()
+        assert insp.btn_ungroup_audio.isHidden()
+        assert not insp.track_move_row_widget.isHidden()
+        assert insp.btn_audio_toggle_enabled.isChecked()
+        assert not insp.btn_audio_solo.isCheckable()
+        insp.btn_audio_toggle_enabled.click()
+        assert win.project.audio_tracks[0].enabled is False
+        assert not insp.btn_audio_toggle_enabled.isChecked()
+
+        tl.select_track("audio", 1)  # g1 group
+        assert insp.mode == "audio_track"
+        assert insp.btn_separate_audio.isHidden()
+        assert not insp.btn_ungroup_audio.isHidden()
+        assert "1" in insp.inspector_time.text()
+
+        tl.select_track("audio", 2)  # c1 child stem
+        assert insp.mode == "audio_track"
+        assert insp.btn_separate_audio.isHidden()
+        assert insp.btn_ungroup_audio.isHidden()
+        assert insp.track_move_row_widget.isHidden()
+
+        # 切换语言立即重译上下文标签与按钮
+        win.set_ui_language("zh")
+        assert insp.inspector_context.text() == tr("inspector.context_audio_track")
+        assert insp.btn_track_properties.text() == tr("action.track_properties")
+
+        # 空上下文（无选中、无活动轨）-> empty 模式
+        insp.update_selection(None, None)
+        assert insp.mode == "empty"
+        assert insp.inspector_context.isHidden()
+    finally:
+        win.set_ui_language("en")
+        win.history.mark_saved()
+        win.close()
+
+
+def test_clicking_track_header_switches_inspector_without_breaking_toggle_buttons(
+    qapp: QApplication,
+) -> None:
+    del qapp
+    win = MainWindow(project=_menu_project())
+    try:
+        tl = win.timeline
+        insp = win.inspector
+        tl.set_preferences(Preferences())
+        tl.resize(1168, 600)
+        tl.refresh()
+
+        audio_leaf_view = next(t for t in tl.tracks if t.data.id == "a1")
+        tl.select_line("l1")
+        assert insp.mode == "line"
+
+        # 点击音频轨道头主体 -> 清除行选择并切到该音频轨的检查器视图
+        header_pt = QPointF(40.0, audio_leaf_view.y + audio_leaf_view.height / 2)
+        tl.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, header_pt))
+        tl.mouseReleaseEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonRelease,
+                header_pt,
+                buttons=Qt.MouseButton.NoButton,
+            )
+        )
+        assert tl.selected_line_id is None
+        assert tl.active_track == ("audio", 0)
+        assert insp.mode == "audio_track"
+        assert insp.inspector_line.text() == "Mix"
+
+        # 再次选中行后，点击轨道头的 E 按钮只切换静音，不清空当前行选择
+        tl.select_line("l1")
+        assert insp.mode == "line"
+        enabled_rect = tl._track_button_rects(audio_leaf_view)["enabled"]
+        btn_center = enabled_rect.center()
+        tl.mousePressEvent(_mouse_event(QEvent.Type.MouseButtonPress, btn_center))
+        tl.mouseReleaseEvent(
+            _mouse_event(
+                QEvent.Type.MouseButtonRelease,
+                btn_center,
+                buttons=Qt.MouseButton.NoButton,
+            )
+        )
+        assert win.project.audio_tracks[0].enabled is False
+        assert tl.selected_line_id == "l1"
+        assert insp.mode == "line"
     finally:
         win.history.mark_saved()
         win.close()

@@ -272,20 +272,35 @@ def test_preferences_apply_live(qapp: QApplication, tmp_path: Path) -> None:
     window.close()
 
 
-def test_inspector_word_buttons_explain_missing_selection(
+def test_inspector_split_dispatches_to_line_or_word(
     qapp: QApplication,
 ) -> None:
+    del qapp
     project, line = _project()
     window = MainWindow(project)
-    window.timeline.select_line(line.id)
-    window._update_inspector()
+    try:
+        window.set_ui_language("en")
+        window.timeline.select_line(line.id)
+        window._update_inspector()
 
-    assert window.inspector.btn_split.isEnabled()
-    window.inspector.btn_split.click()
+        assert window.inspector.mode == "line"
+        assert window.inspector.btn_split.isEnabled()
+        window.inspector.btn_split.click()
+        assert window.statusBar().currentMessage() == (
+            "Place the playhead inside the selected line."
+        )
 
-    assert window.statusBar().currentMessage() == "Select a word first."
-    window.history.mark_saved()
-    window.close()
+        # 拆成词并选中词后，同一个 Split 按钮会派发到词级拆分
+        window.inspector.btn_split_line_words.click()
+        assert window.inspector.mode == "word"
+        before_words = len(project.lyric_tracks[0].lines[0].words)
+        assert before_words > 0
+        window.inspector.btn_split.click()
+        assert len(project.lyric_tracks[0].lines[0].words) == before_words + 1
+        assert window.statusBar().currentMessage() == "Split word"
+    finally:
+        window.history.mark_saved()
+        window.close()
 
 
 def test_editing_a_boundary_keeps_the_current_zoom(qapp: QApplication) -> None:

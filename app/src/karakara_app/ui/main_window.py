@@ -458,7 +458,39 @@ class MainWindow(QMainWindow):
         self.inspector.merge_word_requested.connect(self.merge_selected_word)
         self.inspector.delete_word_requested.connect(self.delete_selected_word)
         self.inspector.edit_word_requested.connect(self.edit_selected_word_text)
+        self.inspector.split_line_requested.connect(self.split_selected_line)
+        self.inspector.merge_line_requested.connect(self.merge_selected_line)
+        self.inspector.delete_line_requested.connect(self.delete_selected_line)
+        self.inspector.edit_line_requested.connect(self.edit_selected_line_text)
+        self.inspector.split_line_words_requested.connect(
+            self.split_selected_line_into_words
+        )
+        self.inspector.align_selected_requested.connect(self.align_selected)
+        self.inspector.clear_selection_requested.connect(self.timeline.clear_selection)
+        self.inspector.select_parent_line_requested.connect(self._select_parent_line)
         self.inspector.word_selected.connect(self._word_clicked)
+        self.inspector.track_properties_requested.connect(
+            lambda: self.edit_track_properties()
+        )
+        self.inspector.separate_audio_requested.connect(self.open_separate_audio)
+        self.inspector.ungroup_audio_requested.connect(self.ungroup_active_audio)
+        self.inspector.toggle_audio_enabled_requested.connect(
+            self._toggle_active_audio_enabled
+        )
+        self.inspector.solo_audio_requested.connect(self._solo_active_audio)
+        self.inspector.text_draft_requested.connect(self.open_text_draft)
+        self.inspector.align_all_requested.connect(lambda: self.open_align_dialog())
+        self.inspector.add_line_requested.connect(self.add_line)
+        self.inspector.paste_lyrics_requested.connect(self.paste_lyrics)
+        self.inspector.toggle_lyric_hidden_requested.connect(
+            self._toggle_active_lyric_hidden
+        )
+        self.inspector.toggle_lyric_solo_requested.connect(
+            self._toggle_active_lyric_solo
+        )
+        self.inspector.add_lyric_track_requested.connect(self.add_lyric_track)
+        self.inspector.move_track_requested.connect(self.move_active_track)
+        self.inspector.remove_track_requested.connect(self.remove_active_track)
         self.splitter = QSplitter(Qt.Orientation.Horizontal, self)
         self.splitter.addWidget(self.left_splitter)
         self.splitter.addWidget(self.inspector)
@@ -840,6 +872,7 @@ class MainWindow(QMainWindow):
     def _track_selected(self, track: object) -> None:
         if isinstance(track, tuple):
             self.preview.set_active_track(track)
+        self._update_inspector()
         self._update_preview()
 
     def _edit_line_from_timeline(self, line_id: str) -> None:
@@ -850,15 +883,35 @@ class MainWindow(QMainWindow):
         self.timeline.select_word(line_id, word_id)
         self.edit_selected_word_text()
 
+    def _resolve_active_track(
+        self,
+    ) -> tuple[AudioTrack | LyricTrack | None, int]:
+        active = self.timeline.active_track
+        if active is None:
+            return None, 0
+        kind, index = active
+        if kind == "audio" and 0 <= index < len(self.project.audio_tracks):
+            track = self.project.audio_tracks[index]
+            children = (
+                len(self.project.audio_children(track.id)) if track.is_group else 0
+            )
+            return track, children
+        if kind == "lyric" and 0 <= index < len(self.project.lyric_tracks):
+            return self.project.lyric_tracks[index], 0
+        return None, 0
+
     def _update_inspector(self) -> None:
         selected = self.timeline.selected_lines()
         selected_count = len(selected)
         locked_count = sum(1 for _track, item in selected if item.locked)
+        active_track, audio_group_children = self._resolve_active_track()
         self.inspector.update_selection(
             self.timeline.selected_line(),
             self.timeline.selected_word(),
             selected_count=selected_count,
             locked_count=locked_count,
+            active_track=active_track,
+            audio_group_children=audio_group_children,
         )
         single_only = selected_count <= 1
         for action in (
@@ -875,6 +928,30 @@ class MainWindow(QMainWindow):
             self.action_align_selected,
         ):
             action.setEnabled(single_only)
+
+    def _select_parent_line(self) -> None:
+        if self._current_line_id is not None:
+            self.timeline.select_line(self._current_line_id)
+
+    def _toggle_active_audio_enabled(self) -> None:
+        active = self.timeline.active_track
+        if active is not None and active[0] == "audio":
+            self.timeline.toggle_audio_enabled(active[1])
+
+    def _solo_active_audio(self) -> None:
+        active = self.timeline.active_track
+        if active is not None and active[0] == "audio":
+            self.timeline.solo_audio_track(active[1])
+
+    def _toggle_active_lyric_hidden(self) -> None:
+        active = self.timeline.active_track
+        if active is not None and active[0] == "lyric":
+            self.timeline.toggle_lyric_hidden(active[1])
+
+    def _toggle_active_lyric_solo(self) -> None:
+        active = self.timeline.active_track
+        if active is not None and active[0] == "lyric":
+            self.timeline.toggle_lyric_solo(active[1])
 
     def _word_clicked(self, word_id: str) -> None:
         if self._current_line_id is None:

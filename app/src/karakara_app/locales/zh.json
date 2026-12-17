@@ -389,5 +389,11 @@
   "status.shifted_lines_skipped": "已平移 {count} 行（跳过 {skipped} 行已锁定）",
   "status.snap_enabled": "吸附：开",
   "status.snap_disabled": "吸附：关",
-  "status.snap_option_toggled": "{name}：{state}"
+  "status.snap_option_toggled": "{name}：{state}",
+  "inspector.select_line": "返回选中行",
+  "inspector.context_word": "词",
+  "inspector.context_line": "行",
+  "inspector.context_multi": "多选行",
+  "inspector.context_audio_track": "音频轨",
+  "inspector.context_lyric_track": "歌词轨"
 }
