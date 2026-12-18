@@ -80,6 +80,20 @@ def _drag_horizontal(
     )
 
 
+def _middle_event(event_type: QEvent.Type, pos: QPointF) -> QMouseEvent:
+    button = (
+        Qt.MouseButton.NoButton
+        if event_type == QEvent.Type.MouseMove
+        else Qt.MouseButton.MiddleButton
+    )
+    buttons = (
+        Qt.MouseButton.NoButton
+        if event_type == QEvent.Type.MouseButtonRelease
+        else Qt.MouseButton.MiddleButton
+    )
+    return _mouse_event(event_type, pos, button=button, buttons=buttons)
+
+
 def _wheel_event(
     pos: QPointF,
     angle_y: int,
@@ -1366,23 +1380,9 @@ def test_middle_button_2d_plane_panning(qapp: QApplication) -> None:
     # 1) 对角中键拖动：向左 100px、向上 80px -> 时间轴向右看更晚、轨道向下滚动 80px
     p0 = QPointF(HEADER_W + 400.0, 200.0)
     p1 = QPointF(p0.x() - 100.0, p0.y() - 80.0)
-    widget.mousePressEvent(
-        _mouse_event(
-            QEvent.Type.MouseButtonPress,
-            p0,
-            button=Qt.MouseButton.MiddleButton,
-            buttons=Qt.MouseButton.MiddleButton,
-        )
-    )
+    widget.mousePressEvent(_middle_event(QEvent.Type.MouseButtonPress, p0))
     assert widget.cursor().shape() == Qt.CursorShape.ClosedHandCursor
-    widget.mouseMoveEvent(
-        _mouse_event(
-            QEvent.Type.MouseMove,
-            p1,
-            button=Qt.MouseButton.NoButton,
-            buttons=Qt.MouseButton.MiddleButton,
-        )
-    )
+    widget.mouseMoveEvent(_middle_event(QEvent.Type.MouseMove, p1))
     expected_start = 1000.0 + 100.0 * ms_per_px
     assert abs(widget.view_start_ms - expected_start) < 1.0
     assert abs(widget.view_end_ms - (expected_start + 4000.0)) < 1.0
@@ -1390,71 +1390,87 @@ def test_middle_button_2d_plane_panning(qapp: QApplication) -> None:
     assert widget._vscroll.value() == round(80.0)
     assert widget.cursor().shape() == Qt.CursorShape.ClosedHandCursor
 
+    # 中键拖动期间误触滚轮会被吞掉，不破坏视窗也不弹回
+    wheel_during_pan = _wheel_event(
+        p1, 120, modifiers=Qt.KeyboardModifier.ControlModifier
+    )
+    wheel_during_pan.ignore()
+    widget.wheelEvent(wheel_during_pan)
+    assert wheel_during_pan.isAccepted()
+    assert abs(widget.view_start_ms - expected_start) < 1.0
+    assert widget.scroll_y == 80.0
+
     # 2) 继续大幅向左上方拖：分别夹紧到右编辑余量末尾与 max_scroll_y
     p_far = QPointF(p0.x() - 20_000.0, p0.y() - 20_000.0)
-    widget.mouseMoveEvent(
-        _mouse_event(
-            QEvent.Type.MouseMove,
-            p_far,
-            button=Qt.MouseButton.NoButton,
-            buttons=Qt.MouseButton.MiddleButton,
-        )
-    )
+    widget.mouseMoveEvent(_middle_event(QEvent.Type.MouseMove, p_far))
     assert widget.scroll_y == max_scroll
     assert abs(widget.view_end_ms - widget._view_duration()) < 1.0
     assert widget.view_end_ms > project.duration_ms()
 
-    # 3) 往右下拖过起点：夹紧到 0.0 / 0.0，松开后复原光标
+    # 3) 往右下拖过起点：夹紧到 0.0 / 0.0，松开后复原光标且后续移动不再平移
     p_origin = QPointF(p0.x() + 20_000.0, p0.y() + 20_000.0)
-    widget.mouseMoveEvent(
-        _mouse_event(
-            QEvent.Type.MouseMove,
-            p_origin,
-            button=Qt.MouseButton.NoButton,
-            buttons=Qt.MouseButton.MiddleButton,
-        )
-    )
+    widget.mouseMoveEvent(_middle_event(QEvent.Type.MouseMove, p_origin))
     assert widget.view_start_ms == 0.0
     assert widget.scroll_y == 0.0
-    widget.mouseReleaseEvent(
-        _mouse_event(
-            QEvent.Type.MouseButtonRelease,
-            p_origin,
-            button=Qt.MouseButton.MiddleButton,
-            buttons=Qt.MouseButton.NoButton,
-        )
-    )
-    assert widget._pan is None
+    widget.mouseReleaseEvent(_middle_event(QEvent.Type.MouseButtonRelease, p_origin))
     assert widget.cursor().shape() == Qt.CursorShape.ArrowCursor
+    _hover(widget, p1.x(), p1.y())
+    assert widget.view_start_ms == 0.0
+    assert widget.scroll_y == 0.0
 
-    # 4) 无纵向溢出时，纵向拖动保持 scroll_y == 0.0，水平平移正常生效
+    # 4) 从非零 scroll_y 起拖（80 -> 向下拖 30px -> 50）
+    widget.set_scroll_y(80.0)
+    widget.mousePressEvent(_middle_event(QEvent.Type.MouseButtonPress, p0))
+    p_down = QPointF(p0.x(), p0.y() + 30.0)
+    widget.mouseMoveEvent(_middle_event(QEvent.Type.MouseMove, p_down))
+    assert widget.scroll_y == 50.0
+    widget.mouseReleaseEvent(_middle_event(QEvent.Type.MouseButtonRelease, p_down))
+
+    # 5) 拖动中途 focusOutEvent 与 set_project() 均取消平移并复原光标
+    widget.mousePressEvent(_middle_event(QEvent.Type.MouseButtonPress, p0))
+    assert widget.cursor().shape() == Qt.CursorShape.ClosedHandCursor
+    widget.focusOutEvent(QFocusEvent(QEvent.Type.FocusOut))
+    assert widget.cursor().shape() == Qt.CursorShape.ArrowCursor
+    widget.mouseMoveEvent(_middle_event(QEvent.Type.MouseMove, p1))
+    assert widget.scroll_y == 50.0
+
+    widget.mousePressEvent(_middle_event(QEvent.Type.MouseButtonPress, p0))
+    assert widget.cursor().shape() == Qt.CursorShape.ClosedHandCursor
+    widget.set_project(_menu_project())
+    assert widget.cursor().shape() == Qt.CursorShape.ArrowCursor
+    widget.mouseMoveEvent(_middle_event(QEvent.Type.MouseMove, p1))
+    assert widget.view_start_ms == 0.0
+    assert widget.scroll_y == 0.0
+
+    # 6) 视窗宽度超出 _view_duration() 时夹紧到 [0, _view_duration()]；无纵向溢出时 scroll_y 恒为 0
     widget.resize(1168, 1200)
     widget.resizeEvent(QResizeEvent(QSize(1168, 1200), QSize(1168, 320)))
     assert widget._max_scroll_y() == 0.0
     widget.view_start_ms = 0.0
-    widget.view_end_ms = 4000.0
-    widget.mousePressEvent(
-        _mouse_event(
-            QEvent.Type.MouseButtonPress,
-            p0,
-            button=Qt.MouseButton.MiddleButton,
-            buttons=Qt.MouseButton.MiddleButton,
-        )
-    )
+    widget.view_end_ms = widget._view_duration() + 5000.0
+    widget.mousePressEvent(_middle_event(QEvent.Type.MouseButtonPress, p0))
     widget.mouseMoveEvent(
-        _mouse_event(
-            QEvent.Type.MouseMove,
-            QPointF(p0.x() - 100.0, p0.y() - 150.0),
-            button=Qt.MouseButton.NoButton,
-            buttons=Qt.MouseButton.MiddleButton,
-        )
+        _middle_event(QEvent.Type.MouseMove, QPointF(p0.x() - 100.0, p0.y() - 150.0))
     )
     widget.mouseReleaseEvent(
-        _mouse_event(
-            QEvent.Type.MouseButtonRelease,
-            QPointF(p0.x() - 100.0, p0.y() - 150.0),
-            button=Qt.MouseButton.MiddleButton,
-            buttons=Qt.MouseButton.NoButton,
+        _middle_event(
+            QEvent.Type.MouseButtonRelease, QPointF(p0.x() - 100.0, p0.y() - 150.0)
+        )
+    )
+    assert widget.view_start_ms == 0.0
+    assert widget.view_end_ms == widget._view_duration()
+    assert widget.scroll_y == 0.0
+
+    # 无纵向溢出、窄视窗时水平平移仍正常生效
+    widget.view_start_ms = 0.0
+    widget.view_end_ms = 4000.0
+    widget.mousePressEvent(_middle_event(QEvent.Type.MouseButtonPress, p0))
+    widget.mouseMoveEvent(
+        _middle_event(QEvent.Type.MouseMove, QPointF(p0.x() - 100.0, p0.y() - 150.0))
+    )
+    widget.mouseReleaseEvent(
+        _middle_event(
+            QEvent.Type.MouseButtonRelease, QPointF(p0.x() - 100.0, p0.y() - 150.0)
         )
     )
     assert widget.scroll_y == 0.0

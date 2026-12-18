@@ -398,7 +398,7 @@ class TimelineWidget(QWidget):
         self.selected_line_id = None
         self.selected_word_id = None
         self.playhead_ms = 0.0
-        self._pan = None
+        self._cancel_pan()
         self._snap_guide = None
         self._clear_hover_edge()
         self._scroll_y = 0.0
@@ -436,10 +436,17 @@ class TimelineWidget(QWidget):
     def focusOutEvent(self, event: QFocusEvent) -> None:
         had_guide = self._snap_guide is not None
         self._snap_guide = None
+        self._cancel_pan()
         self._clear_hover_edge()
         if had_guide:
             self.update()
         super().focusOutEvent(event)
+
+    def _cancel_pan(self) -> None:
+        if self._pan is not None:
+            self._pan = None
+            if self.cursor().shape() == Qt.CursorShape.ClosedHandCursor:
+                self.setCursor(Qt.CursorShape.ArrowCursor)
 
     def leaveEvent(self, event: QEvent) -> None:
         self._clear_hover_edge()
@@ -532,13 +539,16 @@ class TimelineWidget(QWidget):
         self._clear_hover_edge()
         self.update()
 
+    def _set_view_window(self, start_ms: float, span_ms: float) -> None:
+        duration = self._view_duration()
+        clamped_span = min(max(span_ms, self.min_span_ms), duration)
+        start = max(0.0, min(start_ms, duration - clamped_span))
+        self.view_start_ms = start
+        self.view_end_ms = start + clamped_span
+
     def pan_by(self, delta_ms: float) -> None:
         """把视窗整体向时间轴右侧平移 ``delta_ms``（负值向左）。"""
-        duration = self._view_duration()
-        span = min(self._span(), duration)
-        start = max(0.0, min(self.view_start_ms + delta_ms, duration - span))
-        self.view_start_ms = start
-        self.view_end_ms = start + span
+        self._set_view_window(self.view_start_ms + delta_ms, self._span())
         self._clear_hover_edge()
         self.update()
 
@@ -771,6 +781,9 @@ class TimelineWidget(QWidget):
         self._clear_hover_edge(reset_cursor=False)
         x = event.position().x()
         y = event.position().y()
+        if event.button() == Qt.MouseButton.LeftButton and self._pan is not None:
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton and x < HEADER_W:
             header = self._track_header_hit(x, y)
             if header is not None:
@@ -1189,18 +1202,14 @@ class TimelineWidget(QWidget):
                 self.update()
             return
         if self._pan is not None:
+            if not (event.buttons() & Qt.MouseButton.MiddleButton):
+                self._cancel_pan()
+                return
             delta_x = event.position().x() - self._pan.press_x
             delta_y = event.position().y() - self._pan.press_y
-            span = self._pan.view_end - self._pan.view_start
+            span = max(self._pan.view_end - self._pan.view_start, self.min_span_ms)
             delta_ms = delta_x / self._content_width() * span
-            duration = self._view_duration()
-            clamped_span = min(span, duration)
-            start = max(
-                0.0,
-                min(self._pan.view_start - delta_ms, duration - clamped_span),
-            )
-            self.view_start_ms = start
-            self.view_end_ms = start + clamped_span
+            self._set_view_window(self._pan.view_start - delta_ms, span)
             self.set_scroll_y(self._pan.scroll_y - delta_y)
             self.update()
             return
@@ -1581,6 +1590,10 @@ class TimelineWidget(QWidget):
             self.status_message.emit(tr(command.label))
 
     def wheelEvent(self, event: QWheelEvent) -> None:
+        if self._pan is not None:
+            # 中键即滚轮本体：拖动手势期间吞掉误触滚轮，避免与 _Pan 快照打架后弹回。
+            event.accept()
+            return
         angle = event.angleDelta()
         delta = angle.y() or angle.x()
         if delta == 0:
