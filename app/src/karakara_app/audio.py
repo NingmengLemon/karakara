@@ -191,6 +191,7 @@ class MultiAudioPlayer:
         self._stream: sd.OutputStream | None = None
         self._lock = threading.Lock()
         self._frame = 0
+        self._anchor_frame = 0
         self._playing = False
         self._device = device
         self.available = False
@@ -220,6 +221,7 @@ class MultiAudioPlayer:
                 self._rate = None
                 self._duration_frames = 0
                 self._frame = frame
+                self._anchor_frame = frame
             return
         rate = next(iter(new_tracks.values())).audio.sample_rate
         old_rate = self._rate
@@ -257,11 +259,13 @@ class MultiAudioPlayer:
         with self._lock:
             if rate_changed and old_rate:
                 self._frame = int(self._frame * rate / old_rate)
+                self._anchor_frame = int(self._anchor_frame * rate / old_rate)
             self._tracks = new_tracks
             self._prepared = prepared
             self._rate = rate
             self._duration_frames = duration_frames
             self._frame = min(self._frame, self._duration_frames)
+            self._anchor_frame = min(self._anchor_frame, self._frame)
         if rate_changed or self._stream is None:
             self._reopen()
 
@@ -355,6 +359,7 @@ class MultiAudioPlayer:
         with self._lock:
             if self._frame >= self._duration_frames:
                 self._frame = 0
+            self._anchor_frame = self._frame
             self._playing = True
         return True
 
@@ -379,12 +384,14 @@ class MultiAudioPlayer:
         frame = int(max(0.0, position_ms) / 1000.0 * self._rate)
         with self._lock:
             self._frame = min(frame, self._duration_frames)
+            self._anchor_frame = self._frame
 
     def position_ms(self) -> float:
         if self._rate is None:
             return 0.0
         with self._lock:
             frame = self._frame
+            anchor = self._anchor_frame
             playing = self._playing
         position = frame / self._rate * 1000.0
         if playing and self._stream is not None:
@@ -392,6 +399,8 @@ class MultiAudioPlayer:
                 position -= float(self._stream.latency) * 1000.0
             except Exception:  # noqa: BLE001
                 pass
+            # 起播或 seek 后的前几个回调内，扣除输出延迟不应让游标倒退到锚点之前。
+            position = max(position, anchor / self._rate * 1000.0)
         return max(0.0, position)
 
     def close(self) -> None:
@@ -400,6 +409,7 @@ class MultiAudioPlayer:
         with self._lock:
             self._playing = False
             self._frame = 0
+            self._anchor_frame = 0
         if stream is not None:
             try:
                 stream.stop()

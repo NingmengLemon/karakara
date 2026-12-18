@@ -108,6 +108,7 @@ WORD_BOTTOM_PAD_Y = 6.0
 VSCROLL_STEP_PX = 48
 VSCROLL_MIN_W = 14
 _EDGE_INSIDE_EPS_PX = 1e-4
+_AUTO_PAGE_LEFT_EPS_MS = 1.0
 
 SelectionKind = Literal["line", "word"]
 Edge = Literal["start", "end", "body"]
@@ -571,7 +572,10 @@ class TimelineWidget(QWidget):
     def set_playhead(self, position_ms: float, *, ensure_visible: bool = False) -> None:
         position = max(0.0, min(position_ms, self._view_duration()))
         if ensure_visible and self.view_end_ms > self.view_start_ms:
-            if position < self.view_start_ms or position > self.view_end_ms:
+            if (
+                position < self.view_start_ms - _AUTO_PAGE_LEFT_EPS_MS
+                or position > self.view_end_ms
+            ):
                 span = self.view_end_ms - self.view_start_ms
                 self.view_start_ms = max(0.0, position - span * self.auto_page_anchor)
                 self.view_end_ms = self.view_start_ms + span

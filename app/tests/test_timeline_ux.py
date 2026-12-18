@@ -1475,3 +1475,22 @@ def test_middle_button_2d_plane_panning(qapp: QApplication) -> None:
     )
     assert widget.scroll_y == 0.0
     assert widget.view_start_ms > 0.0
+
+
+def test_auto_page_ignores_sub_millisecond_left_edge_jitter(qapp: QApplication) -> None:
+    del qapp
+    project = _adjacent_project()
+    widget = TimelineWidget(project, History())
+    widget.set_preferences(Preferences())
+    widget.resize(1168, 400)
+    widget.view_start_ms = 2000.0
+    widget.view_end_ms = 4000.0
+
+    # 采样帧取整导致略小于 view_start_ms（< 1ms）时不应误触发翻页
+    widget.set_playhead(1999.5, ensure_visible=True)
+    assert widget.view_start_ms == 2000.0
+    assert widget.view_end_ms == 4000.0
+
+    # 真正落在视窗左侧外部时仍正常翻页
+    widget.set_playhead(1500.0, ensure_visible=True)
+    assert widget.view_start_ms < 2000.0

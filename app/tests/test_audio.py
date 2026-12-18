@@ -147,3 +147,29 @@ def test_close_resets_position() -> None:
     player.close()
 
     assert player.position_ms() == 0.0
+
+
+def test_position_ms_does_not_regress_before_play_or_seek_anchor() -> None:
+    class _FakeStream:
+        latency = 0.08  # 80ms 输出延迟
+
+    player = _ready_player(
+        [PlaybackTrack("a", _audio(np.zeros((2_000, 2), dtype=np.float32), rate=1_000))]
+    )
+    player._stream = _FakeStream()  # ty: ignore[invalid-assignment]
+    player.available = True
+    player.seek(500.0)
+    assert player.play()
+
+    # 起播瞬间回调尚未推进，扣除 80ms 延迟后也不应倒退到 500ms 之前
+    assert player.position_ms() == 500.0
+
+    # 回调推进 50ms（仍小于 80ms 延迟）保持在 500ms；推进 120ms 后正常按延迟补偿输出 540ms
+    player._frame = 550
+    assert player.position_ms() == 500.0
+    player._frame = 620
+    assert player.position_ms() == 540.0
+
+    # 播放中再次 seek 到 700ms，同样不倒退
+    player.seek(700.0)
+    assert player.position_ms() == 700.0
