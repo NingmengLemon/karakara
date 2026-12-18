@@ -44,6 +44,13 @@
 | [2026-12-14-compute-resource-abstraction.md](design/2026-12-14-compute-resource-abstraction.md) | 计算资源的抽象与生命周期：能力/spec/实例/池、统一 HTTP 计算节点、engine 代管资源、CLI 临时池、取消与进程启停 |
 | [2026-12-15-engine-launcher.md](design/2026-12-15-engine-launcher.md) | Engine 启动器：单实例锁、端口发现与动态回退、启动握手、owned/attached 归属、Job Object 孤儿防护、单一路径日志与 UI 后台启动 |
 | [2026-12-16-audio-marks-and-word-mapping.md](design/2026-12-16-audio-marks-and-word-mapping.md) | 音频 Mark 选区切分与词块映射草案：非破坏性音频 mark、`V/C` 工具模式与手动/规则化自动映射 |
+| [2026-12-18-alt-drag-duplicate.md](design/2026-12-18-alt-drag-duplicate.md) | 时间轴 Alt 拖动复制虚影：单行/多选行/词块与跨歌词轨副本、`Shift` 绕过吸附 |
+| [2026-12-18-metadata-editor.md](design/2026-12-18-metadata-editor.md) | 元数据编辑器：项目公共标签 + 歌词轨覆写、复用 `lemony-lrc-parser` 常用键、`tinytag` 从音频预填 |
+| [2026-12-18-playback-follow-and-tap-ux.md](design/2026-12-18-playback-follow-and-tap-ux.md) | 播放跟随三模式（关闭/自动翻页/实时跟随）与 Text Draft 焦点、`Align Draft...` 置灰、Fill 末行 1ms 问题定位 |
+| [2026-12-18-lrc-export-options.md](design/2026-12-18-lrc-export-options.md) | LRC 导出选项：纯行级降级导出、逐字标签 `<>` / `[]` 括号样式 |
+| [2026-12-18-playback-with-all-audio-disabled.md](design/2026-12-18-playback-with-all-audio-disabled.md) | 全部音频轨禁用时的播放：传输与可听轨解耦、根因与验收 |
+| [2026-12-18-track-stack-and-binding.md](design/2026-12-18-track-stack-and-binding.md) | 轨道栈布局与绑定展示：统一显示顺序、编组容器、拖动排序、音轨/歌词轨混排、绑定可视化 |
+| [2026-12-18-timeline-overview.md](design/2026-12-18-timeline-overview.md) | 时间轴总览与视图范围指示：顶部概览条、视窗矩形与把手、拖动平移/缩放、波形缓存与共享视窗状态 |
 | [2026-12-08-engine-app-refactor.md](design/2026-12-08-engine-app-refactor.md) | core/engine/app 拆分、CLI 作为 core 的 cli 附加能力、HTTP API、资源池与迁移阶段 |
 
 ## current/
