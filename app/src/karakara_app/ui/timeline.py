@@ -219,8 +219,10 @@ class ContextMenuRequest:
 @dataclass
 class _Pan:
     press_x: float
+    press_y: float
     view_start: float
     view_end: float
+    scroll_y: float
 
 
 @dataclass
@@ -396,6 +398,7 @@ class TimelineWidget(QWidget):
         self.selected_line_id = None
         self.selected_word_id = None
         self.playhead_ms = 0.0
+        self._pan = None
         self._snap_guide = None
         self._clear_hover_edge()
         self._scroll_y = 0.0
@@ -797,7 +800,13 @@ class TimelineWidget(QWidget):
         if event.button() == Qt.MouseButton.MiddleButton:
             if self._has_active_left_gesture() or self._pan is not None:
                 return
-            self._pan = _Pan(x, self.view_start_ms, self.view_end_ms)
+            self._pan = _Pan(
+                press_x=x,
+                press_y=y,
+                view_start=self.view_start_ms,
+                view_end=self.view_end_ms,
+                scroll_y=self._scroll_y,
+            )
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             return
         if event.button() == Qt.MouseButton.RightButton:
@@ -1180,16 +1189,19 @@ class TimelineWidget(QWidget):
                 self.update()
             return
         if self._pan is not None:
-            delta_ms = (
-                (event.position().x() - self._pan.press_x)
-                / self._content_width()
-                * (self._pan.view_end - self._pan.view_start)
-            )
+            delta_x = event.position().x() - self._pan.press_x
+            delta_y = event.position().y() - self._pan.press_y
             span = self._pan.view_end - self._pan.view_start
-            duration = max(self.project.duration_ms(), self.min_span_ms)
-            start = max(0.0, min(self._pan.view_start - delta_ms, duration - span))
+            delta_ms = delta_x / self._content_width() * span
+            duration = self._view_duration()
+            clamped_span = min(span, duration)
+            start = max(
+                0.0,
+                min(self._pan.view_start - delta_ms, duration - clamped_span),
+            )
             self.view_start_ms = start
-            self.view_end_ms = start + span
+            self.view_end_ms = start + clamped_span
+            self.set_scroll_y(self._pan.scroll_y - delta_y)
             self.update()
             return
         if event.position().x() < HEADER_W:

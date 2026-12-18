@@ -1346,3 +1346,116 @@ def test_min_track_height_clamps_word_band_and_hover_edge_highlight(
     hit_scrolled_line = widget._hit_test(x_edge, y_bottom_header_screen)
     assert isinstance(hit_scrolled_line, Selection)
     assert (hit_scrolled_line.line_id, hit_scrolled_line.word_id) == ("b1", None)
+
+
+def test_middle_button_2d_plane_panning(qapp: QApplication) -> None:
+    del qapp
+    project = _menu_project()
+    widget = TimelineWidget(project, History())
+    widget.set_preferences(Preferences())
+    widget.resize(1168, 320)
+    widget.view_start_ms = 1000.0
+    widget.view_end_ms = 5000.0
+    widget.refresh()
+    assert not widget.grab().isNull()
+
+    max_scroll = widget._max_scroll_y()
+    assert max_scroll > 100.0
+    ms_per_px = widget._ms_per_px()
+
+    # 1) 对角中键拖动：向左 100px、向上 80px -> 时间轴向右看更晚、轨道向下滚动 80px
+    p0 = QPointF(HEADER_W + 400.0, 200.0)
+    p1 = QPointF(p0.x() - 100.0, p0.y() - 80.0)
+    widget.mousePressEvent(
+        _mouse_event(
+            QEvent.Type.MouseButtonPress,
+            p0,
+            button=Qt.MouseButton.MiddleButton,
+            buttons=Qt.MouseButton.MiddleButton,
+        )
+    )
+    assert widget.cursor().shape() == Qt.CursorShape.ClosedHandCursor
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            p1,
+            button=Qt.MouseButton.NoButton,
+            buttons=Qt.MouseButton.MiddleButton,
+        )
+    )
+    expected_start = 1000.0 + 100.0 * ms_per_px
+    assert abs(widget.view_start_ms - expected_start) < 1.0
+    assert abs(widget.view_end_ms - (expected_start + 4000.0)) < 1.0
+    assert widget.scroll_y == 80.0
+    assert widget._vscroll.value() == round(80.0)
+    assert widget.cursor().shape() == Qt.CursorShape.ClosedHandCursor
+
+    # 2) 继续大幅向左上方拖：分别夹紧到右编辑余量末尾与 max_scroll_y
+    p_far = QPointF(p0.x() - 20_000.0, p0.y() - 20_000.0)
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            p_far,
+            button=Qt.MouseButton.NoButton,
+            buttons=Qt.MouseButton.MiddleButton,
+        )
+    )
+    assert widget.scroll_y == max_scroll
+    assert abs(widget.view_end_ms - widget._view_duration()) < 1.0
+    assert widget.view_end_ms > project.duration_ms()
+
+    # 3) 往右下拖过起点：夹紧到 0.0 / 0.0，松开后复原光标
+    p_origin = QPointF(p0.x() + 20_000.0, p0.y() + 20_000.0)
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            p_origin,
+            button=Qt.MouseButton.NoButton,
+            buttons=Qt.MouseButton.MiddleButton,
+        )
+    )
+    assert widget.view_start_ms == 0.0
+    assert widget.scroll_y == 0.0
+    widget.mouseReleaseEvent(
+        _mouse_event(
+            QEvent.Type.MouseButtonRelease,
+            p_origin,
+            button=Qt.MouseButton.MiddleButton,
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    assert widget._pan is None
+    assert widget.cursor().shape() == Qt.CursorShape.ArrowCursor
+
+    # 4) 无纵向溢出时，纵向拖动保持 scroll_y == 0.0，水平平移正常生效
+    widget.resize(1168, 1200)
+    widget.resizeEvent(QResizeEvent(QSize(1168, 1200), QSize(1168, 320)))
+    assert widget._max_scroll_y() == 0.0
+    widget.view_start_ms = 0.0
+    widget.view_end_ms = 4000.0
+    widget.mousePressEvent(
+        _mouse_event(
+            QEvent.Type.MouseButtonPress,
+            p0,
+            button=Qt.MouseButton.MiddleButton,
+            buttons=Qt.MouseButton.MiddleButton,
+        )
+    )
+    widget.mouseMoveEvent(
+        _mouse_event(
+            QEvent.Type.MouseMove,
+            QPointF(p0.x() - 100.0, p0.y() - 150.0),
+            button=Qt.MouseButton.NoButton,
+            buttons=Qt.MouseButton.MiddleButton,
+        )
+    )
+    widget.mouseReleaseEvent(
+        _mouse_event(
+            QEvent.Type.MouseButtonRelease,
+            QPointF(p0.x() - 100.0, p0.y() - 150.0),
+            button=Qt.MouseButton.MiddleButton,
+            buttons=Qt.MouseButton.NoButton,
+        )
+    )
+    assert widget.scroll_y == 0.0
+    assert widget.view_start_ms > 0.0
